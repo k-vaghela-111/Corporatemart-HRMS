@@ -6,8 +6,21 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.generateSalarySlipPdf = generateSalarySlipPdf;
 const fs_1 = __importDefault(require("fs"));
 const path_1 = __importDefault(require("path"));
-const pdfkit_1 = __importDefault(require("pdfkit"));
 const utils_1 = require("./utils");
+let cachedPdfDocClass = null;
+async function getPdfKit() {
+    if (cachedPdfDocClass)
+        return cachedPdfDocClass;
+    try {
+        const mod = require("pdfkit");
+        cachedPdfDocClass = mod.default || mod;
+    }
+    catch {
+        const mod = await import("pdfkit");
+        cachedPdfDocClass = mod.default || mod;
+    }
+    return cachedPdfDocClass;
+}
 const DEFAULT_LOGO_PATH = path_1.default.resolve(__dirname, "../assets/corporate-mart-logo.png");
 function getDefaultLogoBuffer() {
     try {
@@ -33,9 +46,10 @@ function fmtMonthLabel(month) {
 /**
  * Generate a professional A4 salary slip PDF buffer using pdfkit.
  */
-function generateSalarySlipPdf(data) {
+async function generateSalarySlipPdf(data) {
+    const PDFDocument = await getPdfKit();
     return new Promise((resolve, reject) => {
-        const doc = new pdfkit_1.default({ size: "A4", margin: 40 });
+        const doc = new PDFDocument({ size: "A4", margin: 40 });
         const chunks = [];
         doc.on("data", (chunk) => chunks.push(chunk));
         doc.on("end", () => resolve(Buffer.concat(chunks)));
