@@ -53,7 +53,8 @@ export default function LoginPage() {
                 data = {};
             }
             if (!res.ok) {
-                setError(data.error || `Login failed (HTTP ${res.status})`);
+                const msg = data.details ? `${data.error}: ${data.details}` : data.error;
+                setError(msg || `Login failed (HTTP ${res.status})`);
                 return;
             }
             qc.clear();
