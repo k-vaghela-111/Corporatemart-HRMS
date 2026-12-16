@@ -44,9 +44,16 @@ export default function LoginPage() {
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({ email: loginEmail, password: loginPassword }),
             });
-            const data = await res.json();
+            const rawText = await res.text();
+            let data = {};
+            try {
+                data = rawText ? JSON.parse(rawText) : {};
+            }
+            catch {
+                data = {};
+            }
             if (!res.ok) {
-                setError(data.error || "Login failed");
+                setError(data.error || `Login failed (HTTP ${res.status})`);
                 return;
             }
             qc.clear();

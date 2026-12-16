@@ -81,5 +81,14 @@ app.use("/api/accounts", payroll_1.accountsRouter);
 app.use("/api/slips", payroll_1.slipsRouter);
 app.use("/api", admin_1.default);
 
+app.use("/api", (_req, res) => {
+    res.status(404).json({ error: "API endpoint not found" });
+});
+
+app.use((err, _req, res, _next) => {
+    console.error("Unhandled API error:", err);
+    res.status(500).json({ error: err?.message || "Internal server error" });
+});
+
 module.exports = app;
 module.exports.default = app;
