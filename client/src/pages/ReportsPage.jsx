@@ -1,0 +1,248 @@
+import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { FileSpreadsheet, Search, RotateCcw } from "lucide-react";
+import { BrandedLoader, Button, Card, Input, Select, StatusBadge } from "../components/ui/primitives";
+import { formatINR, getCurrentMonth } from "../lib/utils";
+import { exportToExcel } from "../lib/export-excel";
+const DEFAULT_DEPARTMENTS = ["Engineering", "Sales", "Operations", "HR", "Finance"];
+
+export default function ReportsPage() {
+    const [type, setType] = useState("payroll_register");
+    const [month, setMonth] = useState(getCurrentMonth());
+    const [search, setSearch] = useState("");
+    const [department, setDepartment] = useState("ALL");
+    const [payStatusFilter, setPayStatusFilter] = useState("ALL");
+
+    const { data: meData } = useQuery({
+        queryKey: ["auth-me"],
+        queryFn: () => fetch("/api/auth/me", { credentials: "include" }).then((r) => r.json()),
+    });
+    const isAccounts = meData?.user?.role === "ACCOUNTS";
+
+    const { data, isLoading } = useQuery({
+        queryKey: ["reports", type, month],
+        queryFn: () => fetch(`/api/reports?type=${type}&month=${month}`, { credentials: "include" }).then((r) => r.json()),
+    });
+
+    const rawRows = data?.rows || [];
+    const q = search.trim().toLowerCase();
+    const filteredRows = rawRows.filter((r) => {
+        if (department !== "ALL" && r.department && r.department !== department)
+            return false;
+        if (type === "payroll_register" && payStatusFilter !== "ALL" && r.paymentStatus !== payStatusFilter)
+            return false;
+        if (!q)
+            return true;
+        return [r.employeeCode, r.employeeName, r.department]
+            .filter(Boolean)
+            .some((v) => String(v).toLowerCase().includes(q));
+    });
+
+    const filteredJoiners = (data?.joiners || []).filter((j) => {
+        if (department !== "ALL" && j.employment?.department !== department)
+            return false;
+        if (!q)
+            return true;
+        return [j.employeeCode, j.personal?.fullName, j.employment?.department]
+            .filter(Boolean)
+            .some((v) => String(v).toLowerCase().includes(q));
+    });
+    const filteredLeavers = (data?.leavers || []).filter((l) => {
+        if (department !== "ALL" && l.employment?.department !== department)
+            return false;
+        if (!q)
+            return true;
+        return [l.employeeCode, l.personal?.fullName, l.employment?.department]
+            .filter(Boolean)
+            .some((v) => String(v).toLowerCase().includes(q));
+    });
+
+    const toRs = (p) => Number(((Number(p) || 0) / 100).toFixed(2));
+
+    function handleExportExcel() {
+        if (type === "payroll_register") {
+            exportToExcel(`payroll-register-${month}.xlsx`, "Payroll Register", [
+                { header: "Emp ID", key: "employeeCode" },
+                { header: "Employee Name", key: "employeeName" },
+                { header: "Department", key: "department" },
+                { header: "Payable Days", key: "payableDays" },
+                { header: "Gross Earned (INR)", value: (r) => toRs(r.grossEarnedPaise) },
+                { header: "Deductions (INR)", value: (r) => toRs(r.totalDeductionsPaise) },
+                { header: "Net Pay (INR)", value: (r) => toRs(r.netPayPaise) },
+                { header: "Payment Status", key: "paymentStatus" },
+                { header: "UTR / Ref", value: (r) => r.utrReference || "" },
+            ], filteredRows);
+            return;
+        }
+        if (type === "department_cost") {
+            exportToExcel(`department-cost-${month}.xlsx`, "Department Cost", [
+                { header: "Department", key: "department" },
+                { header: "Employees", key: "employees" },
+                { header: "Gross (INR)", value: (r) => toRs(r.grossPaise) },
+                { header: "Deductions (INR)", value: (r) => toRs(r.deductionsPaise) },
+                { header: "Net Cost (INR)", value: (r) => toRs(r.netPaise) },
+            ], filteredRows);
+            return;
+        }
+        if (type === "statutory_summary") {
+            exportToExcel(`statutory-summary-${month}.xlsx`, "Statutory Deductions", [
+                { header: "Emp ID", key: "employeeCode" },
+                { header: "Employee Name", key: "employeeName" },
+                { header: "Department", key: "department" },
+                { header: "PF (INR)", value: (r) => toRs(r.pfPaise) },
+                { header: "ESI (INR)", value: (r) => toRs(r.esiPaise) },
+                { header: "PT (INR)", value: (r) => toRs(r.ptPaise) },
+                { header: "TDS (INR)", value: (r) => toRs(r.tdsPaise) },
+            ], filteredRows);
+            return;
+        }
+        if (type === "attendance_summary") {
+            exportToExcel(`attendance-summary-${month}.xlsx`, "Attendance Summary", [
+                { header: "Emp ID", key: "employeeCode" },
+                { header: "Employee Name", key: "employeeName" },
+                { header: "Department", key: "department" },
+                { header: "Present", key: "PRESENT" },
+                { header: "Work From Home (WFH)", key: "WFH" },
+                { header: "Half Day", key: "HALF_DAY" },
+                { header: "Paid Leave", key: "PAID_LEAVE" },
+                { header: "Absent", key: "ABSENT" },
+            ], filteredRows);
+            return;
+        }
+        if (type === "joiners_leavers") {
+            const combined = [
+                ...filteredJoiners.map((j) => ({
+                    type: "JOINER",
+                    code: j.employeeCode,
+                    name: j.personal?.fullName || "",
+                    dept: j.employment?.department || "",
+                    date: j.employment?.dateOfJoining || "",
+                })),
+                ...filteredLeavers.map((l) => ({
+                    type: "LEAVER",
+                    code: l.employeeCode,
+                    name: l.personal?.fullName || "",
+                    dept: l.employment?.department || "",
+                    date: l.exitInfo?.lastWorkingDay || "",
+                })),
+            ];
+            exportToExcel(`joiners-leavers-${month}.xlsx`, "Joiners & Leavers", [
+                { header: "Movement", key: "type" },
+                { header: "Emp ID", key: "code" },
+                { header: "Employee Name", key: "name" },
+                { header: "Department", key: "dept" },
+                { header: "Joining / LWD", key: "date" },
+            ], combined);
+        }
+    }
+
+    const canExport = type === "joiners_leavers"
+        ? (filteredJoiners.length + filteredLeavers.length) > 0
+        : filteredRows.length > 0;
+    const dynamicDepts = Array.from(new Set([
+        ...DEFAULT_DEPARTMENTS,
+        ...rawRows.map((r) => r.department).filter(Boolean),
+        ...(data?.joiners || []).map((j) => j.employment?.department).filter(Boolean),
+        ...(data?.leavers || []).map((l) => l.employment?.department).filter(Boolean),
+    ])).sort();
+    const hasActiveFilters = Boolean(search.trim()) || department !== "ALL" || (type === "payroll_register" && payStatusFilter !== "ALL");
+    function clearFilters() {
+        setSearch("");
+        setDepartment("ALL");
+        setPayStatusFilter("ALL");
+    }
+
+    return (<div className="space-y-6">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight">Reports</h1>
+          <p className="text-sm text-slate-500">Filter and export payroll, department cost, statutory, and attendance reports to Excel.</p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <Select value={type} onChange={(e) => {
+                setType(e.target.value);
+                clearFilters();
+            }} className="w-52">
+            <option value="payroll_register">Payroll Register</option>
+            <option value="department_cost">Department Cost</option>
+            <option value="statutory_summary">PF / ESI / PT / TDS</option>
+            {!isAccounts && (<>
+                <option value="attendance_summary">Attendance Summary</option>
+                <option value="joiners_leavers">Joiners &amp; Leavers</option>
+              </>)}
+          </Select>
+          <Input type="month" value={month} onChange={(e) => setMonth(e.target.value)} className="w-44 shrink-0"/>
+          <Button variant="outline" onClick={handleExportExcel} disabled={!canExport} className="whitespace-nowrap">
+            <FileSpreadsheet className="w-4 h-4 text-emerald-600"/> Export Excel
+          </Button>
+        </div>
+      </div>
+
+      <Card className="p-4 space-y-2.5">
+        <div className="flex flex-col lg:flex-row lg:items-center gap-3">
+          <div className="relative flex-1 min-w-0">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3 pointer-events-none"/>
+            <Input placeholder="Filter by Emp ID, name, or department..." value={search} onChange={(e) => setSearch(e.target.value)} className="pl-10"/>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 lg:flex lg:items-center shrink-0">
+            <Select value={department} onChange={(e) => setDepartment(e.target.value)} className="lg:w-44">
+              <option value="ALL">All Departments</option>
+              {dynamicDepts.map((d) => (<option key={d} value={d}>{d}</option>))}
+            </Select>
+            {type === "payroll_register" && (<Select value={payStatusFilter} onChange={(e) => setPayStatusFilter(e.target.value)} className="lg:w-40">
+                <option value="ALL">All Payment</option>
+                <option value="PAID">Paid</option>
+                <option value="UNPAID">Unpaid</option>
+              </Select>)}
+          </div>
+          {hasActiveFilters && (<Button type="button" size="sm" variant="outline" onClick={clearFilters} className="h-10 shrink-0 whitespace-nowrap">
+              <RotateCcw className="w-3.5 h-3.5"/> Clear
+            </Button>)}
+        </div>
+        {hasActiveFilters && type !== "joiners_leavers" && (<p className="text-xs text-slate-500">
+            Showing <strong className="text-slate-800 dark:text-slate-200">{filteredRows.length}</strong> of{" "}
+            <strong className="text-slate-800 dark:text-slate-200">{rawRows.length}</strong> row(s)
+          </p>)}
+      </Card>
+
+      <Card className="overflow-hidden">
+        <div className="overflow-x-auto">
+          {isLoading ? (<BrandedLoader label="Generating report..."/>) : type === "joiners_leavers" ? (<div className="p-6 grid grid-cols-1 md:grid-cols-2 gap-6">
+              <div>
+                <h3 className="font-bold text-sm mb-2">New Joiners ({filteredJoiners.length})</h3>
+                <ul className="space-y-2 text-sm">
+                  {filteredJoiners.length === 0 ? (<li className="text-xs text-slate-400">No joiners match your filter.</li>) : filteredJoiners.map((j) => (<li key={j._id} className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/50">
+                      {j.employeeCode} · {j.personal.fullName} ({j.employment.department}) — {j.employment.dateOfJoining}
+                    </li>))}
+                </ul>
+              </div>
+              <div>
+                <h3 className="font-bold text-sm mb-2">Leavers ({filteredLeavers.length})</h3>
+                <ul className="space-y-2 text-sm">
+                  {filteredLeavers.length === 0 ? (<li className="text-xs text-slate-400">No leavers match your filter.</li>) : filteredLeavers.map((l) => (<li key={l._id} className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/50">
+                      {l.employeeCode} · {l.personal.fullName} — LWD: {l.exitInfo?.lastWorkingDay}
+                    </li>))}
+                </ul>
+              </div>
+            </div>) : filteredRows.length === 0 ? (<p className="p-10 text-center text-sm text-slate-500">No data available for {month}.</p>) : (<table className="w-full text-sm text-left">
+              <thead className="bg-slate-50 dark:bg-slate-800/60 text-xs uppercase text-slate-500 border-b border-slate-200 dark:border-slate-800">
+                <tr>
+                  {type === "payroll_register" && (<><th className="px-4 py-3">Emp ID</th><th className="px-4 py-3">Name</th><th className="px-4 py-3">Days</th><th className="px-4 py-3">Gross</th><th className="px-4 py-3">Deductions</th><th className="px-4 py-3">Net Pay</th><th className="px-4 py-3">Status</th></>)}
+                  {type === "department_cost" && (<><th className="px-4 py-3">Department</th><th className="px-4 py-3">Employees</th><th className="px-4 py-3">Gross</th><th className="px-4 py-3">Deductions</th><th className="px-4 py-3">Net Cost</th></>)}
+                  {type === "statutory_summary" && (<><th className="px-4 py-3">Emp ID</th><th className="px-4 py-3">Name</th><th className="px-4 py-3">PF</th><th className="px-4 py-3">ESI</th><th className="px-4 py-3">PT</th><th className="px-4 py-3">TDS</th></>)}
+                  {type === "attendance_summary" && (<><th className="px-4 py-3">Emp ID</th><th className="px-4 py-3">Name</th><th className="px-4 py-3">Present</th><th className="px-4 py-3" title="Work From Home">Work From Home (WFH)</th><th className="px-4 py-3">Half Day</th><th className="px-4 py-3">Paid Leave</th><th className="px-4 py-3">Absent</th></>)}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                {filteredRows.map((r, idx) => (<tr key={idx} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/35 transition-colors">
+                    {type === "payroll_register" && (<><td className="px-4 py-3 font-mono text-xs">{String(r.employeeCode)}</td><td className="px-4 py-3 font-medium">{String(r.employeeName)}</td><td className="px-4 py-3 tabular-nums">{String(r.payableDays)}</td><td className="px-4 py-3 tabular-nums">{formatINR(Number(r.grossEarnedPaise))}</td><td className="px-4 py-3 tabular-nums">{formatINR(Number(r.totalDeductionsPaise))}</td><td className="px-4 py-3 font-bold tabular-nums">{formatINR(Number(r.netPayPaise))}</td><td className="px-4 py-3"><StatusBadge status={String(r.paymentStatus)}/></td></>)}
+                    {type === "department_cost" && (<><td className="px-4 py-3 font-medium">{String(r.department)}</td><td className="px-4 py-3 tabular-nums">{String(r.employees)}</td><td className="px-4 py-3 tabular-nums">{formatINR(Number(r.grossPaise))}</td><td className="px-4 py-3 tabular-nums">{formatINR(Number(r.deductionsPaise))}</td><td className="px-4 py-3 font-bold tabular-nums">{formatINR(Number(r.netPaise))}</td></>)}
+                    {type === "statutory_summary" && (<><td className="px-4 py-3 font-mono text-xs">{String(r.employeeCode)}</td><td className="px-4 py-3 font-medium">{String(r.employeeName)}</td><td className="px-4 py-3 tabular-nums">{formatINR(Number(r.pfPaise))}</td><td className="px-4 py-3 tabular-nums">{formatINR(Number(r.esiPaise))}</td><td className="px-4 py-3 tabular-nums">{formatINR(Number(r.ptPaise))}</td><td className="px-4 py-3 tabular-nums">{formatINR(Number(r.tdsPaise))}</td></>)}
+                    {type === "attendance_summary" && (<><td className="px-4 py-3 font-mono text-xs">{String(r.employeeCode)}</td><td className="px-4 py-3 font-medium">{String(r.employeeName)}</td><td className="px-4 py-3 tabular-nums">{String(r.PRESENT)}</td><td className="px-4 py-3 tabular-nums">{String(r.WFH)}</td><td className="px-4 py-3 tabular-nums">{String(r.HALF_DAY)}</td><td className="px-4 py-3 tabular-nums">{String(r.PAID_LEAVE)}</td><td className="px-4 py-3 tabular-nums">{String(r.ABSENT)}</td></>)}
+                  </tr>))}
+              </tbody>
+            </table>)}
+        </div>
+      </Card>
+    </div>);
+}

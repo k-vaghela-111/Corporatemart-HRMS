@@ -1,0 +1,80 @@
+"use strict";
+var __importDefault = (this && this.__importDefault) || function (mod) {
+    return (mod && mod.__esModule) ? mod : { "default": mod };
+};
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.mailService = void 0;
+const promises_1 = __importDefault(require("fs/promises"));
+const path_1 = __importDefault(require("path"));
+const nodemailer_1 = __importDefault(require("nodemailer"));
+function getMailDriver() {
+    return process.env.MAIL_DRIVER === "smtp" ? "smtp" : "dev";
+}
+const SERVER_ROOT = path_1.default.resolve(__dirname, "../..");
+function getDevMailDir() {
+    if (process.env.DEV_MAIL_DIR) {
+        return path_1.default.isAbsolute(process.env.DEV_MAIL_DIR)
+            ? process.env.DEV_MAIL_DIR
+            : path_1.default.resolve(SERVER_ROOT, process.env.DEV_MAIL_DIR);
+    }
+    if (process.env.VERCEL) {
+        return "/tmp/hr-dev-emails";
+    }
+    return path_1.default.resolve(SERVER_ROOT, "./dev-emails");
+}
+exports.mailService = {
+    async send(options) {
+        const from = process.env.MAIL_FROM || "HR Payroll <noreply@demo.local>";
+        if (getMailDriver() === "smtp") {
+            const transporter = nodemailer_1.default.createTransport({
+                host: process.env.SMTP_HOST,
+                port: Number(process.env.SMTP_PORT || 587),
+                secure: process.env.SMTP_SECURE === "true",
+                auth: {
+                    user: process.env.SMTP_USER,
+                    pass: process.env.SMTP_PASS,
+                },
+            });
+            const info = await transporter.sendMail({
+                from,
+                to: options.to,
+                subject: options.subject,
+                html: options.html,
+                text: options.text,
+                attachments: options.attachments?.map((a) => ({
+                    filename: a.filename,
+                    content: a.content,
+                    contentType: a.contentType,
+                })),
+            });
+            return { messageId: info.messageId, driver: "smtp" };
+        }
+        const dir = getDevMailDir();
+        await promises_1.default.mkdir(dir, { recursive: true });
+        const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+        const savedAttachments = [];
+        if (options.attachments?.length) {
+            for (const att of options.attachments) {
+                const attName = `${id}-${att.filename.replace(/[^a-zA-Z0-9._-]/g, "_")}`;
+                await promises_1.default.writeFile(path_1.default.join(dir, attName), att.content);
+                savedAttachments.push(attName);
+            }
+        }
+        const record = {
+            id,
+            from,
+            to: options.to,
+            subject: options.subject,
+            html: options.html,
+            attachments: savedAttachments,
+            sentAt: new Date().toISOString(),
+        };
+        const jsonFile = `${id}.json`;
+        await promises_1.default.writeFile(path_1.default.join(dir, jsonFile), JSON.stringify(record, null, 2), "utf8");
+        return {
+            messageId: `dev-${id}`,
+            driver: "dev",
+            previewFile: jsonFile,
+        };
+    },
+};

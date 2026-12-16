@@ -1,0 +1,85 @@
+"use strict";
+var __importDefault = (this && this.__importDefault) || function (mod) {
+    return (mod && mod.__esModule) ? mod : { "default": mod };
+};
+Object.defineProperty(exports, "__esModule", { value: true });
+require("dotenv/config");
+const path_1 = __importDefault(require("path"));
+const dotenv_1 = __importDefault(require("dotenv"));
+if (!process.env.MONGODB_URI) {
+    dotenv_1.default.config({ path: path_1.default.resolve(__dirname, "../.env") });
+}
+const express_1 = __importDefault(require("express"));
+const cors_1 = __importDefault(require("cors"));
+const helmet_1 = __importDefault(require("helmet"));
+const cookie_parser_1 = __importDefault(require("cookie-parser"));
+const db_1 = require("./lib/db");
+const auth_1 = __importDefault(require("./routes/auth"));
+const users_1 = __importDefault(require("./routes/users"));
+const files_1 = __importDefault(require("./routes/files"));
+const onboarding_1 = __importDefault(require("./routes/onboarding"));
+const employees_1 = __importDefault(require("./routes/employees"));
+const attendance_1 = require("./routes/attendance");
+const payroll_1 = require("./routes/payroll");
+const admin_1 = __importDefault(require("./routes/admin"));
+
+const app = (0, express_1.default)();
+app.set("trust proxy", 1);
+
+const allowedOrigins = new Set(
+    [
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+        process.env.CLIENT_URL,
+        process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : undefined,
+        process.env.VERCEL_PROJECT_PRODUCTION_URL
+            ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`
+            : undefined,
+    ].filter(Boolean)
+);
+
+app.use((0, helmet_1.default)());
+app.use((0, cors_1.default)({
+    origin(origin, cb) {
+        if (!origin || allowedOrigins.has(origin) || origin.endsWith(".vercel.app")) {
+            cb(null, true);
+        }
+        else {
+            cb(null, false);
+        }
+    },
+    credentials: true,
+}));
+app.use((0, cookie_parser_1.default)());
+app.use(express_1.default.json({ limit: "10mb" }));
+
+app.get("/api/health", (_req, res) => {
+    res.json({ ok: true, env: process.env.VERCEL ? "vercel" : "node" });
+});
+
+app.use("/api", async (_req, res, next) => {
+    try {
+        await (0, db_1.connectDB)();
+        next();
+    }
+    catch (err) {
+        console.error("Database connection error:", err);
+        res.status(500).json({ error: "Database connection failed" });
+    }
+});
+
+app.use("/api/auth", auth_1.default);
+app.use("/api/users", users_1.default);
+app.use("/api/files", files_1.default);
+app.use("/api/onboarding", onboarding_1.default);
+app.use("/api/employees", employees_1.default);
+app.use("/api/attendance", attendance_1.attendanceRouter);
+app.use("/api/leaves", attendance_1.leavesRouter);
+app.use("/api/holidays", attendance_1.holidaysRouter);
+app.use("/api/payroll", payroll_1.payrollRouter);
+app.use("/api/accounts", payroll_1.accountsRouter);
+app.use("/api/slips", payroll_1.slipsRouter);
+app.use("/api", admin_1.default);
+
+module.exports = app;
+module.exports.default = app;
