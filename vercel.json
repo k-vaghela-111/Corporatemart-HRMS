@@ -10,6 +10,14 @@
       "includeFiles": "server/**"
     }
   },
+  "headers": [
+    {
+      "source": "/assets/(.*)",
+      "headers": [
+        { "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }
+      ]
+    }
+  ],
   "rewrites": [
     { "source": "/api/(.*)", "destination": "/api/index.js?__path=$1" },
     { "source": "/((?!api/).*)", "destination": "/index.html" }

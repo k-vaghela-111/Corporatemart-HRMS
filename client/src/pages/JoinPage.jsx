@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { CheckCircle2, ChevronLeft, ChevronRight, Lock, Edit3, AlertTriangle, PenTool, } from "lucide-react";
-import { Button, Card, Input, Label, Select, Textarea, } from "../components/ui/primitives";
+import { BrandedLoader, Button, Card, Input, Label, Select, Textarea, } from "../components/ui/primitives";
 import { FileUpload } from "../components/ui/file-upload";
 import { useToast } from "../components/providers";
 const DRAFT_KEY = "corporatemart_onboarding_draft_v2";
@@ -70,6 +70,7 @@ export default function JoinPage() {
     const [passcode, setPasscode] = useState("");
     const [companyName, setCompanyName] = useState("Company");
     const [step, setStep] = useState(0);
+    const [stepError, setStepError] = useState("");
     const [form, setForm] = useState(INITIAL_STATE);
     const [submitting, setSubmitting] = useState(false);
     const [submittedRef, setSubmittedRef] = useState("");
@@ -102,6 +103,9 @@ export default function JoinPage() {
     useEffect(() => {
         if (!submittedRef) {
             localStorage.setItem(DRAFT_KEY, JSON.stringify(form));
+        }
+        if (stepError) {
+            setStepError("");
         }
     }, [form, submittedRef]);
     async function verifyPasscode(e) {
@@ -145,22 +149,44 @@ export default function JoinPage() {
     function validateStep(currentStep) {
         if (currentStep === 0) {
             const p = form.personal;
-            if (!p.fullName.trim() || !p.dob || !p.email.trim())
-                return "Please fill full name, DOB, and email.";
+            if (!p.fullName.trim() || p.fullName.trim().length < 2)
+                return "Please enter your full name (minimum 2 characters).";
+            if (!p.dob)
+                return "Date of birth is required.";
+            if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(p.email.trim()))
+                return "Please enter a valid personal email address.";
             if (!/^[6-9]\d{9}$/.test(p.phone))
-                return "Enter a valid 10-digit Indian mobile number.";
-            if (!p.emergencyContactName || !/^\d{10}$/.test(p.emergencyContactPhone))
-                return "Enter valid emergency contact details (10-digit phone).";
-            if (!p.currentAddress.trim() || !p.permanentAddress.trim())
-                return "Both current and permanent addresses are required.";
+                return "Enter a valid 10-digit Indian mobile number (starts with 6–9).";
+            if (!p.emergencyContactName.trim() || p.emergencyContactName.trim().length < 2)
+                return "Emergency contact name is required.";
+            if (!p.emergencyContactRelation.trim() || p.emergencyContactRelation.trim().length < 2)
+                return "Emergency contact relationship is required.";
+            if (!/^\d{10}$/.test(p.emergencyContactPhone))
+                return "Enter a valid 10-digit emergency contact phone number.";
+            if (!p.currentAddress.trim() || p.currentAddress.trim().length < 5)
+                return "Current address is required (minimum 5 characters).";
+            if (!p.permanentAddress.trim() || p.permanentAddress.trim().length < 5)
+                return "Permanent address is required (minimum 5 characters).";
         }
         if (currentStep === 1) {
-            if (!form.family.fatherName.trim() || !form.family.motherName.trim())
-                return "Father's and Mother's names are required.";
+            if (!form.family.fatherName.trim() || form.family.fatherName.trim().length < 2)
+                return "Father's full name is required.";
+            if (!/^\d{10}$/.test(form.family.fatherPhone || ""))
+                return "Enter a valid 10-digit phone number for father.";
+            if (!form.family.motherName.trim() || form.family.motherName.trim().length < 2)
+                return "Mother's full name is required.";
         }
         if (currentStep === 2) {
+            if (!form.education.highestQualification.trim() || form.education.highestQualification.trim().length < 2)
+                return "Highest qualification is required.";
+            if (!form.education.institution.trim() || form.education.institution.trim().length < 2)
+                return "College / University / Board name is required.";
+            if (!form.education.certificateKey)
+                return "Please upload your qualification / degree certificate.";
+        }
+        if (currentStep === 3) {
             if (!/^\d{12}$/.test(form.identity.aadhaarNumber))
-                return "Aadhaar must be exactly 12 digits.";
+                return "Aadhaar number must be exactly 12 digits.";
             if (!form.identity.aadhaarFrontKey)
                 return "Please upload Aadhaar front document.";
             if (!/^[A-Z]{5}[0-9]{4}[A-Z]{1}$/.test(form.identity.panNumber.toUpperCase()))
@@ -168,35 +194,70 @@ export default function JoinPage() {
             if (!form.identity.panDocKey)
                 return "Please upload PAN document.";
         }
-        if (currentStep === 3) {
-            if (!form.bank.holderName || !form.bank.bankName || !form.bank.branch)
-                return "Please fill bank holder name, bank name, and branch.";
+        if (currentStep === 4) {
+            if (!form.bank.holderName.trim() || form.bank.holderName.trim().length < 2)
+                return "Account holder name is required.";
+            if (!form.bank.bankName.trim() || form.bank.bankName.trim().length < 2)
+                return "Bank name is required.";
             if (!/^\d{9,18}$/.test(form.bank.accountNumber))
-                return "Account number must be 9-18 digits.";
+                return "Account number must be 9–18 digits.";
             if (form.bank.accountNumber !== form.bank.confirmAccountNumber)
                 return "Account numbers do not match.";
             if (!/^[A-Z]{4}0[A-Z0-9]{6}$/.test(form.bank.ifsc.toUpperCase()))
                 return "Invalid IFSC code (e.g. HDFC0001234).";
+            if (!form.bank.branch.trim() || form.bank.branch.trim().length < 2)
+                return "Bank branch name is required.";
             if (!form.bank.chequeKey)
                 return "Please upload bank account proof PDF (passbook or statement).";
         }
-        if (currentStep === 4) {
-            if (!form.previousEmployment.highestQualification.trim())
-                return "Highest qualification is required.";
-            if (!form.previousEmployment.certificateKey)
-                return "Please upload qualification certificate.";
+        if (currentStep === 6) {
+            if (form.health.status === "HAS_CONCERN" && (!form.health.description || form.health.description.trim().length < 3))
+                return "Please describe your health concern / medical condition.";
+            if (!form.declarationAccepted)
+                return "Please accept the declaration before submitting.";
         }
         return null;
     }
+    function goToStep(targetIdx) {
+        if (targetIdx <= step) {
+            setStepError("");
+            setStep(targetIdx);
+            return;
+        }
+        for (let s = step; s < targetIdx; s++) {
+            const err = validateStep(s);
+            if (err) {
+                setStep(s);
+                setStepError(err);
+                toast(err, "error");
+                return;
+            }
+        }
+        setStepError("");
+        setStep(targetIdx);
+    }
     function handleNext() {
+        const err = validateStep(step);
+        if (err) {
+            setStepError(err);
+            toast(err, "error");
+            return;
+        }
+        setStepError("");
         setStep((s) => Math.min(STEPS.length - 1, s + 1));
     }
     async function handleSubmit(e) {
         e.preventDefault();
-        if (!form.declarationAccepted) {
-            toast("Please accept the declaration", "error");
-            return;
+        for (let s = 0; s < STEPS.length; s++) {
+            const err = validateStep(s);
+            if (err) {
+                setStep(s);
+                setStepError(err);
+                toast(err, "error");
+                return;
+            }
         }
+        setStepError("");
         setSubmitting(true);
         try {
             const res = await fetch("/api/onboarding/submit", {
@@ -265,9 +326,7 @@ export default function JoinPage() {
         }));
     }
     if (statusLoading) {
-        return (<div className="min-h-screen flex items-center justify-center">
-        <p className="text-sm text-slate-500">Loading onboarding portal...</p>
-      </div>);
+        return <BrandedLoader fullScreen label="Loading onboarding form..."/>;
     }
     if (!enabled) {
         return (<div className="min-h-screen flex items-center justify-center p-4 bg-slate-50 dark:bg-slate-950">
@@ -316,6 +375,9 @@ export default function JoinPage() {
               {submittedRef}
             </p>
           </div>
+          <p className="text-xs text-slate-400">
+            Save this reference number for your records. You may safely close this page now.
+          </p>
         </Card>
       </div>);
     }
@@ -363,7 +425,7 @@ export default function JoinPage() {
             </form>
           </Card>) : (<>
             <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2">
-              {STEPS.map((label, idx) => (<button key={label} type="button" onClick={() => setStep(idx)} className={`text-left px-3 py-2 rounded-xl border text-xs font-semibold transition-all cursor-pointer ${idx === step
+              {STEPS.map((label, idx) => (<button key={label} type="button" onClick={() => goToStep(idx)} className={`text-left px-3 py-2 rounded-xl border text-xs font-semibold transition-all cursor-pointer ${idx === step
                     ? "border-indigo-600 bg-indigo-600 text-white shadow-sm"
                     : idx < step
                         ? "border-emerald-300 bg-emerald-50 text-emerald-800 dark:bg-emerald-950/40 dark:border-emerald-800 dark:text-emerald-300"
@@ -375,6 +437,10 @@ export default function JoinPage() {
 
             <Card className="p-6">
               <form onSubmit={handleSubmit} className="space-y-5">
+                {stepError && (<div className="rounded-xl border border-rose-200 bg-rose-50 dark:border-rose-900/60 dark:bg-rose-950/40 px-4 py-3 text-sm font-medium text-rose-700 dark:text-rose-300 flex items-center gap-2.5">
+                    <AlertTriangle className="w-4 h-4 shrink-0"/>
+                    <span>{stepError}</span>
+                  </div>)}
                 <input type="text" value={form.honeypot} onChange={(e) => setForm((p) => ({ ...p, honeypot: e.target.value }))} className="hidden" tabIndex={-1} autoComplete="off"/>
 
                 {step === 0 && (<div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -739,7 +805,10 @@ export default function JoinPage() {
                   </div>)}
 
                 <div className="flex items-center justify-between pt-4 border-t border-slate-200 dark:border-slate-800">
-                  <Button type="button" variant="outline" onClick={() => setStep((s) => Math.max(0, s - 1))} disabled={step === 0}>
+                  <Button type="button" variant="outline" onClick={() => {
+                    setStepError("");
+                    setStep((s) => Math.max(0, s - 1));
+                }} disabled={step === 0}>
                     <ChevronLeft className="w-4 h-4"/> Previous
                   </Button>
                   {step < STEPS.length - 1 ? (<Button type="button" onClick={handleNext}>
