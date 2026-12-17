@@ -5,6 +5,7 @@ exports.numberToWordsINR = numberToWordsINR;
 exports.getDaysInMonth = getDaysInMonth;
 exports.getCurrentMonth = getCurrentMonth;
 exports.getTodayDate = getTodayDate;
+exports.getISTDateTime = getISTDateTime;
 /**
  * Format integer paise as INR currency string, e.g. ₹45,250.00
  */
@@ -91,11 +92,27 @@ function getDaysInMonth(month) {
     const [y, m] = month.split("-").map(Number);
     return new Date(y, m, 0).getDate();
 }
+function getISTDateTime(now = new Date()) {
+    const parts = new Intl.DateTimeFormat("en-CA", {
+        timeZone: "Asia/Kolkata",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+        hour: "2-digit",
+        minute: "2-digit",
+        hour12: false,
+    }).formatToParts(now);
+    const map = Object.fromEntries(parts.map((p) => [p.type, p.value]));
+    const dateStr = `${map.year}-${map.month}-${map.day}`;
+    const hour = Number(map.hour) % 24;
+    const minute = Number(map.minute);
+    const [y, m, d] = dateStr.split("-").map(Number);
+    const dayOfWeek = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+    return { dateStr, monthStr: `${map.year}-${map.month}`, hour, minute, dayOfWeek };
+}
 function getCurrentMonth() {
-    const now = new Date();
-    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+    return getISTDateTime().monthStr;
 }
 function getTodayDate() {
-    const now = new Date();
-    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+    return getISTDateTime().dateStr;
 }

@@ -20,6 +20,7 @@ const jsonwebtoken_1 = __importDefault(require("jsonwebtoken"));
 exports.AUTH_COOKIE_NAME = "hr_payroll_token";
 exports.REFRESH_COOKIE_NAME = "hr_payroll_refresh";
 exports.STAFF_ROLES = new Set(["ADMIN", "HR", "ACCOUNTS"]);
+exports.ALL_ROLES = new Set(["ADMIN", "HR", "ACCOUNTS", "EMPLOYEE"]);
 function getJwtSecret() {
     return (process.env.JWT_SECRET ||
         "local-dev-jwt-secret-key-at-least-32-chars-long");
@@ -37,7 +38,7 @@ function signRefreshToken(userId) {
 function verifyAuthToken(token) {
     try {
         const decoded = jsonwebtoken_1.default.verify(token, getJwtSecret());
-        if (!decoded.userId || !decoded.role || !exports.STAFF_ROLES.has(decoded.role))
+        if (!decoded.userId || !decoded.role || !exports.ALL_ROLES.has(decoded.role))
             return null;
         return decoded;
     }

@@ -6,7 +6,7 @@
     "node": "22.x"
   },
   "scripts": {
-    "dev": "node --watch src/index.js",
+    "dev": "node --watch-path=src src/index.js",
     "build": "node -c src/app.js && node -c src/index.js",
     "start": "node src/index.js",
     "seed": "node src/scripts/seed.js",

@@ -1,4 +1,5 @@
-import React from "react";
+import React, { useEffect } from "react";
+import { createPortal } from "react-dom";
 import { cn } from "../../lib/utils";
 import { X } from "lucide-react";
 
@@ -41,10 +42,15 @@ export function Button({ variant = "primary", size = "md", className, ...props }
     );
 }
 
-export const Input = React.forwardRef(function Input({ className, ...props }, ref) {
+export const Input = React.forwardRef(function Input({ className, type, min, max, ...props }, ref) {
+    const dateMin = type === "date" ? (min ?? "1900-01-01") : min;
+    const dateMax = type === "date" ? (max ?? "2099-12-31") : max;
     return (
       <input
         ref={ref}
+        type={type}
+        min={dateMin}
+        max={dateMax}
         className={cn(
           "w-full h-10 rounded-xl border border-slate-300/80 bg-white px-3.5 py-2 text-sm text-slate-900 shadow-2xs placeholder:text-slate-400 transition-colors hover:border-slate-400/80 focus:border-sky-500 focus:outline-none focus:ring-2 focus:ring-sky-500/20 disabled:bg-slate-100 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:hover:border-slate-600 dark:disabled:bg-slate-800",
           className
@@ -131,20 +137,63 @@ export function StatusBadge({ status }) {
 }
 
 export function Modal({ open, onClose, title, children, maxWidth = "max-w-lg" }) {
-    if (!open)
+    useEffect(() => {
+        if (!open)
+            return;
+        const onKeyDown = (e) => {
+            if (e.key === "Escape")
+                onClose?.();
+        };
+        window.addEventListener("keydown", onKeyDown);
+        return () => window.removeEventListener("keydown", onKeyDown);
+    }, [open, onClose]);
+
+    if (!open || typeof document === "undefined")
         return null;
-    return (
-      <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm">
-        <div className={cn("w-full rounded-2xl border border-slate-200/80 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900 max-h-[90vh] flex flex-col", maxWidth)}>
-          <div className="flex items-center justify-between border-b border-slate-100 px-6 py-4 dark:border-slate-800">
-            <h3 className="text-base font-bold tracking-tight">{title}</h3>
-            <button onClick={onClose} className="rounded-xl p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200 transition-colors">
-              <X className="w-4 h-4"/>
+
+    return createPortal(
+      <div
+        className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm overflow-y-auto"
+        onClick={(e) => {
+            if (e.target === e.currentTarget)
+                onClose?.();
+        }}
+      >
+        <div className={cn("w-full my-auto rounded-2xl border border-slate-200/80 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900 max-h-[90vh] flex flex-col", maxWidth)}>
+          <div className="flex items-center justify-between gap-3 border-b border-slate-100 px-6 py-4 dark:border-slate-800 shrink-0">
+            <h3 className="text-base font-bold tracking-tight text-slate-900 dark:text-white">{title}</h3>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close modal"
+              title="Close"
+              className="rounded-xl p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white transition-colors cursor-pointer shrink-0"
+            >
+              <X className="w-5 h-5"/>
             </button>
           </div>
           <div className="overflow-y-auto p-6">{children}</div>
         </div>
-      </div>
+      </div>,
+      document.body
+    );
+}
+
+export function ConfirmModal({ open, onClose, onConfirm, title = "Confirm Action", message, confirmLabel = "Confirm", variant = "primary", loading = false }) {
+    return (
+      <Modal open={open} onClose={loading ? () => {} : onClose} title={title} maxWidth="max-w-md">
+        <div className="space-y-5">
+          <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">{message}</p>
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="outline" onClick={onClose} disabled={loading}>
+              Cancel
+            </Button>
+            <Button type="button" variant={variant} onClick={onConfirm} disabled={loading}>
+              {loading ? "Processing..." : confirmLabel}
+            </Button>
+          </div>
+        </div>
+      </Modal>
     );
 }
 

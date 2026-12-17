@@ -49,6 +49,7 @@ const SalaryStructureSchema = new mongoose_1.Schema({
     daPaise: { type: Number, default: 0 },
     allowancesPaise: { type: Number, required: true },
     incentivePaise: { type: Number, default: 0 },
+    weeklyIncentivePaise: { type: Number, default: 0 },
     pfPaise: { type: Number, default: 0 },
     esiPaise: { type: Number, default: 0 },
     ptPaise: { type: Number, default: 0 },

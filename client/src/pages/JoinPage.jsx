@@ -3,6 +3,7 @@ import { CheckCircle2, ChevronLeft, ChevronRight, Lock, Edit3, AlertTriangle, Pe
 import { BrandedLoader, Button, Card, Input, Label, Select, Textarea, } from "../components/ui/primitives";
 import { FileUpload } from "../components/ui/file-upload";
 import { useToast } from "../components/providers";
+import { getTodayDate } from "../lib/utils";
 const DRAFT_KEY = "corporatemart_onboarding_draft_v2";
 const STEPS = ["Personal", "Family", "Education", "Identity", "Bank", "Employment", "Health & Submit"];
 const INITIAL_STATE = {
@@ -18,8 +19,6 @@ const INITIAL_STATE = {
         emergencyContactPhone: "",
         currentAddress: "",
         permanentAddress: "",
-        bloodGroup: "O+",
-        maritalStatus: "Single",
     },
     sameAsCurrent: false,
     family: { fatherName: "", fatherPhone: "", motherName: "", spouseName: "" },
@@ -149,10 +148,11 @@ export default function JoinPage() {
     function validateStep(currentStep) {
         if (currentStep === 0) {
             const p = form.personal;
+            const today = getTodayDate();
             if (!p.fullName.trim() || p.fullName.trim().length < 2)
                 return "Please enter your full name (minimum 2 characters).";
-            if (!p.dob)
-                return "Date of birth is required.";
+            if (!p.dob || !/^(19|20)\d{2}-\d{2}-\d{2}$/.test(p.dob) || p.dob > today)
+                return "Please enter a valid Date of Birth (4-digit year, not in future).";
             if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(p.email.trim()))
                 return "Please enter a valid personal email address.";
             if (!/^[6-9]\d{9}$/.test(p.phone))
@@ -181,14 +181,14 @@ export default function JoinPage() {
                 return "Highest qualification is required.";
             if (!form.education.institution.trim() || form.education.institution.trim().length < 2)
                 return "College / University / Board name is required.";
-            if (!form.education.certificateKey)
-                return "Please upload your qualification / degree certificate.";
+            if (form.education.passingYear && !/^(19[5-9]\d|20[0-3]\d)$/.test(form.education.passingYear))
+                return "Passing year must be a valid 4-digit year (e.g. 2023).";
         }
         if (currentStep === 3) {
             if (!/^\d{12}$/.test(form.identity.aadhaarNumber))
                 return "Aadhaar number must be exactly 12 digits.";
             if (!form.identity.aadhaarFrontKey)
-                return "Please upload Aadhaar front document.";
+                return "Please upload your Aadhaar document.";
             if (!/^[A-Z]{5}[0-9]{4}[A-Z]{1}$/.test(form.identity.panNumber.toUpperCase()))
                 return "PAN must match format ABCDE1234F.";
             if (!form.identity.panDocKey)
@@ -453,10 +453,18 @@ export default function JoinPage() {
                     </div>
                     <div>
                       <Label required>Date of Birth</Label>
-                      <Input type="date" value={form.personal.dob} onChange={(e) => setForm((p) => ({
-                    ...p,
-                    personal: { ...p.personal, dob: e.target.value },
-                }))}/>
+                      <Input type="date" min="1940-01-01" max={getTodayDate()} value={form.personal.dob} onChange={(e) => {
+                    let val = e.target.value;
+                    const parts = val.split("-");
+                    if (parts[0] && parts[0].length > 4) {
+                        parts[0] = parts[0].slice(0, 4);
+                        val = parts.join("-");
+                    }
+                    setForm((p) => ({
+                        ...p,
+                        personal: { ...p.personal, dob: val },
+                    }));
+                }}/>
                     </div>
                     <div>
                       <Label required>Gender</Label>
@@ -474,9 +482,9 @@ export default function JoinPage() {
                     </div>
                     <div>
                       <Label required>Personal Phone</Label>
-                      <Input value={form.personal.phone} maxLength={10} onChange={(e) => setForm((p) => ({
+                      <Input value={form.personal.phone} maxLength={10} placeholder="10-digit mobile" onChange={(e) => setForm((p) => ({
                     ...p,
-                    personal: { ...p.personal, phone: e.target.value },
+                    personal: { ...p.personal, phone: e.target.value.replace(/\D/g, "") },
                 }))}/>
                     </div>
                     <div>
@@ -508,11 +516,11 @@ export default function JoinPage() {
                     </div>
                     <div>
                       <Label required>Emergency Contact Phone</Label>
-                      <Input value={form.personal.emergencyContactPhone} maxLength={10} onChange={(e) => setForm((p) => ({
+                      <Input value={form.personal.emergencyContactPhone} maxLength={10} placeholder="10-digit phone" onChange={(e) => setForm((p) => ({
                     ...p,
                     personal: {
                         ...p.personal,
-                        emergencyContactPhone: e.target.value,
+                        emergencyContactPhone: e.target.value.replace(/\D/g, ""),
                     },
                 }))}/>
                     </div>
@@ -628,7 +636,7 @@ export default function JoinPage() {
                 }))}/>
                       </div>
                     </div>
-                    <FileUpload label="Qualification / Degree Certificate" required value={form.education.certificateKey} onChange={(k) => setForm((p) => ({
+                    <FileUpload label="Qualification / Degree Certificate (Optional)" value={form.education.certificateKey} onChange={(k) => setForm((p) => ({
                     ...p,
                     education: { ...p.education, certificateKey: k },
                 }))}/>
@@ -657,7 +665,7 @@ export default function JoinPage() {
                 }))}/>
                       </div>
                     </div>
-                    <FileUpload label="Aadhaar Front" required value={form.identity.aadhaarFrontKey} onChange={(k) => setForm((p) => ({
+                    <FileUpload label="Aadhaar Document" required value={form.identity.aadhaarFrontKey} onChange={(k) => setForm((p) => ({
                     ...p,
                     identity: { ...p.identity, aadhaarFrontKey: k },
                 }))}/>

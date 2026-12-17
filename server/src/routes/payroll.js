@@ -20,6 +20,7 @@ const crypto_1 = require("../lib/crypto");
 const utils_1 = require("../lib/utils");
 const audit_1 = require("../lib/audit");
 const notify_1 = require("../lib/notify");
+const sunday_attendance_1 = require("../lib/sunday-attendance");
 exports.payrollRouter = (0, express_1.Router)();
 exports.accountsRouter = (0, express_1.Router)();
 exports.slipsRouter = (0, express_1.Router)();
@@ -30,7 +31,7 @@ exports.payrollRouter.get("/", (0, auth_1.requireRole)(["ADMIN", "HR", "ACCOUNTS
     if (req.user.role === "ACCOUNTS") {
         filter.status = { $ne: "HR_DRAFT" };
     }
-    const runs = await PayrollRun_1.PayrollRun.find(filter).sort({ month: -1 }).lean();
+    const runs = await PayrollRun_1.PayrollRun.find(filter).sort({ month: -1, createdAt: -1 }).lean();
     res.json({ runs });
 });
 exports.payrollRouter.post("/calculate", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req, res) => {
@@ -43,14 +44,27 @@ exports.payrollRouter.post("/calculate", (0, auth_1.requireRole)(["ADMIN", "HR"]
     }
     const { month } = parsed.data;
     await (0, db_1.connectDB)();
-    const existingRun = await PayrollRun_1.PayrollRun.findOne({ month, deletedAt: null });
-    if (existingRun && existingRun.status !== "HR_DRAFT") {
-        res.status(400).json({
-            error: `Payroll for ${month} is in status ${existingRun.status} and cannot be recalculated by HR.`,
-        });
-        return;
+    await (0, sunday_attendance_1.ensureSundayAttendanceAutoFilled)().catch(() => null);
+    // Drop legacy unique month index if it exists so supplementary runs for mid-month joiners work
+    try {
+        const idxs = await PayrollRun_1.PayrollRun.collection.indexes();
+        const uniqueMonthIdx = idxs.find((i) => i.name === "month_1" && i.unique);
+        if (uniqueMonthIdx) {
+            await PayrollRun_1.PayrollRun.collection.dropIndex("month_1");
+        }
     }
-    const [settings, holidays, employees, salaryStructures, attendances] = await Promise.all([
+    catch {
+        // Ignore if index already dropped or non-unique
+    }
+    const [existingDraftRun, nonDraftRuns] = await Promise.all([
+        PayrollRun_1.PayrollRun.findOne({ month, status: "HR_DRAFT", deletedAt: null }),
+        PayrollRun_1.PayrollRun.find({ month, status: { $ne: "HR_DRAFT" }, deletedAt: null }).select("_id status").lean(),
+    ]);
+    const nonDraftRunIds = nonDraftRuns.map((r) => r._id);
+    const alreadyProcessedEmpIds = nonDraftRunIds.length
+        ? new Set((await PayrollItem_1.PayrollItem.find({ runId: { $in: nonDraftRunIds }, deletedAt: null }).distinct("employeeId")).map(String))
+        : new Set();
+    const [settings, holidays, allEligibleEmployees, salaryStructures, attendances] = await Promise.all([
         Settings_1.Settings.findOne({ key: "default" }).lean(),
         Holiday_1.Holiday.find({ date: { $regex: `^${month}` } }).lean(),
         Employee_1.Employee.find({
@@ -66,6 +80,15 @@ exports.payrollRouter.post("/calculate", (0, auth_1.requireRole)(["ADMIN", "HR"]
         SalaryStructure_1.SalaryStructure.find({ isActive: true }).lean(),
         Attendance_1.Attendance.find({ month }).lean(),
     ]);
+    const employees = allEligibleEmployees.filter((e) => !alreadyProcessedEmpIds.has(String(e._id)));
+    if (employees.length === 0) {
+        res.status(400).json({
+            error: nonDraftRuns.length
+                ? `All active employees for ${month} are already included in submitted/paid payroll runs.`
+                : `No eligible employees found for ${month}.`,
+        });
+        return;
+    }
     const salaryMap = new Map(salaryStructures.map((s) => [String(s.employeeId), s]));
     const attByEmp = new Map();
     for (const att of attendances) {
@@ -80,7 +103,7 @@ exports.payrollRouter.post("/calculate", (0, auth_1.requireRole)(["ADMIN", "HR"]
     const latePenalty = settings?.latePenaltyPerMarkPaise ?? 25000;
     const otRate = settings?.overtimeHourlyRatePaise ?? 30000;
     const result = await (0, db_1.withTransaction)(async (session) => {
-        let run = existingRun;
+        let run = existingDraftRun;
         if (!run) {
             const [created] = await PayrollRun_1.PayrollRun.create([
                 {
@@ -103,10 +126,12 @@ exports.payrollRouter.post("/calculate", (0, auth_1.requireRole)(["ADMIN", "HR"]
         let totalDeductionsPaise = 0;
         let totalNetPaise = 0;
         let employeeCount = 0;
+        const activeEmpIdsInRun = [];
         for (const emp of employees) {
             const sal = salaryMap.get(String(emp._id));
             if (!sal)
                 continue;
+            activeEmpIdsInRun.push(emp._id);
             const prev = oldMap.get(String(emp._id));
             const empAtt = attByEmp.get(String(emp._id)) || [];
             const calc = (0, payroll_calc_1.calculateEmployeePayroll)({
@@ -119,6 +144,7 @@ exports.payrollRouter.post("/calculate", (0, auth_1.requireRole)(["ADMIN", "HR"]
                 daPaise: sal.daPaise || 0,
                 allowancesPaise: sal.allowancesPaise,
                 incentivePaise: sal.incentivePaise || 0,
+                weeklyIncentivePaise: sal.weeklyIncentivePaise || 0,
                 pfPaise: sal.pfPaise,
                 esiPaise: sal.esiPaise,
                 ptPaise: sal.ptPaise,
@@ -166,6 +192,10 @@ exports.payrollRouter.post("/calculate", (0, auth_1.requireRole)(["ADMIN", "HR"]
             totalNetPaise += calc.netPayPaise;
             employeeCount++;
         }
+        await PayrollItem_1.PayrollItem.deleteMany({
+            runId: run._id,
+            employeeId: { $nin: activeEmpIdsInRun },
+        }, { session: session ?? undefined });
         run.totalGrossPaise = totalGrossPaise;
         run.totalDeductionsPaise = totalDeductionsPaise;
         run.totalNetPaise = totalNetPaise;
@@ -183,6 +213,23 @@ exports.payrollRouter.post("/calculate", (0, auth_1.requireRole)(["ADMIN", "HR"]
         details: { month, employeeCount: result.employeeCount },
     });
     res.json({ run: result });
+});
+// --- EMPLOYEE OWN SLIPS ---
+exports.payrollRouter.get("/my-slips", (0, auth_1.requireRole)(["EMPLOYEE"]), async (req, res) => {
+    if (!req.user.employeeId) {
+        res.json({ slips: [] });
+        return;
+    }
+    await (0, db_1.connectDB)();
+    const slips = await PayrollItem_1.PayrollItem.find({
+        employeeId: req.user.employeeId,
+        paymentStatus: "PAID",
+        deletedAt: null,
+    })
+        .sort({ month: -1 })
+        .limit(24)
+        .lean();
+    res.json({ slips });
 });
 exports.payrollRouter.get("/:runId", (0, auth_1.requireRole)(["ADMIN", "HR", "ACCOUNTS"]), async (req, res) => {
     await (0, db_1.connectDB)();
@@ -327,13 +374,8 @@ exports.payrollRouter.post("/:runId/send-to-accounts", (0, auth_1.requireRole)([
         run.sentToAccountsAt = new Date();
         run.returnRemarks = "";
         await run.save({ session: session ?? undefined });
-        await Attendance_1.AttendanceLock.findOneAndUpdate({ month: run.month }, {
-            $set: {
-                isLocked: true,
-                lockedBy: req.user.userId,
-                lockedAt: new Date(),
-            },
-        }, { upsert: true, session: session ?? undefined });
+        // Per-person attendance lock: lock ONLY employees included in this sent payroll run
+        await PayrollItem_1.PayrollItem.updateMany({ runId: req.params.runId, deletedAt: null }, { $set: { attendanceLocked: true, attendanceUnlockedReason: "" } }, { session: session ?? undefined });
     });
     await (0, audit_1.recordAuditLog)({
         actor: req.user,
@@ -384,7 +426,7 @@ exports.payrollRouter.post("/:runId/return-to-hr", (0, auth_1.requireRole)(["ADM
     run.returnedBy = req.user.userId;
     run.returnedAt = new Date();
     await run.save();
-    await Attendance_1.AttendanceLock.findOneAndUpdate({ month: run.month }, { $set: { isLocked: false, unlockReason: "Payroll returned to HR by Accounts" } });
+    await PayrollItem_1.PayrollItem.updateMany({ runId: req.params.runId, deletedAt: null }, { $set: { attendanceLocked: false, attendanceUnlockedReason: "Payroll returned to HR by Accounts" } });
     await (0, audit_1.recordAuditLog)({
         actor: req.user,
         action: "PAYROLL_RETURNED_TO_HR",
@@ -442,6 +484,7 @@ async function buildAndSaveSlipForItem(item, emp, settings, companyLogoBuffer) {
         bankName: emp?.bank?.bankName,
         accountMasked: emp?.bank?.accountMasked,
         totalDaysInMonth: item.totalDaysInMonth,
+        workingDaysBasis: item.workingDaysBasis || item.totalDaysInMonth,
         payableDays: item.payableDays,
         presentDays: item.presentDays,
         paidLeaveDays: item.paidLeaveDays,
@@ -451,6 +494,7 @@ async function buildAndSaveSlipForItem(item, emp, settings, companyLogoBuffer) {
         daEarnedPaise: item.daEarnedPaise || 0,
         allowancesEarnedPaise: item.allowancesEarnedPaise,
         incentiveEarnedPaise: item.incentiveEarnedPaise || 0,
+        weeklyIncentiveEarnedPaise: item.weeklyIncentiveEarnedPaise || 0,
         overtimePaise: item.overtimePaise,
         bonusPaise: item.bonusPaise,
         incentivesPaise: item.incentivesPaise,
@@ -636,7 +680,7 @@ exports.accountsRouter.get("/:runId/bank-csv", (0, auth_1.requireRole)(["ADMIN",
     res.send(rows.join("\n"));
 });
 // --- SLIPS ---
-exports.slipsRouter.get("/:itemId/download", (0, auth_1.requireRole)(["ADMIN", "HR", "ACCOUNTS"]), async (req, res) => {
+exports.slipsRouter.get("/:itemId/download", (0, auth_1.requireRole)(["ADMIN", "HR", "ACCOUNTS", "EMPLOYEE"]), async (req, res) => {
     await (0, db_1.connectDB)();
     const item = await PayrollItem_1.PayrollItem.findOne({
         _id: req.params.itemId,
@@ -644,6 +688,10 @@ exports.slipsRouter.get("/:itemId/download", (0, auth_1.requireRole)(["ADMIN", "
     });
     if (!item) {
         res.status(404).json({ error: "Salary slip record not found" });
+        return;
+    }
+    if (req.user.role === "EMPLOYEE" && String(item.employeeId) !== String(req.user.employeeId)) {
+        res.status(403).json({ error: "Forbidden: you can only access your own salary slips" });
         return;
     }
     let buffer = null;
@@ -779,7 +827,7 @@ exports.slipsRouter.post("/:itemId/send", (0, auth_1.requireRole)(["ADMIN", "HR"
         const msg = err instanceof Error ? err.message : "Failed to send email";
         item.slipStatus = "FAILED";
         item.slipError = msg;
-        await item.save();
+        await item.save().catch(() => null);
         res.status(500).json({ error: msg });
     }
 });

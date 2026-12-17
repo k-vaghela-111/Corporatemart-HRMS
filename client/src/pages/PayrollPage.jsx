@@ -1,7 +1,7 @@
 import React, { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Calculator, Send, Edit, AlertTriangle, CheckCircle2, Mail, Download, ExternalLink, FileSpreadsheet, Search, RotateCcw, Eye } from "lucide-react";
-import { BrandedLoader, Button, Card, Input, Label, Modal, Select, StatusBadge, } from "../components/ui/primitives";
+import { BrandedLoader, Button, Card, ConfirmModal, Input, Label, Modal, Select, StatusBadge, } from "../components/ui/primitives";
 import { useToast } from "../components/providers";
 import { formatINR, getCurrentMonth } from "../lib/utils";
 import { exportToExcel } from "../lib/export-excel";
@@ -9,10 +9,13 @@ export default function PayrollPage() {
     const qc = useQueryClient();
     const { toast } = useToast();
     const [month, setMonth] = useState(getCurrentMonth());
+    const [selectedRunId, setSelectedRunId] = useState("");
     const [calculating, setCalculating] = useState(false);
     const [sending, setSending] = useState(false);
     const [confirmSend, setConfirmSend] = useState(false);
     const [batchSending, setBatchSending] = useState(false);
+    const [sendingItemId, setSendingItemId] = useState("");
+    const [confirmAction, setConfirmAction] = useState(null);
     const [editItem, setEditItem] = useState(null);
     const [viewItem, setViewItem] = useState(null);
     const [bonusRupees, setBonusRupees] = useState(0);
@@ -29,7 +32,10 @@ export default function PayrollPage() {
         queryKey: ["payroll-runs"],
         queryFn: () => fetch("/api/payroll", { credentials: "include" }).then((r) => r.json()),
     });
-    const activeRunMeta = (runsData?.runs || []).find((r) => r.month === month);
+    const monthRuns = (runsData?.runs || []).filter((r) => r.month === month);
+    const activeRunMeta = (selectedRunId && monthRuns.find((r) => r._id === selectedRunId))
+        || monthRuns.find((r) => r.status === "HR_DRAFT")
+        || monthRuns[0];
     const { data: runDetail, isLoading: detailLoading } = useQuery({
         queryKey: ["payroll-run", activeRunMeta?._id],
         queryFn: () => fetch(`/api/payroll/${activeRunMeta._id}`, { credentials: "include" }).then((r) => r.json()),
@@ -66,7 +72,7 @@ export default function PayrollPage() {
             { header: "Employee Name", key: "employeeName" },
             { header: "Department", key: "department" },
             { header: "Designation", key: "designation" },
-            { header: "Payable Days", value: (i) => `${i.payableDays} / ${i.totalDaysInMonth}` },
+            { header: "Payable Days", value: (i) => `${i.payableDays} / ${i.workingDaysBasis || i.totalDaysInMonth}` },
             { header: "Gross Earned (INR)", value: (i) => toRs(i.grossEarnedPaise) },
             { header: "Additions (INR)", value: (i) => toRs(i.overtimePaise + i.bonusPaise + i.incentivesPaise + i.reimbursementsPaise) },
             { header: "Deductions (INR)", value: (i) => toRs(i.totalDeductionsPaise) },
@@ -118,19 +124,28 @@ export default function PayrollPage() {
         }
     }
     async function sendSingleSlip(itemId) {
-        const res = await fetch(`/api/slips/${itemId}/send`, {
-            method: "POST",
-            credentials: "include",
-        });
-        const d = await res.json();
-        if (!res.ok) {
-            toast(d.error || "Failed to generate & send slip", "error");
-            return;
+        setSendingItemId(itemId);
+        try {
+            const res = await fetch(`/api/slips/${itemId}/send`, {
+                method: "POST",
+                credentials: "include",
+            });
+            const d = await res.json().catch(() => ({}));
+            if (!res.ok) {
+                toast(d.error || `Failed to generate & send slip (HTTP ${res.status})`, "error");
+                return;
+            }
+            toast("Salary slip auto-generated & emailed to employee!", "success");
+            qc.invalidateQueries({ queryKey: ["payroll-run", run._id] });
+            qc.invalidateQueries({ queryKey: ["payroll-runs"] });
+            qc.invalidateQueries({ queryKey: ["dev-emails"] });
         }
-        toast("Salary slip auto-generated & emailed to employee!", "success");
-        qc.invalidateQueries({ queryKey: ["payroll-run", run._id] });
-        qc.invalidateQueries({ queryKey: ["payroll-runs"] });
-        qc.invalidateQueries({ queryKey: ["dev-emails"] });
+        catch {
+            toast("Unable to reach server while sending salary slip", "error");
+        }
+        finally {
+            setSendingItemId("");
+        }
     }
     async function sendAllSlips(retryFailed = false) {
         if (!run?._id)
@@ -140,6 +155,8 @@ export default function PayrollPage() {
             let hasMore = true;
             let loops = 0;
             let totalSentNow = 0;
+            let totalFailedNow = 0;
+            let lastErrors = [];
             while (hasMore && loops < 30) {
                 loops++;
                 const res = await fetch("/api/slips/send-batch", {
@@ -148,20 +165,33 @@ export default function PayrollPage() {
                     headers: { "Content-Type": "application/json" },
                     body: JSON.stringify({ runId: run._id, retryFailed }),
                 });
-                const d = await res.json();
+                const d = await res.json().catch(() => ({}));
                 if (!res.ok) {
-                    toast(d.error || "Batch send failed", "error");
+                    toast(d.error || `Batch send failed (HTTP ${res.status})`, "error");
                     break;
                 }
                 totalSentNow += d.sentNow || 0;
+                totalFailedNow += d.failedNow || 0;
+                if (Array.isArray(d.batchJob?.errors) && d.batchJob.errors.length > 0) {
+                    lastErrors = d.batchJob.errors;
+                }
                 hasMore = Boolean(d.hasMore);
                 qc.invalidateQueries({ queryKey: ["payroll-run", run._id] });
             }
             qc.invalidateQueries({ queryKey: ["payroll-runs"] });
             qc.invalidateQueries({ queryKey: ["dev-emails"] });
-            if (totalSentNow > 0) {
+            if (totalSentNow > 0 && totalFailedNow === 0) {
                 toast(`Auto-generated & emailed ${totalSentNow} salary slip(s) to paid employee(s)!`, "success");
             }
+            else if (totalSentNow > 0 && totalFailedNow > 0) {
+                toast(`Sent ${totalSentNow} slip(s), but ${totalFailedNow} failed: ${lastErrors[0]?.error || "Check email config"}`, "error");
+            }
+            else if (totalFailedNow > 0) {
+                toast(lastErrors[0]?.error || "Failed to generate & send salary slip(s)", "error");
+            }
+        }
+        catch {
+            toast("Unable to reach server while sending salary slips", "error");
         }
         finally {
             setBatchSending(false);
@@ -250,19 +280,28 @@ export default function PayrollPage() {
         <div className="flex flex-wrap items-center gap-2 shrink-0">
           <Input type="month" value={month} onChange={(e) => {
                 setMonth(e.target.value);
+                setSelectedRunId("");
                 clearFilters();
             }} className="w-44 shrink-0"/>
+          {monthRuns.length > 1 && (<Select value={activeRunMeta?._id || ""} onChange={(e) => {
+                setSelectedRunId(e.target.value);
+                clearFilters();
+            }} className="w-52 shrink-0">
+              {monthRuns.map((r, idx) => (<option key={r._id} value={r._id}>
+                  Batch #{monthRuns.length - idx} · {r.status.replace(/_/g, " ")} ({r.employeeCount})
+                </option>))}
+            </Select>)}
           {filteredItems.length > 0 && (<Button variant="outline" onClick={exportPayrollExcel} className="whitespace-nowrap">
               <FileSpreadsheet className="w-4 h-4 text-emerald-600"/> Export Excel
             </Button>)}
-          {isDraft && (<Button onClick={handleCalculate} disabled={calculating} className="whitespace-nowrap">
+          {(isDraft || !monthRuns.some((r) => r.status === "HR_DRAFT")) && (<Button onClick={() => isDraft && run ? setConfirmAction({ type: "RECALCULATE" }) : handleCalculate()} disabled={calculating} className="whitespace-nowrap">
               <Calculator className="w-4 h-4"/>
-              {calculating ? "Calculating..." : "Calculate Payroll"}
+              {calculating ? "Calculating..." : !run ? "Calculate Payroll" : isDraft ? "Calculate Payroll" : "Calculate New Joiners"}
             </Button>)}
           {run && run.status === "HR_DRAFT" && items.length > 0 && (<Button className="bg-emerald-600 hover:bg-emerald-700 whitespace-nowrap shadow-sm shadow-emerald-600/20" onClick={() => setConfirmSend(true)}>
               <Send className="w-4 h-4"/> Send to Accounts
             </Button>)}
-          {pendingSlipItems.length > 0 && (<Button className="bg-indigo-600 hover:bg-indigo-700 whitespace-nowrap" disabled={batchSending} onClick={() => sendAllSlips(true)}>
+          {pendingSlipItems.length > 0 && (<Button className="bg-indigo-600 hover:bg-indigo-700 whitespace-nowrap" disabled={batchSending} onClick={() => setConfirmAction({ type: "SEND_ALL_SLIPS" })}>
               <Mail className="w-4 h-4"/>
               {batchSending ? "Generating & Sending..." : "Generate & Send All Slips"}
             </Button>)}
@@ -289,28 +328,21 @@ export default function PayrollPage() {
         })}
       </div>
 
-      {pendingSlipItems.length > 0 && (<div className="rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-300 dark:border-emerald-800 p-4 flex items-start gap-3">
-          <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5"/>
-          <div>
-            <p className="text-sm font-semibold">
-              Accounts Verified &amp; Paid ({pendingSlipItems.length} employee(s) ready for slip)
-            </p>
-            <p className="text-xs mt-0.5">
-              Click &quot;Send Slip&quot; on an employee or &quot;Generate &amp; Send All Slips&quot; to automatically generate PDF salary slips and email paid employees.
-            </p>
+      {pendingSlipItems.length > 0 && (<div className="rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 px-4 py-3 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2 text-xs font-medium text-emerald-800 dark:text-emerald-200">
+            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0"/>
+            <span><strong>{pendingSlipItems.length}</strong> paid employee(s) ready for salary slip email.</span>
           </div>
+          <Button size="sm" className="bg-indigo-600 hover:bg-indigo-700 shrink-0" disabled={batchSending} onClick={() => setConfirmAction({ type: "SEND_ALL_SLIPS" })}>
+            <Mail className="w-3.5 h-3.5"/> {batchSending ? "Sending..." : "Send All Slips"}
+          </Button>
         </div>)}
 
-      {allSlipsDispatched && (<div className="rounded-xl bg-slate-100 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 px-4 py-3 flex items-center gap-2.5 text-xs font-medium text-slate-700 dark:text-slate-200">
-          <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0"/>
-          Completed: All paid salary slips for {month} have been auto-generated and emailed.
-        </div>)}
-
-      {run?.returnRemarks && run.status === "HR_DRAFT" && (<div className="rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 p-4 flex items-start gap-3">
-          <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5"/>
+      {run?.returnRemarks && run.status === "HR_DRAFT" && (<div className="rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 p-3.5 flex items-start gap-2.5 text-xs">
+          <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5"/>
           <div>
-            <p className="text-sm font-semibold">Returned by Accounts for Revision</p>
-            <p className="text-xs mt-0.5">{run.returnRemarks}</p>
+            <p className="font-semibold">Returned by Accounts</p>
+            <p className="mt-0.5">{run.returnRemarks}</p>
           </div>
         </div>)}
 
@@ -409,7 +441,7 @@ export default function PayrollPage() {
                         <div className="text-xs text-slate-500">{item.employeeCode} · {item.department}</div>
                       </td>
                       <td className="px-4 py-3.5">
-                        <span className="font-mono text-xs font-semibold tabular-nums">{item.payableDays} / {item.totalDaysInMonth}</span>
+                        <span className="font-mono text-xs font-semibold tabular-nums">{item.payableDays} / {item.workingDaysBasis || item.totalDaysInMonth}</span>
                         {(item.paidLeaveDays > 0 || item.halfDays > 0) && (<div className="text-[11px] text-slate-400 mt-0.5">
                             {item.paidLeaveDays > 0 ? `${item.paidLeaveDays} Paid Leave` : ""}
                             {item.paidLeaveDays > 0 && item.halfDays > 0 ? " · " : ""}
@@ -449,8 +481,8 @@ export default function PayrollPage() {
                                   <Button size="sm" variant="outline" title="Download PDF" onClick={() => openSlipFile(item, true)}>
                                     <Download className="w-3.5 h-3.5"/>
                                   </Button>
-                                </>) : (<Button size="sm" onClick={() => sendSingleSlip(item._id)}>
-                                  <Mail className="w-3.5 h-3.5"/> Send Slip
+                                </>) : (<Button size="sm" disabled={sendingItemId === item._id || batchSending} onClick={() => setConfirmAction({ type: "SEND_SINGLE_SLIP", item })}>
+                                  <Mail className="w-3.5 h-3.5"/> {sendingItemId === item._id ? "Sending..." : "Send Slip"}
                                 </Button>)}
                             </>) : (<span className="text-xs text-slate-400">
                               {item.paymentStatus === "PAID" ? "Awaiting Accounts Send Back" : "Pending Accounts"}
@@ -474,7 +506,7 @@ export default function PayrollPage() {
               </div>
               <div className="text-right">
                 <p className="text-xs text-slate-500">Payable Days</p>
-                <p className="font-mono font-bold tabular-nums">{viewItem.payableDays} / {viewItem.totalDaysInMonth}</p>
+                <p className="font-mono font-bold tabular-nums">{viewItem.payableDays} / {viewItem.workingDaysBasis || viewItem.totalDaysInMonth}</p>
               </div>
             </div>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs bg-slate-50 dark:bg-slate-800/50 p-3 rounded-xl">
@@ -490,7 +522,8 @@ export default function PayrollPage() {
                 <div className="flex justify-between text-xs"><span className="text-slate-500">HRA</span><span className="tabular-nums font-medium">{formatINR(viewItem.hraEarnedPaise)}</span></div>
                 {(viewItem.daEarnedPaise > 0) && <div className="flex justify-between text-xs"><span className="text-slate-500">Dearness Allowance (DA)</span><span className="tabular-nums font-medium">{formatINR(viewItem.daEarnedPaise)}</span></div>}
                 <div className="flex justify-between text-xs"><span className="text-slate-500">Allowances</span><span className="tabular-nums font-medium">{formatINR(viewItem.allowancesEarnedPaise)}</span></div>
-                {(viewItem.incentiveEarnedPaise > 0) && <div className="flex justify-between text-xs"><span className="text-slate-500">Fixed / Sales Incentive</span><span className="tabular-nums font-medium">{formatINR(viewItem.incentiveEarnedPaise)}</span></div>}
+                {(viewItem.incentiveEarnedPaise > 0) && <div className="flex justify-between text-xs"><span className="text-slate-500">Monthly / Sales Incentive</span><span className="tabular-nums font-medium">{formatINR(viewItem.incentiveEarnedPaise)}</span></div>}
+                {(viewItem.weeklyIncentiveEarnedPaise > 0) && <div className="flex justify-between text-xs"><span className="text-slate-500">Weekly Sales Incentive</span><span className="tabular-nums font-medium">{formatINR(viewItem.weeklyIncentiveEarnedPaise)}</span></div>}
                 {(viewItem.bonusPaise + viewItem.incentivesPaise + viewItem.reimbursementsPaise + viewItem.overtimePaise > 0) && (
                   <div className="flex justify-between text-xs text-emerald-600 pt-1 border-t border-slate-100 dark:border-slate-800">
                     <span>Bonus / Adjustments</span>
@@ -560,5 +593,35 @@ export default function PayrollPage() {
           </div>
         </div>
       </Modal>
+
+      <ConfirmModal
+        open={Boolean(confirmAction)}
+        onClose={() => setConfirmAction(null)}
+        title={confirmAction?.type === "RECALCULATE"
+            ? "Recalculate Payroll Draft"
+            : confirmAction?.type === "SEND_ALL_SLIPS"
+                ? "Generate & Email All Salary Slips"
+                : "Generate & Email Salary Slip"}
+        message={confirmAction?.type === "RECALCULATE"
+            ? `Recalculate ${month} payroll from current attendance? Existing bonus and deduction adjustments will be preserved.`
+            : confirmAction?.type === "SEND_ALL_SLIPS"
+                ? `Generate official PDF salary slips and email them to all ${pendingSlipItems.length} paid employee(s)?`
+                : `Generate official PDF salary slip for ${confirmAction?.item?.employeeName} and email it to ${confirmAction?.item?.employeeEmail || "employee"}?`}
+        confirmLabel={confirmAction?.type === "RECALCULATE" ? "Recalculate" : "Generate & Send"}
+        loading={calculating || batchSending || Boolean(sendingItemId)}
+        onConfirm={async () => {
+            const act = confirmAction;
+            setConfirmAction(null);
+            if (act?.type === "RECALCULATE") {
+                await handleCalculate();
+            }
+            else if (act?.type === "SEND_ALL_SLIPS") {
+                await sendAllSlips(true);
+            }
+            else if (act?.type === "SEND_SINGLE_SLIP" && act.item) {
+                await sendSingleSlip(act.item._id);
+            }
+        }}
+      />
     </div>);
 }

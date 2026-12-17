@@ -10,7 +10,7 @@ const {
   maskPan,
   maskAccount,
 } = require("../src/lib/crypto");
-const { signAuthToken, verifyAuthToken, signRefreshToken, verifyRefreshToken } = require("../src/lib/auth");
+const { signAuthToken, verifyAuthToken, signRefreshToken, verifyRefreshToken, STAFF_ROLES } = require("../src/lib/auth");
 
 describe("Crypto & Masking", () => {
   it("encrypts and decrypts Aadhaar, PAN, and Bank Account round-trip", () => {
@@ -30,7 +30,7 @@ describe("Crypto & Masking", () => {
 });
 
 describe("JWT Auth & RBAC tokens", () => {
-  it("signs and verifies role payload and refresh token, rejects EMPLOYEE role", () => {
+  it("signs and verifies staff and employee JWT tokens while separating STAFF_ROLES", () => {
     const token = signAuthToken({
       userId: "u123",
       email: "accounts@demo.com",
@@ -40,6 +40,7 @@ describe("JWT Auth & RBAC tokens", () => {
     const verified = verifyAuthToken(token);
     expect(verified?.role).toBe("ACCOUNTS");
     expect(verified?.userId).toBe("u123");
+    expect(STAFF_ROLES.has(verified?.role)).toBe(true);
 
     const refresh = signRefreshToken("u123");
     const refreshVerified = verifyRefreshToken(refresh);
@@ -50,7 +51,11 @@ describe("JWT Auth & RBAC tokens", () => {
       email: "emp@demo.com",
       name: "Emp",
       role: "EMPLOYEE",
+      employeeId: "e1",
     });
-    expect(verifyAuthToken(empToken)).toBeNull();
+    const empVerified = verifyAuthToken(empToken);
+    expect(empVerified?.role).toBe("EMPLOYEE");
+    expect(empVerified?.employeeId).toBe("e1");
+    expect(STAFF_ROLES.has(empVerified?.role)).toBe(false);
   });
 });

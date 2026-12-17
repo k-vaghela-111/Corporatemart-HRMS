@@ -9,12 +9,60 @@ const Attendance_1 = require("../models/Attendance");
 const Employee_1 = require("../models/Employee");
 const Holiday_1 = require("../models/Holiday");
 const Leave_1 = require("../models/Leave");
+const PayrollRun_1 = require("../models/PayrollRun");
+const PayrollItem_1 = require("../models/PayrollItem");
 const Settings_1 = require("../models/Settings");
 const utils_1 = require("../lib/utils");
 const audit_1 = require("../lib/audit");
+const notify_1 = require("../lib/notify");
+const mail_1 = require("../lib/mail");
+const sunday_attendance_1 = require("../lib/sunday-attendance");
+const birthday_wishes_1 = require("../lib/birthday-wishes");
+async function getLockedEmployeeSet(month) {
+    const nonDraftRuns = await PayrollRun_1.PayrollRun.find({
+        month,
+        status: { $ne: "HR_DRAFT" },
+        deletedAt: null,
+    }).select("_id").lean();
+    if (!nonDraftRuns.length)
+        return new Set();
+    const items = await PayrollItem_1.PayrollItem.find({
+        runId: { $in: nonDraftRuns.map((r) => r._id) },
+        deletedAt: null,
+        attendanceLocked: { $ne: false },
+        $or: [
+            { attendanceUnlockedReason: { $exists: false } },
+            { attendanceUnlockedReason: "" },
+        ],
+    }).select("employeeId").lean();
+    return new Set(items.map((i) => String(i.employeeId)));
+}
 exports.attendanceRouter = (0, express_1.Router)();
 exports.leavesRouter = (0, express_1.Router)();
 exports.holidaysRouter = (0, express_1.Router)();
+exports.attendanceRouter.all("/sunday-auto-fill", async (req, res) => {
+    if (req.method !== "GET" && req.method !== "POST") {
+        res.status(405).json({ error: "Method not allowed" });
+        return;
+    }
+    const cronSecret = process.env.CRON_SECRET;
+    const authHeader = req.headers.authorization || "";
+    const isVercelCron = Boolean(req.headers["x-vercel-cron"]) ||
+        (Boolean(cronSecret) && authHeader === `Bearer ${cronSecret}`);
+    if (!isVercelCron) {
+        const user = (0, auth_1.getOptionalUser)(req);
+        if (!user || !["ADMIN", "HR"].includes(user.role)) {
+            res.status(401).json({ error: "Unauthorized" });
+            return;
+        }
+    }
+    const forceRun = Boolean(req.query.force === "1" || req.body?.force);
+    const [result, birthdayResult] = await Promise.all([
+        (0, sunday_attendance_1.ensureSundayAttendanceAutoFilled)({ force: forceRun }),
+        (0, birthday_wishes_1.processBirthdayWishes)({ force: forceRun }),
+    ]);
+    res.json({ ok: true, ...result, birthdayResult });
+});
 // --- ATTENDANCE ---
 exports.attendanceRouter.get("/", (0, auth_1.requireRole)(["ADMIN", "HR", "EMPLOYEE"]), async (req, res) => {
     const date = String(req.query.date || "");
@@ -24,6 +72,7 @@ exports.attendanceRouter.get("/", (0, auth_1.requireRole)(["ADMIN", "HR", "EMPLO
         return;
     }
     await (0, db_1.connectDB)();
+    await (0, sunday_attendance_1.ensureSundayAttendanceAutoFilled)().catch(() => null);
     const empFilter = { deletedAt: null, status: "ACTIVE" };
     if (req.user.role === "EMPLOYEE") {
         if (!req.user.employeeId) {
@@ -36,7 +85,7 @@ exports.attendanceRouter.get("/", (0, auth_1.requireRole)(["ADMIN", "HR", "EMPLO
     if (req.user.role === "EMPLOYEE" && req.user.employeeId) {
         attFilter.employeeId = req.user.employeeId;
     }
-    const [employees, records, lockDoc, holidays] = await Promise.all([
+    const [employees, records, lockDoc, holidays, lockedSet] = await Promise.all([
         Employee_1.Employee.find(empFilter)
             .select("employeeCode personal.fullName employment.department employment.designation")
             .sort({ employeeCode: 1 })
@@ -44,11 +93,13 @@ exports.attendanceRouter.get("/", (0, auth_1.requireRole)(["ADMIN", "HR", "EMPLO
         Attendance_1.Attendance.find(attFilter).lean(),
         Attendance_1.AttendanceLock.findOne({ month }).lean(),
         Holiday_1.Holiday.find({ date: { $regex: `^${month}` } }).lean(),
+        getLockedEmployeeSet(month),
     ]);
     res.json({
         employees,
         records,
         isLocked: Boolean(lockDoc?.isLocked),
+        lockedEmployeeIds: Array.from(lockedSet),
         lockInfo: lockDoc || null,
         holidays,
     });
@@ -72,6 +123,7 @@ exports.attendanceRouter.post("/", (0, auth_1.requireRole)(["ADMIN", "HR"]), asy
         outTime: zod_1.z.string().optional(),
         overtimeHours: zod_1.z.number().min(0).max(24).optional().default(0),
         lateMark: zod_1.z.boolean().optional().default(false),
+        earlyGoing: zod_1.z.boolean().optional(),
         remarks: zod_1.z.string().optional(),
     })
         .safeParse(req.body);
@@ -79,7 +131,7 @@ exports.attendanceRouter.post("/", (0, auth_1.requireRole)(["ADMIN", "HR"]), asy
         res.status(400).json({ error: "Invalid attendance payload" });
         return;
     }
-    const { employeeId, date, status, lateMark, remarks } = parsed.data;
+    const { employeeId, date, status, lateMark, earlyGoing, inTime, outTime, remarks } = parsed.data;
     const today = (0, utils_1.getTodayDate)();
     if (req.user.role === "HR" && date !== today) {
         res.status(403).json({
@@ -89,22 +141,39 @@ exports.attendanceRouter.post("/", (0, auth_1.requireRole)(["ADMIN", "HR"]), asy
     }
     const month = date.slice(0, 7);
     await (0, db_1.connectDB)();
-    const lockDoc = await Attendance_1.AttendanceLock.findOne({ month }).lean();
+    const [lockDoc, lockedSet, existingRec] = await Promise.all([
+        Attendance_1.AttendanceLock.findOne({ month }).lean(),
+        getLockedEmployeeSet(month),
+        Attendance_1.Attendance.findOne({ employeeId, date }).lean(),
+    ]);
     if (lockDoc?.isLocked) {
         res.status(423).json({
             error: `Attendance for ${month} is locked. Only Admin can unlock it.`,
         });
         return;
     }
+    if (lockedSet.has(String(employeeId))) {
+        res.status(423).json({
+            error: `Attendance for this employee in ${month} is locked (payroll already sent to Accounts). Only Admin can unlock this employee.`,
+        });
+        return;
+    }
+    const finalInTime = inTime !== undefined ? inTime : (existingRec?.inTime || "");
+    const finalOutTime = outTime !== undefined ? outTime : (existingRec?.outTime || "");
+    const computedLate = Boolean(lateMark) || (Boolean(finalInTime) && finalInTime > "09:35");
+    const computedEarly = earlyGoing !== undefined
+        ? Boolean(earlyGoing)
+        : (Boolean(existingRec?.earlyGoing) || (Boolean(finalOutTime) && finalOutTime < "18:30"));
     const record = await Attendance_1.Attendance.findOneAndUpdate({ employeeId, date }, {
         $set: {
             month,
             status,
-            inTime: "",
-            outTime: "",
+            inTime: finalInTime,
+            outTime: finalOutTime,
             overtimeHours: 0,
-            lateMark,
-            remarks: remarks || "",
+            lateMark: computedLate,
+            earlyGoing: computedEarly,
+            remarks: remarks !== undefined ? remarks : (existingRec?.remarks || ""),
             updatedBy: req.user.userId,
         },
     }, { upsert: true, new: true });
@@ -116,6 +185,145 @@ exports.attendanceRouter.post("/", (0, auth_1.requireRole)(["ADMIN", "HR"]), asy
         details: { status, lateMark },
     });
     res.json({ record });
+});
+function analyzeAttendanceRecord(rec) {
+    const lateComing = Boolean(rec.lateMark);
+    const earlyGoing = Boolean(rec.earlyGoing);
+    return {
+        lateComing,
+        earlyGoing,
+    };
+}
+exports.attendanceRouter.get("/bdm-report", (0, auth_1.requireRole)(["ADMIN", "EMPLOYEE"]), async (req, res) => {
+    const month = String(req.query.month || (0, utils_1.getCurrentMonth)());
+    if (!/^\d{4}-\d{2}$/.test(month)) {
+        res.status(400).json({ error: "Valid month (YYYY-MM) required" });
+        return;
+    }
+    const department = String(req.query.department || "ALL");
+    const targetEmpId = String(req.query.employeeId || "");
+    const search = String(req.query.search || "").trim().toLowerCase();
+    await (0, db_1.connectDB)();
+    await (0, sunday_attendance_1.ensureSundayAttendanceAutoFilled)().catch(() => null);
+    const empFilter = { deletedAt: null, status: "ACTIVE" };
+    if (req.user.role === "EMPLOYEE") {
+        if (!req.user.employeeId) {
+            res.json({ month, employees: [], summary: null, dailyLogs: [], todayRecord: null });
+            return;
+        }
+        empFilter._id = req.user.employeeId;
+    }
+    else {
+        if (department && department !== "ALL")
+            empFilter["employment.department"] = department;
+        if (targetEmpId)
+            empFilter._id = targetEmpId;
+    }
+    const employees = await Employee_1.Employee.find(empFilter)
+        .select("employeeCode personal.fullName personal.email employment.department employment.designation employment.dateOfJoining leaveBalances")
+        .sort({ employeeCode: 1 })
+        .lean();
+    const filteredEmps = search
+        ? employees.filter((e) => `${e.employeeCode} ${e.personal?.fullName} ${e.employment?.department || ""}`.toLowerCase().includes(search))
+        : employees;
+    const empIds = filteredEmps.map((e) => e._id);
+    const today = (0, utils_1.getTodayDate)();
+    const [records, leaves] = await Promise.all([
+        empIds.length
+            ? Attendance_1.Attendance.find({ month, employeeId: { $in: empIds } }).sort({ date: -1 }).lean()
+            : [],
+        empIds.length
+            ? Leave_1.Leave.find({ employeeId: { $in: empIds } }).lean()
+            : [],
+    ]);
+    const empMap = new Map(filteredEmps.map((e) => [String(e._id), e]));
+    const recByEmp = new Map();
+    for (const r of records) {
+        const k = String(r.employeeId);
+        if (!recByEmp.has(k))
+            recByEmp.set(k, []);
+        recByEmp.get(k).push(r);
+    }
+    const leavesByEmp = new Map();
+    for (const l of leaves) {
+        const k = String(l.employeeId);
+        if (!leavesByEmp.has(k))
+            leavesByEmp.set(k, []);
+        leavesByEmp.get(k).push(l);
+    }
+    const rows = filteredEmps.map((emp) => {
+        const empRecs = recByEmp.get(String(emp._id)) || [];
+        const empLeaves = leavesByEmp.get(String(emp._id)) || [];
+        let presentDays = 0;
+        let wfhDays = 0;
+        let halfDays = 0;
+        let paidLeaveDays = 0;
+        let unpaidLeaveDays = 0;
+        let absentDays = 0;
+        let lateComingCount = 0;
+        let earlyGoingCount = 0;
+        for (const r of empRecs) {
+            if (r.status === "PRESENT")
+                presentDays++;
+            else if (r.status === "WFH")
+                wfhDays++;
+            else if (r.status === "HALF_DAY")
+                halfDays++;
+            else if (r.status === "PAID_LEAVE")
+                paidLeaveDays++;
+            else if (r.status === "UNPAID_LEAVE")
+                unpaidLeaveDays++;
+            else if (r.status === "ABSENT")
+                absentDays++;
+            const flags = analyzeAttendanceRecord(r);
+            if (flags.lateComing)
+                lateComingCount++;
+            if (flags.earlyGoing)
+                earlyGoingCount++;
+        }
+        const pendingLeaves = empLeaves.filter((l) => l.status === "PENDING").length;
+        const approvedLeaves = empLeaves.filter((l) => l.status === "APPROVED").length;
+        return {
+            employeeId: String(emp._id),
+            employeeCode: emp.employeeCode,
+            fullName: emp.personal?.fullName || "",
+            department: emp.employment?.department || "",
+            designation: emp.employment?.designation || "",
+            leaveBalances: emp.leaveBalances || { casual: 6, sick: 6, earned: 12 },
+            presentDays,
+            wfhDays,
+            halfDays,
+            paidLeaveDays,
+            unpaidLeaveDays,
+            leaveDays: paidLeaveDays + unpaidLeaveDays,
+            absentDays,
+            lateComingCount,
+            earlyGoingCount,
+            pendingLeaves,
+            approvedLeaves,
+        };
+    });
+    const dailyLogs = records.map((r) => {
+        const emp = empMap.get(String(r.employeeId));
+        const flags = analyzeAttendanceRecord(r);
+        return {
+            _id: String(r._id),
+            employeeId: String(r.employeeId),
+            employeeCode: emp?.employeeCode || "",
+            employeeName: emp?.personal?.fullName || "",
+            department: emp?.employment?.department || "",
+            date: r.date,
+            status: r.status,
+            remarks: r.remarks || "",
+            ...flags,
+        };
+    });
+    res.json({
+        month,
+        today,
+        rows,
+        dailyLogs,
+    });
 });
 exports.attendanceRouter.post("/bulk", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req, res) => {
     const parsed = zod_1.z
@@ -151,7 +359,10 @@ exports.attendanceRouter.post("/bulk", (0, auth_1.requireRole)(["ADMIN", "HR"]),
     }
     const month = date.slice(0, 7);
     await (0, db_1.connectDB)();
-    const lockDoc = await Attendance_1.AttendanceLock.findOne({ month }).lean();
+    const [lockDoc, lockedSet] = await Promise.all([
+        Attendance_1.AttendanceLock.findOne({ month }).lean(),
+        getLockedEmployeeSet(month),
+    ]);
     if (lockDoc?.isLocked) {
         res.status(423).json({ error: `Attendance for ${month} is locked.` });
         return;
@@ -190,7 +401,9 @@ exports.attendanceRouter.post("/bulk", (0, auth_1.requireRole)(["ADMIN", "HR"]),
     const empFilter = { deletedAt: null, status: "ACTIVE" };
     if (employeeIds?.length)
         empFilter._id = { $in: employeeIds };
-    const employees = await Employee_1.Employee.find(empFilter).select("_id").lean();
+    const allEmployees = await Employee_1.Employee.find(empFilter).select("_id").lean();
+    const employees = allEmployees.filter((e) => !lockedSet.has(String(e._id)));
+    const skippedLocked = allEmployees.length - employees.length;
     const ops = employees.map((e) => ({
         updateOne: {
             filter: { employeeId: e._id, date },
@@ -209,7 +422,31 @@ exports.attendanceRouter.post("/bulk", (0, auth_1.requireRole)(["ADMIN", "HR"]),
     }));
     if (ops.length)
         await Attendance_1.Attendance.bulkWrite(ops);
-    res.json({ ok: true, count: ops.length });
+    res.json({ ok: true, count: ops.length, skippedLocked });
+});
+exports.attendanceRouter.post("/unlock-employee", (0, auth_1.requireRole)(["ADMIN"]), async (req, res) => {
+    const parsed = zod_1.z
+        .object({
+        employeeId: zod_1.z.string().min(1),
+        month: zod_1.z.string().regex(/^\d{4}-\d{2}$/),
+        reason: zod_1.z.string().min(2, "Unlock reason is required"),
+    })
+        .safeParse(req.body);
+    if (!parsed.success) {
+        res.status(400).json({ error: parsed.error.issues[0]?.message || "Invalid unlock request" });
+        return;
+    }
+    const { employeeId, month, reason } = parsed.data;
+    await (0, db_1.connectDB)();
+    await PayrollItem_1.PayrollItem.updateMany({ employeeId, month, deletedAt: null }, { $set: { attendanceLocked: false, attendanceUnlockedReason: reason.trim() } });
+    await (0, audit_1.recordAuditLog)({
+        actor: req.user,
+        action: "EMPLOYEE_ATTENDANCE_UNLOCKED",
+        entityType: "Employee",
+        entityId: String(employeeId),
+        details: { month, reason: reason.trim() },
+    });
+    res.json({ ok: true });
 });
 exports.attendanceRouter.post("/lock", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req, res) => {
     const parsed = zod_1.z
@@ -380,7 +617,12 @@ exports.leavesRouter.get("/", (0, auth_1.requireRole)(["ADMIN", "HR", "EMPLOYEE"
         .populate("employeeId", "employeeCode personal.fullName employment.department leaveBalances")
         .sort({ createdAt: -1 })
         .lean();
-    res.json({ leaves });
+    let leaveBalances = null;
+    if (req.user.role === "EMPLOYEE" && req.user.employeeId) {
+        const empDoc = await Employee_1.Employee.findById(req.user.employeeId).select("leaveBalances").lean();
+        leaveBalances = empDoc?.leaveBalances || null;
+    }
+    res.json({ leaves, leaveBalances });
 });
 exports.leavesRouter.post("/", (0, auth_1.requireRole)(["ADMIN", "HR", "EMPLOYEE"]), async (req, res) => {
     const parsed = zod_1.z
@@ -395,6 +637,10 @@ exports.leavesRouter.post("/", (0, auth_1.requireRole)(["ADMIN", "HR", "EMPLOYEE
         .safeParse(req.body);
     if (!parsed.success) {
         res.status(400).json({ error: "Invalid leave application" });
+        return;
+    }
+    if (parsed.data.toDate < parsed.data.fromDate) {
+        res.status(400).json({ error: "To date cannot be before From date" });
         return;
     }
     const targetEmpId = req.user.role === "EMPLOYEE"
@@ -414,6 +660,22 @@ exports.leavesRouter.post("/", (0, auth_1.requireRole)(["ADMIN", "HR", "EMPLOYEE
         reason: parsed.data.reason,
         status: "PENDING",
     });
+    if (req.user.role === "EMPLOYEE") {
+        await (0, notify_1.createNotification)({
+            targetRole: "HR",
+            title: "Advance Leave Request",
+            message: `${req.user.name} requested ${parsed.data.leaveType} leave (${parsed.data.fromDate} to ${parsed.data.toDate}, ${parsed.data.days} day(s)).`,
+            type: "INFO",
+            link: "/attendance",
+        });
+        await (0, notify_1.createNotification)({
+            targetRole: "ADMIN",
+            title: "Advance Leave Request",
+            message: `${req.user.name} requested ${parsed.data.leaveType} leave (${parsed.data.fromDate} to ${parsed.data.toDate}, ${parsed.data.days} day(s)).`,
+            type: "INFO",
+            link: "/attendance",
+        });
+    }
     res.status(201).json({ leave: created });
 });
 exports.leavesRouter.patch("/:id", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req, res) => {
@@ -467,6 +729,14 @@ exports.leavesRouter.patch("/:id", (0, auth_1.requireRole)(["ADMIN", "HR"]), asy
                 }, { upsert: true });
             }
         }
+    }
+    const targetEmp = await Employee_1.Employee.findById(leave.employeeId).select("personal.fullName personal.email").lean();
+    if (targetEmp?.personal?.email) {
+        await mail_1.mailService.send({
+            to: targetEmp.personal.email,
+            subject: `Leave Request ${parsed.data.status}: ${leave.fromDate} to ${leave.toDate}`,
+            html: `<p>Dear <strong>${targetEmp.personal.fullName}</strong>,</p><p>Your <strong>${leave.leaveType}</strong> leave request (${leave.fromDate} to ${leave.toDate}, ${leave.days} day(s)) has been <strong>${parsed.data.status}</strong> by HR.</p>`,
+        }).catch(() => null);
     }
     res.json({ leave });
 });

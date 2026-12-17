@@ -9,12 +9,45 @@ const crypto_1 = __importDefault(require("crypto"));
 const zod_1 = require("zod");
 const db_1 = require("../lib/db");
 const User_1 = require("../models/User");
+const Employee_1 = require("../models/Employee");
+const Settings_1 = require("../models/Settings");
 const validators_1 = require("../lib/validators");
 const auth_1 = require("../lib/auth");
 const audit_1 = require("../lib/audit");
 const rate_limit_1 = require("../lib/rate-limit");
 const mail_1 = require("../lib/mail");
+const utils_1 = require("../lib/utils");
+const birthday_wishes_1 = require("../lib/birthday-wishes");
 const router = (0, express_1.Router)();
+async function enrichUserBirthday(userPayload) {
+    try {
+        await (0, db_1.connectDB)();
+        const mmdd = (0, utils_1.getISTDateTime)().dateStr.slice(5, 10);
+        const [userDoc, settingsDoc] = await Promise.all([
+            User_1.User.findById(userPayload.userId).select("dob employeeId").lean(),
+            Settings_1.Settings.findOne({ key: "default" }).select("companyName").lean(),
+        ]);
+        let dob = userDoc?.dob || "";
+        if (!dob && (userDoc?.employeeId || userPayload.employeeId)) {
+            const emp = await Employee_1.Employee.findById(userDoc?.employeeId || userPayload.employeeId)
+                .select("personal.dob")
+                .lean();
+            dob = emp?.personal?.dob || "";
+        }
+        const isBirthdayToday = Boolean(dob && dob.length >= 10 && dob.slice(5, 10) === mmdd);
+        if (isBirthdayToday) {
+            (0, birthday_wishes_1.processBirthdayWishes)().catch(() => null);
+        }
+        return {
+            ...userPayload,
+            isBirthdayToday,
+            companyName: settingsDoc?.companyName || "CorporateMart",
+        };
+    }
+    catch {
+        return { ...userPayload, isBirthdayToday: false, companyName: "CorporateMart" };
+    }
+}
 const MAX_FAILED_ATTEMPTS = 5;
 const LOCK_DURATION_MS = 15 * 60 * 1000;
 router.post("/login", async (req, res) => {
@@ -39,9 +72,9 @@ router.post("/login", async (req, res) => {
             res.status(403).json({ error: "Your account is disabled. Contact Admin." });
             return;
         }
-        if (!auth_1.STAFF_ROLES.has(user.role)) {
+        if (!auth_1.ALL_ROLES.has(user.role)) {
             res.status(403).json({
-                error: "Login is restricted to Admin, HR, and Accounts accounts only.",
+                error: "Account role is not permitted to sign in.",
             });
             return;
         }
@@ -77,6 +110,7 @@ router.post("/login", async (req, res) => {
             email: user.email,
             name: user.name,
             role: user.role,
+            employeeId: user.employeeId ? String(user.employeeId) : undefined,
         };
         (0, auth_1.setAuthCookies)(res, payload);
         await (0, audit_1.recordAuditLog)({
@@ -86,7 +120,8 @@ router.post("/login", async (req, res) => {
             entityId: payload.userId,
             ip: (0, rate_limit_1.getClientIp)(req),
         });
-        res.json({ user: payload });
+        const enrichedUser = await enrichUserBirthday(payload);
+        res.json({ user: enrichedUser });
     }
     catch (err) {
         console.error("Login error:", err);
@@ -110,13 +145,14 @@ async function resolveUserFromRefreshCookie(req, res) {
         deletedAt: null,
         isActive: true,
     }).lean();
-    if (!user || !auth_1.STAFF_ROLES.has(user.role))
+    if (!user || !auth_1.ALL_ROLES.has(user.role))
         return null;
     const payload = {
         userId: String(user._id),
         email: user.email,
         name: user.name,
         role: user.role,
+        employeeId: user.employeeId ? String(user.employeeId) : undefined,
     };
     (0, auth_1.setAuthCookies)(res, payload);
     return payload;
@@ -124,12 +160,14 @@ async function resolveUserFromRefreshCookie(req, res) {
 router.get("/me", async (req, res) => {
     const accessUser = (0, auth_1.getOptionalUser)(req);
     if (accessUser) {
-        res.json({ user: accessUser });
+        const enrichedUser = await enrichUserBirthday(accessUser);
+        res.json({ user: enrichedUser });
         return;
     }
     const refreshedUser = await resolveUserFromRefreshCookie(req, res);
     if (refreshedUser) {
-        res.json({ user: refreshedUser });
+        const enrichedUser = await enrichUserBirthday(refreshedUser);
+        res.json({ user: enrichedUser });
         return;
     }
     (0, auth_1.clearAuthCookie)(res);
@@ -142,7 +180,8 @@ router.post("/refresh", async (req, res) => {
         res.status(401).json({ error: "Invalid or expired refresh token" });
         return;
     }
-    res.json({ user: refreshedUser });
+    const enrichedUser = await enrichUserBirthday(refreshedUser);
+    res.json({ user: enrichedUser });
 });
 router.post("/change-password", auth_1.requireAuth, async (req, res) => {
     const parsed = zod_1.z

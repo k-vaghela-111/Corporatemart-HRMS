@@ -1,7 +1,7 @@
 import React, { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle, Download, ExternalLink, FileText, RotateCcw, Send, FileSpreadsheet, Eye, Search, } from "lucide-react";
-import { BrandedLoader, Button, Card, Input, Label, Modal, Select, StatusBadge, Textarea, } from "../components/ui/primitives";
+import { BrandedLoader, Button, Card, ConfirmModal, Input, Label, Modal, Select, StatusBadge, Textarea, } from "../components/ui/primitives";
 import { useToast } from "../components/providers";
 import { formatINR, getTodayDate } from "../lib/utils";
 import { exportToExcel } from "../lib/export-excel";
@@ -21,6 +21,7 @@ export default function AccountsPage() {
     const [returnOpen, setReturnOpen] = useState(false);
     const [returnRemarks, setReturnRemarks] = useState("");
     const [batchSending, setBatchSending] = useState(false);
+    const [confirmAction, setConfirmAction] = useState(null);
     const [search, setSearch] = useState("");
     const [department, setDepartment] = useState("ALL");
     const [payFilter, setPayFilter] = useState("ALL");
@@ -254,7 +255,7 @@ export default function AccountsPage() {
                     clearFilters();
                 }} className="sm:w-56">
               {visibleRuns.map((r) => (<option key={r._id} value={r._id}>
-                  {r.month} ({r.paidDetailsSentToHrAt && r.status === "FULLY_PAID" ? "Returned to HR" : r.status.replace(/_/g, " ")})
+                  {r.month} · {r.employeeCount} emp ({r.paidDetailsSentToHrAt && r.status === "FULLY_PAID" ? "Returned to HR" : r.status.replace(/_/g, " ")})
                 </option>))}
             </Select>)}
         </div>
@@ -294,7 +295,7 @@ export default function AccountsPage() {
 
           <Card className="p-4 flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap gap-2">
-              <Button size="sm" variant="outline" disabled={selectedIds.length === 0} onClick={verifySelected}>
+              <Button size="sm" variant="outline" disabled={selectedIds.length === 0} onClick={() => setConfirmAction({ type: "VERIFY" })}>
                 <CheckCircle className="w-3.5 h-3.5"/> Verify Selected ({selectedIds.length})
               </Button>
               <Button size="sm" disabled={selectedIds.filter((id) => unpaidItems.some((u) => u._id === id)).length === 0} onClick={() => {
@@ -323,7 +324,7 @@ export default function AccountsPage() {
             </div>
 
             <div className="flex flex-wrap gap-2">
-              {unsentPaidItems.length > 0 ? (<Button size="sm" className="bg-emerald-600 hover:bg-emerald-700" disabled={batchSending} onClick={sendPaidDetailsToHr}>
+              {unsentPaidItems.length > 0 ? (<Button size="sm" className="bg-emerald-600 hover:bg-emerald-700" disabled={batchSending} onClick={() => setConfirmAction({ type: "SEND_TO_HR" })}>
                   <Send className="w-3.5 h-3.5"/>
                   {batchSending ? "Sending to HR..." : "Send Paid Details Back to HR"}
                 </Button>) : hasPaidItems && unpaidItems.length === 0 ? (<span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 px-3 py-1.5 rounded-lg">
@@ -469,5 +470,26 @@ export default function AccountsPage() {
           </div>
         </form>
       </Modal>
+
+      <ConfirmModal
+        open={Boolean(confirmAction)}
+        onClose={() => setConfirmAction(null)}
+        title={confirmAction?.type === "SEND_TO_HR" ? "Send Paid Details Back to HR" : "Verify Selected Employees"}
+        message={confirmAction?.type === "SEND_TO_HR"
+            ? `Send ${unsentPaidItems.length} paid employee record(s) back to HR so they can generate & email salary slips?`
+            : `Mark ${selectedIds.length} selected employee(s) as verified by Accounts?`}
+        confirmLabel={confirmAction?.type === "SEND_TO_HR" ? "Send Back to HR" : "Confirm Verify"}
+        loading={batchSending}
+        onConfirm={async () => {
+            const type = confirmAction?.type;
+            setConfirmAction(null);
+            if (type === "VERIFY") {
+                await verifySelected();
+            }
+            else if (type === "SEND_TO_HR") {
+                await sendPaidDetailsToHr();
+            }
+        }}
+      />
     </div>);
 }

@@ -24,6 +24,7 @@ export default function OnboardingDetailPage() {
     const [daRupees, setDaRupees] = useState(5000);
     const [allowancesRupees, setAllowancesRupees] = useState(7500);
     const [incentiveRupees, setIncentiveRupees] = useState(0);
+    const [weeklyIncentiveRupees, setWeeklyIncentiveRupees] = useState(0);
     const [pf, setPf] = useState(1800);
     const [esi, setEsi] = useState(0);
     const [pt, setPt] = useState(200);
@@ -74,6 +75,7 @@ export default function OnboardingDetailPage() {
                         daRupees: Number(daRupees),
                         allowancesRupees: Number(allowancesRupees),
                         incentiveRupees: Number(incentiveRupees),
+                        weeklyIncentiveRupees: Number(weeklyIncentiveRupees),
                         pfRupees: Number(pf),
                         esiRupees: Number(esi),
                         ptRupees: Number(pt),
@@ -86,11 +88,13 @@ export default function OnboardingDetailPage() {
                 toast(d.error || "Approval failed", "error");
                 return;
             }
-            toast(`Approved! Employee ${d.employeeCode} activated.`, "success");
+            toast(`Approved ${d.employeeCode}! Portal login: ${d.portalLoginEmail} / ${d.tempPassword} (welcome email sent).`, "success");
             qc.invalidateQueries({ queryKey: ["onboarding-list"] });
             qc.invalidateQueries({ queryKey: ["employees"] });
             qc.invalidateQueries({ queryKey: ["dashboard"] });
-            navigate(`/employees/${d.employeeId}`);
+            navigate(`/employees/${d.employeeId}`, {
+                state: { issuedPortalCreds: { email: d.portalLoginEmail, tempPassword: d.tempPassword } },
+            });
         }
         finally {
             setSubmitting(false);
@@ -122,22 +126,44 @@ export default function OnboardingDetailPage() {
             setSubmitting(false);
         }
     }
+    async function openDocument(key, fallbackUrl, label) {
+        const target = key ? `/api/files/${encodeURIComponent(key)}` : fallbackUrl;
+        if (!target) {
+            toast(`${label} is not available`, "error");
+            return;
+        }
+        try {
+            const res = await fetch(target, { credentials: "include" });
+            if (!res.ok) {
+                const err = await res.json().catch(() => ({}));
+                toast(err.error || `${label} file not found`, "error");
+                return;
+            }
+            const blob = await res.blob();
+            const blobUrl = URL.createObjectURL(blob);
+            window.open(blobUrl, "_blank", "noopener,noreferrer");
+            setTimeout(() => URL.revokeObjectURL(blobUrl), 60_000);
+        }
+        catch {
+            toast(`Unable to open ${label}`, "error");
+        }
+    }
     if (isLoading)
         return <BrandedLoader label="Loading candidate profile..."/>;
     const sub = data?.submission;
     const urls = data?.signedUrls || {};
+    const keys = data?.docKeys || {};
     if (!sub)
         return <p className="text-slate-500">Submission not found.</p>;
     const docs = [
-        { label: "Aadhaar Front", category: "Identity", url: urls.aadhaarFront },
-        { label: "Aadhaar Back", category: "Identity", url: urls.aadhaarBack },
-        { label: "PAN Document", category: "Identity", url: urls.panDoc },
-        { label: "Bank Account Proof PDF", category: "Bank Details", url: urls.cheque },
-        { label: "Last Salary Slip", category: "Previous Employment", url: urls.lastSlip },
-        { label: "Joining Letter (Last Company)", category: "Previous Employment", url: urls.joiningLetter },
-        { label: "Experience / Relieving Letter", category: "Previous Employment", url: urls.experienceLetter },
-        { label: "Qualification Certificate", category: "Education", url: urls.certificate },
-    ].filter((d) => Boolean(d.url));
+        { label: "Aadhaar Document", category: "Identity", key: keys.aadhaar || sub.identity?.aadhaarFrontKey || sub.identity?.aadhaarBackKey, url: urls.aadhaar || urls.aadhaarFront || urls.aadhaarBack },
+        { label: "PAN Document", category: "Identity", key: keys.panDoc || sub.identity?.panDocKey, url: urls.panDoc },
+        { label: "Bank Account Proof PDF", category: "Bank Details", key: keys.cheque || sub.bank?.chequeKey, url: urls.cheque },
+        { label: "Last Salary Slip", category: "Previous Employment", key: keys.lastSlip || sub.previousEmployment?.lastSlipKey, url: urls.lastSlip },
+        { label: "Joining Letter (Last Company)", category: "Previous Employment", key: keys.joiningLetter || sub.previousEmployment?.joiningLetterKey, url: urls.joiningLetter },
+        { label: "Experience / Relieving Letter", category: "Previous Employment", key: keys.experienceLetter || sub.previousEmployment?.experienceLetterKey, url: urls.experienceLetter },
+        { label: "Qualification Certificate", category: "Education", key: keys.certificate || sub.education?.certificateKey, url: urls.certificate },
+    ].filter((d) => Boolean(d.key || d.url));
     const lastSalRaw = sub.previousEmployment?.lastSalary;
     const lastSalFormatted = lastSalRaw && !Number.isNaN(Number(lastSalRaw))
         ? `₹${Number(lastSalRaw).toLocaleString("en-IN")}`
@@ -210,14 +236,6 @@ export default function OnboardingDetailPage() {
               <div>
                 <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">Gender</p>
                 <p className="font-medium mt-0.5">{sub.personal.gender || "—"}</p>
-              </div>
-              <div>
-                <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">Blood Group</p>
-                <p className="font-medium mt-0.5">{sub.personal.bloodGroup || "—"}</p>
-              </div>
-              <div>
-                <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">Marital Status</p>
-                <p className="font-medium mt-0.5">{sub.personal.maritalStatus || "—"}</p>
               </div>
               <div>
                 <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">Father</p>
@@ -372,7 +390,7 @@ export default function OnboardingDetailPage() {
               <span className="text-[11px] text-slate-400">Click to open</span>
             </div>
             {docs.length === 0 ? (<p className="text-sm text-slate-500 py-4 text-center">No documents uploaded.</p>) : (<div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                {docs.map((d) => (<a key={d.label} href={d.url} target="_blank" rel="noopener noreferrer" className="flex items-center justify-between gap-2.5 p-3 rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900 hover:bg-sky-50/80 hover:border-sky-300 dark:hover:bg-slate-800/80 transition-all group">
+                {docs.map((d) => (<button type="button" key={d.label} onClick={() => openDocument(d.key, d.url, d.label)} className="w-full text-left flex items-center justify-between gap-2.5 p-3 rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900 hover:bg-sky-50/80 hover:border-sky-300 dark:hover:bg-slate-800/80 transition-all group cursor-pointer">
                     <div className="flex items-center gap-2.5 min-w-0">
                       <div className="w-8 h-8 rounded-lg bg-white dark:bg-slate-800 border border-slate-200/70 dark:border-slate-700 text-sky-600 flex items-center justify-center shrink-0">
                         <FileText className="w-4 h-4"/>
@@ -385,7 +403,7 @@ export default function OnboardingDetailPage() {
                       </div>
                     </div>
                     <ExternalLink className="w-3.5 h-3.5 text-slate-400 group-hover:text-sky-600 shrink-0"/>
-                  </a>))}
+                  </button>))}
               </div>)}
           </Card>
         </div>
@@ -444,9 +462,13 @@ export default function OnboardingDetailPage() {
               <Label>Allowances (₹)</Label>
               <Input type="number" min={0} value={allowancesRupees} onChange={(e) => setAllowancesRupees(Number(e.target.value))}/>
             </div>
-            <div className="sm:col-span-2">
-              <Label>{department === "Sales" ? "Sales Incentive (₹)" : "Incentive (₹)"}</Label>
+            <div>
+              <Label>{department === "Sales" ? "Monthly Sales Incentive (₹)" : "Monthly Incentive (₹)"}</Label>
               <Input type="number" min={0} value={incentiveRupees} onChange={(e) => setIncentiveRupees(Number(e.target.value))}/>
+            </div>
+            <div>
+              <Label>{department === "Sales" ? "Weekly Sales Incentive (₹/wk)" : "Weekly Incentive (₹/wk)"}</Label>
+              <Input type="number" min={0} value={weeklyIncentiveRupees} onChange={(e) => setWeeklyIncentiveRupees(Number(e.target.value))}/>
             </div>
             <div>
               <Label>PF (₹)</Label>

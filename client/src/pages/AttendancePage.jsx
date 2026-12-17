@@ -1,7 +1,7 @@
 import React, { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckSquare, Download, FileSpreadsheet, Lock, Search, Unlock, Upload, Plus, Trash2, RotateCcw } from "lucide-react";
-import { BrandedLoader, Button, Card, Input, Label, Modal, Select, StatusBadge, } from "../components/ui/primitives";
+import { BrandedLoader, Button, Card, ConfirmModal, Input, Label, Modal, Select, StatusBadge, } from "../components/ui/primitives";
 import { useToast } from "../components/providers";
 import { getCurrentMonth, getDaysInMonth, getTodayDate } from "../lib/utils";
 import { exportToExcel } from "../lib/export-excel";
@@ -44,6 +44,7 @@ export default function AttendancePage() {
     const [importOpen, setImportOpen] = useState(false);
     const [csvText, setCsvText] = useState("");
     const [unlockOpen, setUnlockOpen] = useState(false);
+    const [unlockTargetEmp, setUnlockTargetEmp] = useState(null);
     const [unlockReason, setUnlockReason] = useState("");
     const [leaveEmpId, setLeaveEmpId] = useState("");
     const [leaveType, setLeaveType] = useState("CASUAL");
@@ -61,6 +62,7 @@ export default function AttendancePage() {
     const [leaveTypeFilter, setLeaveTypeFilter] = useState("ALL");
     const [holYear, setHolYear] = useState(getTodayDate().slice(0, 4));
     const [holSearch, setHolSearch] = useState("");
+    const [confirmAction, setConfirmAction] = useState(null);
     const { data: meData } = useQuery({
         queryKey: ["auth-me"],
         queryFn: () => fetch("/api/auth/me", { credentials: "include" }).then((r) => r.json()),
@@ -89,6 +91,7 @@ export default function AttendancePage() {
     const employees = attData?.employees || [];
     const records = attData?.records || [];
     const isLocked = Boolean(attData?.isLocked);
+    const lockedEmpSet = new Set((attData?.lockedEmployeeIds || []).map(String));
     const cannotEditDaily = isLocked || isDateBlockedForHR;
     const recMap = new Map();
     for (const r of records) {
@@ -210,10 +213,35 @@ export default function AttendancePage() {
             toast(d.error || "Bulk action failed", "error");
             return;
         }
-        toast(`Updated ${d.count} records`, "success");
+        toast(d.skippedLocked > 0
+            ? `Updated ${d.count} record(s) (${d.skippedLocked} payroll-locked skipped)`
+            : `Updated ${d.count} records`, "success");
         qc.invalidateQueries({ queryKey: ["attendance"] });
     }
     async function toggleLock(lock) {
+        if (!lock && unlockTargetEmp) {
+            const res = await fetch("/api/attendance/unlock-employee", {
+                method: "POST",
+                credentials: "include",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    employeeId: unlockTargetEmp._id,
+                    month: activeMonth,
+                    reason: unlockReason,
+                }),
+            });
+            const d = await res.json();
+            if (!res.ok) {
+                toast(d.error || "Failed to unlock employee", "error");
+                return;
+            }
+            toast(`Unlocked attendance for ${unlockTargetEmp.personal?.fullName || unlockTargetEmp.employeeCode}`, "success");
+            setUnlockOpen(false);
+            setUnlockTargetEmp(null);
+            setUnlockReason("");
+            qc.invalidateQueries({ queryKey: ["attendance"] });
+            return;
+        }
         const res = await fetch("/api/attendance/lock", {
             method: "POST",
             credentials: "include",
@@ -310,8 +338,8 @@ export default function AttendancePage() {
                 <Lock className="w-3 h-3"/> {activeMonth} Locked
               </span>)}
           </div>
-          <p className="text-sm text-slate-500">
-            Mark daily attendance, view monthly matrix, and manage leaves & holidays.
+          <p className="text-sm text-slate-500 dark:text-slate-400">
+            Fixed shift 09:30–18:30 · Daily attendance, monthly grid, leaves & holidays.
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -320,17 +348,12 @@ export default function AttendancePage() {
             </Button>) : (tab === "daily" || tab === "grid") && (<Button variant="outline" size="sm" disabled={!filteredEmployees.length} onClick={exportAttendanceExcel}>
               <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600"/> Export Excel
             </Button>)}
-          <a href={`/api/attendance/export?month=${activeMonth}`}>
-            <Button variant="outline" size="sm">
-              <Download className="w-3.5 h-3.5"/> Export CSV
-            </Button>
-          </a>
           <Button variant="outline" size="sm" onClick={() => setImportOpen(true)}>
             <Upload className="w-3.5 h-3.5"/> Import CSV
           </Button>
-          {!isLocked ? (<Button variant="outline" size="sm" onClick={() => toggleLock(true)}>
+          {isAdmin && (!isLocked ? (<Button variant="outline" size="sm" onClick={() => setConfirmAction({ type: "LOCK_MONTH" })}>
               <Lock className="w-3.5 h-3.5"/> Lock {activeMonth}
-            </Button>) : (isAdmin && (<Button variant="danger" size="sm" onClick={() => setUnlockOpen(true)}>
+            </Button>) : (<Button variant="danger" size="sm" onClick={() => setUnlockOpen(true)}>
                 <Unlock className="w-3.5 h-3.5"/> Unlock Month
               </Button>))}
         </div>
@@ -342,63 +365,30 @@ export default function AttendancePage() {
             { id: "grid", label: "Monthly Grid" },
             { id: "leaves", label: "Leaves" },
             { id: "holidays", label: "Holidays" },
-        ].map((t) => (<button key={t.id} onClick={() => setTab(t.id)} className={`px-4 py-2 rounded-lg text-sm font-medium transition-colors ${tab === t.id
-                ? "bg-indigo-600 text-white"
-                : "text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"}`}>
+        ].map((t) => (<button key={t.id} onClick={() => setTab(t.id)} className={`px-4 py-2 rounded-xl text-sm font-semibold transition-colors cursor-pointer ${tab === t.id
+                ? "bg-sky-600 text-white shadow-sm shadow-sky-600/20"
+                : "text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800/80"}`}>
             {t.label}
           </button>))}
       </div>
 
       {tab === "daily" && (<div className="space-y-4">
-          <Card className="p-4 flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-3">
-              <Label className="mb-0">Date</Label>
-              <Input type="date" value={date} onChange={(e) => setDate(e.target.value)} className="w-48 shrink-0"/>
-              <span className="text-xs px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300 font-medium">
-                Fixed Shift: 09:30 – 18:30
-              </span>
-            </div>
-            <div className="flex flex-wrap gap-2">
-              <Button size="sm" disabled={cannotEditDaily} onClick={() => handleBulk("MARK_ALL_PRESENT")}>
-                <CheckSquare className="w-3.5 h-3.5"/> Mark All Present
-              </Button>
-            </div>
-          </Card>
-
-          {isLocked && (<div className="rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 px-4 py-3 text-xs font-medium text-amber-800 dark:text-amber-300 flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <Lock className="w-4 h-4 shrink-0"/>
-                <span>
-                  Attendance for <strong>{activeMonth}</strong> is locked (month closed or payroll sent to Accounts). {isAdmin ? "Click Unlock Month to edit." : "Only Admin can unlock this month."}
-                </span>
+          <Card className="p-4 space-y-3">
+            <div className="flex flex-col xl:flex-row xl:items-center gap-3">
+              <div className="flex items-center gap-2.5 shrink-0">
+                <Label className="mb-0 whitespace-nowrap">Date</Label>
+                <Input type="date" value={date} onChange={(e) => setDate(e.target.value)} className="w-44 shrink-0" title="Attendance date"/>
               </div>
-              {isAdmin && (<Button size="sm" variant="danger" onClick={() => setUnlockOpen(true)}>
-                  <Unlock className="w-3.5 h-3.5"/> Unlock Month
-                </Button>)}
-            </div>)}
-
-          {!isLocked && isDateBlockedForHR && (<div className="rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 px-4 py-3 text-xs font-medium text-amber-800 dark:text-amber-300 flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <Lock className="w-4 h-4 shrink-0"/>
-                <span>Read-Only: HR can only fill or edit today&apos;s attendance ({today}). Past and future dates cannot be modified.</span>
-              </div>
-              <Button size="sm" variant="outline" onClick={() => setDate(today)}>
-                Jump to Today
-              </Button>
-            </div>)}
-
-          <Card className="p-4 space-y-2.5">
-            <div className="flex flex-col lg:flex-row lg:items-center gap-3">
               <div className="relative flex-1 min-w-0">
                 <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3 pointer-events-none"/>
                 <Input placeholder="Filter by Emp ID or employee name..." value={empSearch} onChange={(e) => setEmpSearch(e.target.value)} className="pl-10"/>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 lg:flex lg:items-center shrink-0">
-                <Select value={deptFilter} onChange={(e) => setDeptFilter(e.target.value)} className="lg:w-44">
+                <Select value={deptFilter} onChange={(e) => setDeptFilter(e.target.value)} className="lg:w-40">
                   <option value="ALL">All Departments</option>
                   {attDepartments.map((d) => (<option key={d} value={d}>{d}</option>))}
                 </Select>
-                <Select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="lg:w-48">
+                <Select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="lg:w-44">
                   <option value="ALL">All Statuses</option>
                   <option value="UNMARKED">Unmarked</option>
                   {STATUS_OPTIONS.map((s) => (<option key={s} value={s}>{STATUS_LABELS[s] || s}</option>))}
@@ -411,6 +401,9 @@ export default function AttendancePage() {
                 }} className="h-10 shrink-0 whitespace-nowrap">
                   <RotateCcw className="w-3.5 h-3.5"/> Clear
                 </Button>)}
+              <Button size="sm" disabled={cannotEditDaily} onClick={() => setConfirmAction({ type: "MARK_ALL_PRESENT" })} className="h-10 shrink-0 whitespace-nowrap">
+                <CheckSquare className="w-3.5 h-3.5"/> Mark All Present
+              </Button>
             </div>
             {(empSearch.trim() || deptFilter !== "ALL" || statusFilter !== "ALL") && (<p className="text-xs text-slate-500">
                 Showing <strong className="text-slate-800 dark:text-slate-200">{filteredEmployees.length}</strong> of{" "}
@@ -418,10 +411,32 @@ export default function AttendancePage() {
               </p>)}
           </Card>
 
+          {isLocked && (<div className="rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 px-4 py-3 text-xs font-medium text-amber-800 dark:text-amber-300 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Lock className="w-4 h-4 shrink-0"/>
+                <span>
+                  {activeMonth} is locked. {isAdmin ? "Click Unlock Month to edit." : "Only Admin can unlock this month."}
+                </span>
+              </div>
+              {isAdmin && (<Button size="sm" variant="danger" onClick={() => setUnlockOpen(true)}>
+                  <Unlock className="w-3.5 h-3.5"/> Unlock Month
+                </Button>)}
+            </div>)}
+
+          {!isLocked && isDateBlockedForHR && (<div className="rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 px-4 py-3 text-xs font-medium text-amber-800 dark:text-amber-300 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Lock className="w-4 h-4 shrink-0"/>
+                <span>Read-only: HR can only edit today&apos;s attendance ({today}).</span>
+              </div>
+              <Button size="sm" variant="outline" onClick={() => setDate(today)}>
+                Jump to Today
+              </Button>
+            </div>)}
+
           <Card className="overflow-hidden">
             <div className="overflow-x-auto">
               <table className="w-full text-sm text-left">
-                <thead className="bg-slate-50 dark:bg-slate-800/60 text-xs uppercase text-slate-500 border-b border-slate-200 dark:border-slate-800">
+                <thead className="bg-slate-50 dark:bg-slate-800/80 text-xs uppercase text-slate-500 dark:text-slate-300 border-b border-slate-200 dark:border-slate-800">
                   <tr>
                     <th className="px-4 py-3">Emp ID</th>
                     <th className="px-4 py-3">Name</th>
@@ -436,18 +451,33 @@ export default function AttendancePage() {
                         <BrandedLoader label="Loading attendance sheet..."/>
                       </td>
                     </tr>) : filteredEmployees.length === 0 ? (<tr>
-                      <td colSpan={5} className="px-4 py-10 text-center text-slate-500">
+                      <td colSpan={5} className="px-4 py-10 text-center text-slate-500 dark:text-slate-400">
                         No employees match your filters.
                       </td>
                     </tr>) : filteredEmployees.map((emp) => {
                 const rec = recMap.get(emp._id);
                 const status = rec?.status || "";
-                return (<tr key={emp._id}>
+                const isEmpLocked = isLocked || lockedEmpSet.has(String(emp._id));
+                const rowDisabled = isEmpLocked || isDateBlockedForHR;
+                return (<tr key={emp._id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/35 transition-colors">
                         <td className="px-4 py-2.5 font-mono text-xs font-semibold">{emp.employeeCode}</td>
-                        <td className="px-4 py-2.5 font-medium">{emp.personal.fullName}</td>
+                        <td className="px-4 py-2.5">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="font-medium">{emp.personal.fullName}</span>
+                            {isEmpLocked && (<span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-100 text-amber-800 dark:bg-amber-900/50 dark:text-amber-300">
+                                <Lock className="w-2.5 h-2.5"/> Payroll Locked
+                              </span>)}
+                            {isEmpLocked && !isLocked && isAdmin && (<button type="button" onClick={() => {
+                        setUnlockTargetEmp(emp);
+                        setUnlockOpen(true);
+                    }} className="text-[11px] font-semibold text-sky-600 hover:underline">
+                                Unlock
+                              </button>)}
+                          </div>
+                        </td>
                         <td className="px-4 py-2.5 text-xs text-slate-500">{emp.employment.department}</td>
                         <td className="px-4 py-2.5">
-                          <Select value={status} disabled={cannotEditDaily} onChange={(e) => markSingle(emp._id, {
+                          <Select value={status} disabled={rowDisabled} onChange={(e) => markSingle(emp._id, {
                         status: e.target.value,
                         lateMark: Boolean(rec?.lateMark),
                     })} className="w-52 h-9 py-1.5 text-xs">
@@ -456,14 +486,11 @@ export default function AttendancePage() {
                           </Select>
                         </td>
                         <td className="px-4 py-2.5">
-                          <label className={`inline-flex items-center gap-2 text-xs font-medium select-none ${cannotEditDaily ? "opacity-50 cursor-not-allowed" : "cursor-pointer"}`}>
-                            <input type="checkbox" disabled={cannotEditDaily} checked={Boolean(rec?.lateMark)} onChange={(e) => markSingle(emp._id, {
+                          <label className={`inline-flex items-center justify-center select-none ${rowDisabled ? "opacity-50 cursor-not-allowed" : "cursor-pointer"}`}>
+                            <input type="checkbox" aria-label="Late mark" disabled={rowDisabled} checked={Boolean(rec?.lateMark)} onChange={(e) => markSingle(emp._id, {
                         status: status || "PRESENT",
                         lateMark: e.target.checked,
                     })} className="h-4 w-4 rounded border-slate-300 text-sky-600 focus:ring-sky-500 cursor-pointer disabled:cursor-not-allowed"/>
-                            <span className={rec?.lateMark ? "text-amber-600 font-semibold" : "text-slate-500"}>
-                              {rec?.lateMark ? "Late" : "On Time"}
-                            </span>
                           </label>
                         </td>
                       </tr>);
@@ -478,26 +505,41 @@ export default function AttendancePage() {
           <Card className="p-4 flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-3">
               <Label className="mb-0">Month</Label>
-              <Input type="month" value={month} onChange={(e) => setMonth(e.target.value)} className="w-52 shrink-0"/>
+              <Input type="month" value={month} onChange={(e) => setMonth(e.target.value)} className="w-48 shrink-0"/>
               <Input placeholder="Search Emp ID / Name..." value={empSearch} onChange={(e) => setEmpSearch(e.target.value)} className="w-52"/>
               <Select value={deptFilter} onChange={(e) => setDeptFilter(e.target.value)} className="w-44">
                 <option value="ALL">All Departments</option>
                 {attDepartments.map((d) => (<option key={d} value={d}>{d}</option>))}
               </Select>
             </div>
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+              {Object.entries(SHORT_CODE).map(([key, meta]) => (<span key={key} className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-semibold ${meta.cls}`}>
+                  <span>{meta.code}</span>
+                  <span className="opacity-80 font-normal">{STATUS_LABELS[key] || key.replace(/_/g, " ")}</span>
+                </span>))}
+            </div>
           </Card>
           <Card className="overflow-x-auto">
             <table className="w-full text-xs">
-              <thead className="bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800">
+              <thead className="bg-slate-50 dark:bg-slate-800/80 text-slate-600 dark:text-slate-300 border-b border-slate-200 dark:border-slate-800">
                 <tr>
-                  <th className="px-3 py-2 text-left sticky left-0 bg-slate-50 dark:bg-slate-900">Employee</th>
-                  {Array.from({ length: daysCount }, (_, i) => (<th key={i} className="px-1.5 py-2 text-center min-w-7">{i + 1}</th>))}
+                  <th className="px-3.5 py-2.5 text-left sticky left-0 z-10 bg-slate-50 dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800">Employee</th>
+                  {Array.from({ length: daysCount }, (_, i) => {
+                    const [yy, mm] = month.split("-").map(Number);
+                    const isSun = new Date(yy, mm - 1, i + 1).getDay() === 0;
+                    return (<th key={i} className={`px-1.5 py-2.5 text-center min-w-8 ${isSun ? "text-sky-600 dark:text-sky-400 font-bold" : ""}`}>{i + 1}</th>);
+                })}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-                {filteredEmployees.map((emp) => (<tr key={emp._id}>
-                    <td className="px-3 py-2 font-medium whitespace-nowrap sticky left-0 bg-white dark:bg-slate-900">
-                      {emp.employeeCode} · {emp.personal.fullName}
+                {filteredEmployees.length === 0 ? (<tr>
+                    <td colSpan={daysCount + 1} className="px-4 py-10 text-center text-slate-500 dark:text-slate-400">
+                      No active employees found for this filter.
+                    </td>
+                  </tr>) : filteredEmployees.map((emp) => (<tr key={emp._id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/30 transition-colors">
+                    <td className="px-3.5 py-2.5 font-medium whitespace-nowrap sticky left-0 z-10 bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 text-slate-800 dark:text-slate-100">
+                      <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400 mr-1.5">{emp.employeeCode}</span>
+                      {emp.personal.fullName}
                     </td>
                     {Array.from({ length: daysCount }, (_, i) => {
                     const dStr = `${month}-${String(i + 1).padStart(2, "0")}`;
@@ -506,7 +548,7 @@ export default function AttendancePage() {
                     return (<td key={i} className="p-1 text-center">
                           {meta ? (<span className={`inline-block w-6 py-0.5 rounded text-[10px] font-bold ${meta.cls}`}>
                               {meta.code}
-                            </span>) : (<span className="text-slate-300">-</span>)}
+                            </span>) : (<span className="text-slate-300 dark:text-slate-600">-</span>)}
                         </td>);
                 })}
                   </tr>))}
@@ -537,7 +579,7 @@ export default function AttendancePage() {
                   <option value="UNPAID">Unpaid Leave</option>
                 </Select>
               </div>
-              <div className="grid grid-cols-2 gap-2.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <Label required>From</Label>
                   <Input type="date" value={fromDate} onChange={(e) => setFromDate(e.target.value)} required/>
@@ -583,7 +625,7 @@ export default function AttendancePage() {
             </div>
             <div className="overflow-x-auto">
               <table className="w-full text-sm text-left">
-                <thead className="bg-slate-50 dark:bg-slate-800/60 text-xs uppercase text-slate-500 border-b border-slate-200 dark:border-slate-800">
+                <thead className="bg-slate-50 dark:bg-slate-800/80 text-xs uppercase text-slate-500 dark:text-slate-300 border-b border-slate-200 dark:border-slate-800">
                   <tr>
                     <th className="px-4 py-3">Employee</th>
                     <th className="px-4 py-3">Type &amp; Reason</th>
@@ -621,8 +663,8 @@ export default function AttendancePage() {
                         <td className="px-4 py-3.5"><StatusBadge status={l.status}/></td>
                         <td className="px-4 py-3.5 text-right space-x-1.5 whitespace-nowrap">
                           {l.status === "PENDING" ? (<>
-                              <Button size="sm" onClick={() => reviewLeave(l._id, "APPROVED")}>Approve</Button>
-                              <Button size="sm" variant="danger" onClick={() => reviewLeave(l._id, "REJECTED")}>Reject</Button>
+                              <Button size="sm" onClick={() => setConfirmAction({ type: "REVIEW_LEAVE", leave: l, status: "APPROVED" })}>Approve</Button>
+                              <Button size="sm" variant="danger" onClick={() => setConfirmAction({ type: "REVIEW_LEAVE", leave: l, status: "REJECTED" })}>Reject</Button>
                             </>) : (<span className="text-xs text-slate-400">Reviewed</span>)}
                         </td>
                       </tr>)))}
@@ -665,10 +707,7 @@ export default function AttendancePage() {
                       <p className="font-semibold text-sm">{h.name}</p>
                       <p className="text-xs font-mono text-slate-500 tabular-nums">{h.date}</p>
                     </div>
-                    <Button size="sm" variant="ghost" onClick={async () => {
-                    await fetch(`/api/holidays/${h._id}`, { method: "DELETE", credentials: "include" });
-                    qc.invalidateQueries({ queryKey: ["holidays"] });
-                }}>
+                    <Button size="sm" variant="ghost" onClick={() => setConfirmAction({ type: "DELETE_HOLIDAY", holiday: h })}>
                       <Trash2 className="w-4 h-4 text-rose-500"/>
                     </Button>
                   </div>))}
@@ -686,7 +725,10 @@ export default function AttendancePage() {
         </form>
       </Modal>
 
-      <Modal open={unlockOpen} onClose={() => setUnlockOpen(false)} title={`Unlock ${activeMonth}`}>
+      <Modal open={unlockOpen} onClose={() => {
+            setUnlockOpen(false);
+            setUnlockTargetEmp(null);
+        }} title={unlockTargetEmp ? `Unlock ${unlockTargetEmp.personal?.fullName} (${activeMonth})` : `Unlock ${activeMonth}`}>
         <div className="space-y-4">
           <Input value={unlockReason} onChange={(e) => setUnlockReason(e.target.value)} placeholder="Reason for unlocking"/>
           <div className="flex justify-end gap-2">
@@ -695,5 +737,48 @@ export default function AttendancePage() {
           </div>
         </div>
       </Modal>
+
+      <ConfirmModal
+        open={Boolean(confirmAction)}
+        onClose={() => setConfirmAction(null)}
+        title={confirmAction?.type === "MARK_ALL_PRESENT"
+            ? "Mark All Employees Present"
+            : confirmAction?.type === "LOCK_MONTH"
+                ? `Lock Attendance (${activeMonth})`
+                : confirmAction?.type === "REVIEW_LEAVE"
+                    ? `${confirmAction?.status === "APPROVED" ? "Approve" : "Reject"} Leave Request`
+                    : "Delete Holiday"}
+        message={confirmAction?.type === "MARK_ALL_PRESENT"
+            ? `Mark all eligible active employees as Present for ${date}? Locked employees will be skipped.`
+            : confirmAction?.type === "LOCK_MONTH"
+                ? `Lock all attendance edits for ${activeMonth}? HR will not be able to modify ${activeMonth} attendance until unlocked by Admin.`
+                : confirmAction?.type === "REVIEW_LEAVE"
+                    ? `${confirmAction?.status === "APPROVED" ? "Approve" : "Reject"} ${confirmAction?.leave?.leaveType} leave (${confirmAction?.leave?.days} day(s)) for ${confirmAction?.leave?.employeeId?.personal?.fullName || "employee"}?`
+                    : `Remove company holiday "${confirmAction?.holiday?.name}" (${confirmAction?.holiday?.date})?`}
+        confirmLabel={confirmAction?.type === "DELETE_HOLIDAY"
+            ? "Delete Holiday"
+            : confirmAction?.type === "REVIEW_LEAVE" && confirmAction?.status === "REJECTED"
+                ? "Reject Leave"
+                : "Confirm"}
+        variant={confirmAction?.type === "DELETE_HOLIDAY" || (confirmAction?.type === "REVIEW_LEAVE" && confirmAction?.status === "REJECTED") ? "danger" : "primary"}
+        onConfirm={async () => {
+            const act = confirmAction;
+            setConfirmAction(null);
+            if (act?.type === "MARK_ALL_PRESENT") {
+                await handleBulk("MARK_ALL_PRESENT");
+            }
+            else if (act?.type === "LOCK_MONTH") {
+                await toggleLock(true);
+            }
+            else if (act?.type === "REVIEW_LEAVE" && act.leave) {
+                await reviewLeave(act.leave._id, act.status);
+            }
+            else if (act?.type === "DELETE_HOLIDAY" && act.holiday) {
+                await fetch(`/api/holidays/${act.holiday._id}`, { method: "DELETE", credentials: "include" });
+                toast("Holiday removed", "info");
+                qc.invalidateQueries({ queryKey: ["holidays"] });
+            }
+        }}
+      />
     </div>);
 }

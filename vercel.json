@@ -21,5 +21,11 @@
   "rewrites": [
     { "source": "/api/(.*)", "destination": "/api/index.js?__path=$1" },
     { "source": "/((?!api/).*)", "destination": "/index.html" }
+  ],
+  "crons": [
+    {
+      "path": "/api/attendance/sunday-auto-fill",
+      "schedule": "30 3 * * *"
+    }
   ]
 }

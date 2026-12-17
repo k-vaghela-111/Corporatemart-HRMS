@@ -30,8 +30,13 @@ export default function LoginPage() {
         retry: false,
     });
     useEffect(() => {
-        if (meData?.user && ["ADMIN", "HR", "ACCOUNTS"].includes(meData.user.role)) {
-            navigate("/dashboard", { replace: true });
+        if (meData?.user) {
+            if (meData.user.role === "EMPLOYEE") {
+                navigate("/employee", { replace: true });
+            }
+            else if (["ADMIN", "HR", "ACCOUNTS"].includes(meData.user.role)) {
+                navigate("/dashboard", { replace: true });
+            }
         }
     }, [meData, navigate]);
     async function performLogin(loginEmail, loginPassword) {
@@ -60,7 +65,7 @@ export default function LoginPage() {
             qc.clear();
             qc.setQueryData(["auth-me"], { user: data.user });
             toast(`Welcome back, ${data.user.name}`, "success");
-            navigate("/dashboard", { replace: true });
+            navigate(data.user.role === "EMPLOYEE" ? "/employee" : "/dashboard", { replace: true });
         }
         catch {
             setError("Network error. Please try again.");
@@ -91,7 +96,7 @@ export default function LoginPage() {
           <img src="/corporate-mart-logo-dark.png" alt="CorporateMart" className="h-9 w-auto mx-auto mb-2.5 object-contain dark:hidden"/>
           <img src="/corporate-mart-logo.png" alt="CorporateMart" className="h-9 w-auto mx-auto mb-2.5 object-contain hidden dark:block"/>
           <p className="text-sm font-medium text-slate-500 dark:text-slate-400">
-            Enterprise HR, Attendance &amp; Payroll Management
+            Staff &amp; Employee Self-Service Portal
           </p>
         </div>
 

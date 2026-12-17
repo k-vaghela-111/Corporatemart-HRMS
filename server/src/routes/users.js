@@ -17,6 +17,8 @@ const createUserSchema = zod_1.z.object({
     email: zod_1.z.string().email(),
     password: zod_1.z.string().min(6),
     role: zod_1.z.enum(["ADMIN", "HR", "ACCOUNTS"]),
+    phone: zod_1.z.string().optional(),
+    dob: zod_1.z.string().regex(/^(\d{4}-\d{2}-\d{2})?$/).optional(),
     employeeId: zod_1.z.string().optional(),
 });
 router.get("/", async (_req, res) => {
@@ -50,6 +52,8 @@ router.post("/", async (req, res) => {
         email: parsed.data.email.toLowerCase(),
         passwordHash,
         role: parsed.data.role,
+        phone: parsed.data.phone || "",
+        dob: parsed.data.dob || "",
         employeeId: parsed.data.employeeId || undefined,
         isActive: true,
     });
@@ -76,6 +80,8 @@ router.patch("/:id", async (req, res) => {
         isActive: zod_1.z.boolean().optional(),
         newPassword: zod_1.z.string().min(6).optional(),
         unlock: zod_1.z.boolean().optional(),
+        phone: zod_1.z.string().optional(),
+        dob: zod_1.z.string().regex(/^(\d{4}-\d{2}-\d{2})?$/).optional(),
     })
         .safeParse(req.body);
     if (!parsed.success) {
@@ -101,6 +107,12 @@ router.patch("/:id", async (req, res) => {
     if (parsed.data.unlock) {
         target.failedLoginAttempts = 0;
         target.lockUntil = null;
+    }
+    if (parsed.data.phone !== undefined) {
+        target.phone = parsed.data.phone;
+    }
+    if (parsed.data.dob !== undefined) {
+        target.dob = parsed.data.dob;
     }
     await target.save();
     await (0, audit_1.recordAuditLog)({

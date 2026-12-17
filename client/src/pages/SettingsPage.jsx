@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Save, UserPlus, Building2, Users } from "lucide-react";
-import { BrandedLoader, Button, Card, Input, Label, Modal, Select, StatusBadge, } from "../components/ui/primitives";
+import { BrandedLoader, Button, Card, ConfirmModal, Input, Label, Modal, Select, StatusBadge, } from "../components/ui/primitives";
 import { FileUpload } from "../components/ui/file-upload";
 import { useToast } from "../components/providers";
 
@@ -26,10 +26,17 @@ export default function SettingsPage() {
     const [uEmail, setUEmail] = useState("");
     const [uPass, setUPass] = useState("");
     const [uRole, setURole] = useState("HR");
+    const [uDob, setUDob] = useState("");
+    const [uPhone, setUPhone] = useState("");
     const [creatingUser, setCreatingUser] = useState(false);
+    const [editUser, setEditUser] = useState(null);
+    const [editUserDob, setEditUserDob] = useState("");
+    const [editUserPhone, setEditUserPhone] = useState("");
+    const [savingUserEdit, setSavingUserEdit] = useState(false);
     const [userSearch, setUserSearch] = useState("");
     const [userRoleFilter, setUserRoleFilter] = useState("ALL");
     const [userStatusFilter, setUserStatusFilter] = useState("ALL");
+    const [confirmAction, setConfirmAction] = useState(null);
 
     useEffect(() => {
         const s = settingsData?.settings;
@@ -41,8 +48,12 @@ export default function SettingsPage() {
         }
     }, [settingsData]);
 
-    async function saveSettings(e) {
+    function saveSettings(e) {
         e.preventDefault();
+        setConfirmAction({ type: "SAVE_SETTINGS" });
+    }
+
+    async function executeSaveSettings() {
         setSaving(true);
         try {
             const res = await fetch("/api/settings", {
@@ -62,6 +73,7 @@ export default function SettingsPage() {
                 return;
             }
             toast("Company settings saved!", "success");
+            setConfirmAction(null);
             qc.invalidateQueries({ queryKey: ["settings"] });
         }
         finally {
@@ -77,7 +89,7 @@ export default function SettingsPage() {
                 method: "POST",
                 credentials: "include",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ name: uName, email: uEmail, password: uPass, role: uRole }),
+                body: JSON.stringify({ name: uName, email: uEmail, password: uPass, role: uRole, dob: uDob || undefined, phone: uPhone || undefined }),
             });
             const d = await res.json();
             if (!res.ok) {
@@ -89,6 +101,8 @@ export default function SettingsPage() {
             setUName("");
             setUEmail("");
             setUPass("");
+            setUDob("");
+            setUPhone("");
             qc.invalidateQueries({ queryKey: ["users"] });
         }
         finally {
@@ -106,6 +120,33 @@ export default function SettingsPage() {
         if (res.ok) {
             toast(`User ${isActive ? "enabled" : "disabled"}`, "success");
             qc.invalidateQueries({ queryKey: ["users"] });
+        }
+    }
+
+    async function saveUserEdit(e) {
+        e.preventDefault();
+        if (!editUser)
+            return;
+        setSavingUserEdit(true);
+        try {
+            const res = await fetch(`/api/users/${editUser._id}`, {
+                method: "PATCH",
+                credentials: "include",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ dob: editUserDob, phone: editUserPhone }),
+            });
+            if (!res.ok) {
+                const d = await res.json().catch(() => ({}));
+                toast(d.error || "Failed to update user", "error");
+                return;
+            }
+            toast("Staff profile updated!", "success");
+            setEditUser(null);
+            qc.invalidateQueries({ queryKey: ["users"] });
+            qc.invalidateQueries({ queryKey: ["auth-me"] });
+        }
+        finally {
+            setSavingUserEdit(false);
         }
     }
 
@@ -212,14 +253,26 @@ export default function SettingsPage() {
                     return true;
                 }).map((u) => (
                     <tr key={u._id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/35 transition-colors">
-                      <td className="py-3 pr-3 font-medium">{u.name}</td>
+                      <td className="py-3 pr-3 font-medium">
+                        <div>{u.name}</div>
+                        {(u.dob || u.phone) && (<div className="text-[11px] text-slate-400">
+                            {u.dob ? `DOB: ${u.dob}` : ""}{u.dob && u.phone ? " · " : ""}{u.phone || ""}
+                          </div>)}
+                      </td>
                       <td className="py-3 pr-3 text-slate-500">{u.email}</td>
                       <td className="py-3 pr-3 font-bold text-xs text-slate-700 dark:text-slate-300">{u.role}</td>
                       <td className="py-3 pr-3">
                         <StatusBadge status={u.isActive ? "ACTIVE" : "INACTIVE"}/>
                       </td>
-                      <td className="py-3 text-right">
-                        <Button size="sm" variant="outline" onClick={() => toggleUser(u._id, !u.isActive)}>
+                      <td className="py-3 text-right space-x-1.5 whitespace-nowrap">
+                        <Button size="sm" variant="ghost" onClick={() => {
+                        setEditUser(u);
+                        setEditUserDob(u.dob || "");
+                        setEditUserPhone(u.phone || "");
+                    }}>
+                          DOB / Phone
+                        </Button>
+                        <Button size="sm" variant="outline" onClick={() => setConfirmAction({ type: "TOGGLE_USER", user: u })}>
                           {u.isActive ? "Disable" : "Enable"}
                         </Button>
                       </td>
@@ -253,6 +306,16 @@ export default function SettingsPage() {
               <Label required>Initial Password</Label>
               <Input type="password" value={uPass} onChange={(e) => setUPass(e.target.value)} minLength={6} required/>
             </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <Label>Date of Birth (Optional)</Label>
+                <Input type="date" value={uDob} onChange={(e) => setUDob(e.target.value)}/>
+              </div>
+              <div>
+                <Label>WhatsApp / Phone (Optional)</Label>
+                <Input type="tel" value={uPhone} onChange={(e) => setUPhone(e.target.value)} placeholder="10-digit mobile"/>
+              </div>
+            </div>
             <div className="flex justify-end gap-2">
               <Button type="button" variant="outline" onClick={() => setUserOpen(false)}>Cancel</Button>
               <Button type="submit" disabled={creatingUser}>
@@ -261,6 +324,49 @@ export default function SettingsPage() {
             </div>
           </form>
         </Modal>
+
+        <Modal open={Boolean(editUser)} onClose={() => setEditUser(null)} title={`Edit Staff Birthday & Phone · ${editUser?.name || ""}`} maxWidth="max-w-md">
+          <form onSubmit={saveUserEdit} className="space-y-4">
+            <div>
+              <Label>Date of Birth (for Birthday Wishes &amp; Theme)</Label>
+              <Input type="date" value={editUserDob} onChange={(e) => setEditUserDob(e.target.value)}/>
+            </div>
+            <div>
+              <Label>WhatsApp / Phone</Label>
+              <Input type="tel" value={editUserPhone} onChange={(e) => setEditUserPhone(e.target.value)} placeholder="10-digit mobile"/>
+            </div>
+            <div className="flex justify-end gap-2">
+              <Button type="button" variant="outline" onClick={() => setEditUser(null)}>Cancel</Button>
+              <Button type="submit" disabled={savingUserEdit}>
+                {savingUserEdit ? "Saving..." : "Save"}
+              </Button>
+            </div>
+          </form>
+        </Modal>
+
+        <ConfirmModal
+          open={Boolean(confirmAction)}
+          onClose={() => setConfirmAction(null)}
+          title={confirmAction?.type === "SAVE_SETTINGS"
+              ? "Save Company Settings"
+              : `${confirmAction?.user?.isActive ? "Disable" : "Enable"} Staff User`}
+          message={confirmAction?.type === "SAVE_SETTINGS"
+              ? "Update company name, address, HR email, and logo across the portal and generated salary slips?"
+              : `Are you sure you want to ${confirmAction?.user?.isActive ? "disable" : "enable"} portal access for ${confirmAction?.user?.name} (${confirmAction?.user?.role})?`}
+          confirmLabel={confirmAction?.type === "SAVE_SETTINGS" ? "Save Settings" : (confirmAction?.user?.isActive ? "Disable User" : "Enable User")}
+          variant={confirmAction?.type === "TOGGLE_USER" && confirmAction?.user?.isActive ? "danger" : "primary"}
+          loading={saving}
+          onConfirm={async () => {
+              if (confirmAction?.type === "SAVE_SETTINGS") {
+                  await executeSaveSettings();
+              }
+              else if (confirmAction?.type === "TOGGLE_USER" && confirmAction.user) {
+                  const target = confirmAction.user;
+                  setConfirmAction(null);
+                  await toggleUser(target._id, !target.isActive);
+              }
+          }}
+        />
       </div>
     );
 }

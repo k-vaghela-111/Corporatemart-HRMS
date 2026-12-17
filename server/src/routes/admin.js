@@ -19,6 +19,7 @@ const Notification_1 = require("../models/Notification");
 const AuditLog_1 = require("../models/AuditLog");
 const utils_1 = require("../lib/utils");
 const audit_1 = require("../lib/audit");
+const birthday_wishes_1 = require("../lib/birthday-wishes");
 const router = (0, express_1.Router)();
 router.get("/health", async (_req, res) => {
     try {
@@ -148,8 +149,8 @@ router.get("/dashboard", auth_1.requireAuth, async (req, res) => {
             status: { $in: ["PENDING_REVIEW", "CORRECTION_REQUESTED"] },
         }),
         Attendance_1.Attendance.find({ date: today }).lean(),
-        PayrollRun_1.PayrollRun.findOne({ month: currentMonth, deletedAt: null }).lean(),
-        PayrollRun_1.PayrollRun.find({ deletedAt: null }).sort({ month: -1 }).limit(6).lean(),
+        PayrollRun_1.PayrollRun.findOne({ month: currentMonth, deletedAt: null }).sort({ createdAt: -1 }).lean(),
+        PayrollRun_1.PayrollRun.find({ deletedAt: null }).sort({ month: -1, createdAt: -1 }).limit(6).lean(),
         Employee_1.Employee.aggregate([
             { $match: { deletedAt: null, status: "ACTIVE" } },
             { $group: { _id: "$employment.department", count: { $sum: 1 } } },
@@ -161,9 +162,10 @@ router.get("/dashboard", auth_1.requireAuth, async (req, res) => {
     let pendingAmountPaise = 0;
     let slipsSentCount = 0;
     let slipsReadyToSendCount = 0;
-    if (currentRun) {
+    const monthRuns = await PayrollRun_1.PayrollRun.find({ month: currentMonth, deletedAt: null }).select("_id").lean();
+    if (monthRuns.length > 0) {
         const items = await PayrollItem_1.PayrollItem.find({
-            runId: currentRun._id,
+            runId: { $in: monthRuns.map((r) => r._id) },
             deletedAt: null,
         }).lean();
         for (const i of items) {
@@ -217,7 +219,7 @@ router.get("/dashboard", auth_1.requireAuth, async (req, res) => {
             todayLeave,
             todayMarked,
             todayUnmarked,
-            payrollTotalPaise: currentRun?.totalNetPaise || 0,
+            payrollTotalPaise: paidAmountPaise + pendingAmountPaise,
             paidAmountPaise,
             pendingAmountPaise,
             slipsSentCount,
@@ -508,5 +510,53 @@ router.get("/dev-emails/attachment/:filename", (0, auth_1.requireRole)(["ADMIN",
     catch {
         res.status(404).json({ error: "Attachment not found" });
     }
+});
+router.get("/birthdays", auth_1.requireAuth, async (_req, res) => {
+    await (0, db_1.connectDB)();
+    await (0, birthday_wishes_1.processBirthdayWishes)().catch(() => null);
+    const ist = (0, utils_1.getISTDateTime)();
+    const todayStr = ist.dateStr;
+    const [curYear, curMonth, curDay] = todayStr.split("-").map(Number);
+    const todayUtc = Date.UTC(curYear, curMonth - 1, curDay);
+    const employees = await Employee_1.Employee.find({
+        deletedAt: null,
+        status: "ACTIVE",
+        "personal.dob": { $regex: /^\d{4}-\d{2}-\d{2}$/ },
+    })
+        .select("employeeCode personal.fullName personal.dob personal.phone personal.email employment.department employment.designation birthdayWishSentYear")
+        .lean();
+    const list = [];
+    for (const e of employees) {
+        const parts = String(e.personal?.dob || "").split("-").map(Number);
+        if (parts.length !== 3)
+            continue;
+        const [, bMonth, bDay] = parts;
+        let nextUtc = Date.UTC(curYear, bMonth - 1, bDay);
+        if (nextUtc < todayUtc) {
+            nextUtc = Date.UTC(curYear + 1, bMonth - 1, bDay);
+        }
+        const daysUntil = Math.round((nextUtc - todayUtc) / 86_400_000);
+        if (daysUntil <= 30) {
+            list.push({
+                employeeId: String(e._id),
+                employeeCode: e.employeeCode,
+                fullName: e.personal?.fullName || "",
+                department: e.employment?.department || "",
+                designation: e.employment?.designation || "",
+                phone: e.personal?.phone || "",
+                email: e.personal?.email || "",
+                dobMonthDay: `${String(bMonth).padStart(2, "0")}-${String(bDay).padStart(2, "0")}`,
+                daysUntil,
+                isToday: daysUntil === 0,
+                wishSentThisYear: e.birthdayWishSentYear === curYear,
+            });
+        }
+    }
+    list.sort((a, b) => a.daysUntil - b.daysUntil || a.fullName.localeCompare(b.fullName));
+    res.json({
+        today: todayStr,
+        todayBirthdays: list.filter((b) => b.isToday),
+        upcomingBirthdays: list.filter((b) => !b.isToday),
+    });
 });
 exports.default = router;

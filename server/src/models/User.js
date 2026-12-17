@@ -37,6 +37,9 @@ exports.User = void 0;
 const mongoose_1 = __importStar(require("mongoose"));
 const UserSchema = new mongoose_1.Schema({
     email: { type: String, required: true, lowercase: true, trim: true },
+    phone: { type: String, default: "", trim: true },
+    dob: { type: String, default: "", trim: true },
+    birthdayWishSentYear: { type: Number, default: null },
     passwordHash: { type: String, required: true },
     name: { type: String, required: true, trim: true },
     role: {

@@ -19,6 +19,15 @@ const AccountsPage = lazy(() => import("./pages/AccountsPage"));
 const ReportsPage = lazy(() => import("./pages/ReportsPage"));
 const AuditLogsPage = lazy(() => import("./pages/AuditLogsPage"));
 const SettingsPage = lazy(() => import("./pages/SettingsPage"));
+const BdmAttendanceReportPage = lazy(() => import("./pages/BdmAttendanceReportPage"));
+const EmployeeLeavesPage = lazy(() => import("./pages/EmployeeLeavesPage"));
+const EmployeeHolidaysPage = lazy(() => import("./pages/EmployeeHolidaysPage"));
+const EmployeeSlipsPage = lazy(() => import("./pages/EmployeeSlipsPage"));
+
+const ALL_ROLES = ["ADMIN", "HR", "ACCOUNTS", "EMPLOYEE"];
+function defaultHomeForRole(role) {
+    return role === "EMPLOYEE" ? "/employee" : "/dashboard";
+}
 
 function useAuthMe() {
     return useQuery({
@@ -40,11 +49,11 @@ function ProtectedRoute({ allowedRoles, children }) {
         return <BrandedLoader fullScreen label="Verifying your session..."/>;
     }
     const user = data?.user;
-    if (!user || !["ADMIN", "HR", "ACCOUNTS"].includes(user.role)) {
+    if (!user || !ALL_ROLES.includes(user.role)) {
         return <Navigate to="/login" replace/>;
     }
     if (allowedRoles && !allowedRoles.includes(user.role)) {
-        return <Navigate to="/dashboard" replace/>;
+        return <Navigate to={defaultHomeForRole(user.role)} replace/>;
     }
     return <>{children}</>;
 }
@@ -53,9 +62,9 @@ function RootRedirect() {
     const { data, isLoading } = useAuthMe();
     if (isLoading)
         return <BrandedLoader fullScreen label="Loading CorporateMart..."/>;
-    if (!data?.user || !["ADMIN", "HR", "ACCOUNTS"].includes(data.user.role))
+    if (!data?.user || !ALL_ROLES.includes(data.user.role))
         return <Navigate to="/login" replace/>;
-    return <Navigate to="/dashboard" replace/>;
+    return <Navigate to={defaultHomeForRole(data.user.role)} replace/>;
 }
 
 export default function App() {
@@ -89,6 +98,21 @@ export default function App() {
                   </ProtectedRoute>}/>
               <Route path="/attendance" element={<ProtectedRoute allowedRoles={["ADMIN", "HR"]}>
                     <AttendancePage />
+                  </ProtectedRoute>}/>
+              <Route path="/bdm-report" element={<ProtectedRoute allowedRoles={["ADMIN"]}>
+                    <BdmAttendanceReportPage />
+                  </ProtectedRoute>}/>
+              <Route path="/employee" element={<ProtectedRoute allowedRoles={["EMPLOYEE"]}>
+                    <BdmAttendanceReportPage />
+                  </ProtectedRoute>}/>
+              <Route path="/employee/leaves" element={<ProtectedRoute allowedRoles={["EMPLOYEE"]}>
+                    <EmployeeLeavesPage />
+                  </ProtectedRoute>}/>
+              <Route path="/employee/holidays" element={<ProtectedRoute allowedRoles={["EMPLOYEE"]}>
+                    <EmployeeHolidaysPage />
+                  </ProtectedRoute>}/>
+              <Route path="/employee/slips" element={<ProtectedRoute allowedRoles={["EMPLOYEE"]}>
+                    <EmployeeSlipsPage />
                   </ProtectedRoute>}/>
               <Route path="/payroll" element={<ProtectedRoute allowedRoles={["ADMIN", "HR"]}>
                     <PayrollPage />

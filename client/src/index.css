@@ -2,9 +2,43 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 @layer base {
+  :root {
+    color-scheme: light;
+  }
+
+  .dark {
+    color-scheme: dark;
+  }
+
   body {
     font-family: "Plus Jakarta Sans", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
     @apply bg-[#F8FAFC] text-slate-900 dark:bg-[#0B1120] dark:text-slate-100 antialiased selection:bg-sky-500/20 selection:text-sky-700 dark:selection:text-sky-300;
+  }
+
+  .dark input[type="date"],
+  .dark input[type="month"] {
+    color-scheme: dark;
+  }
+
+  .dark input[type="date"]::-webkit-calendar-picker-indicator,
+  .dark input[type="month"]::-webkit-calendar-picker-indicator {
+    filter: none;
+    opacity: 0.9;
+    cursor: pointer;
+    border-radius: 0.375rem;
+    padding: 2px;
+  }
+
+  .dark input[type="date"]::-webkit-calendar-picker-indicator:hover,
+  .dark input[type="month"]::-webkit-calendar-picker-indicator:hover {
+    opacity: 1;
+    background-color: rgba(148, 163, 184, 0.16);
+  }
+
+  input[type="date"]::-webkit-calendar-picker-indicator,
+  input[type="month"]::-webkit-calendar-picker-indicator {
+    cursor: pointer;
+    opacity: 0.8;
   }
 
   .tabular-nums {
@@ -19,7 +53,7 @@
   }
   to {
     opacity: 1;
-    transform: translateY(0);
+    transform: none;
   }
 }
 
@@ -68,4 +102,56 @@ select.custom-select {
 
 ::-webkit-scrollbar-thumb:hover {
   @apply bg-slate-400 dark:bg-slate-600;
+}
+
+/* Personal Birthday Theme (active only for the birthday person on their birthday) */
+html.birthday-theme body {
+  background-color: #fffcf7;
+  background-image:
+    radial-gradient(circle at 8% 8%, rgba(245, 158, 11, 0.09), transparent 34%),
+    radial-gradient(circle at 92% 10%, rgba(244, 63, 94, 0.08), transparent 36%),
+    radial-gradient(circle at 50% 96%, rgba(168, 85, 247, 0.06), transparent 40%);
+}
+
+html.dark.birthday-theme body {
+  background-color: #0b0e19;
+  background-image:
+    radial-gradient(circle at 10% 8%, rgba(245, 158, 11, 0.10), transparent 36%),
+    radial-gradient(circle at 90% 10%, rgba(244, 63, 94, 0.10), transparent 38%),
+    radial-gradient(circle at 50% 96%, rgba(168, 85, 247, 0.08), transparent 42%);
+}
+
+html.birthday-theme .birthday-topbar {
+  background-color: rgba(255, 252, 247, 0.88) !important;
+  border-bottom: 1px solid rgba(245, 158, 11, 0.22) !important;
+  box-shadow: inset 0 2px 0 0 rgba(245, 158, 11, 0.75), 0 1px 12px rgba(244, 63, 94, 0.05);
+}
+
+html.dark.birthday-theme .birthday-topbar {
+  background-color: rgba(15, 18, 32, 0.88) !important;
+  border-bottom: 1px solid rgba(245, 158, 11, 0.22) !important;
+  box-shadow: inset 0 2px 0 0 rgba(245, 158, 11, 0.65), 0 1px 14px rgba(0, 0, 0, 0.35);
+}
+
+html.birthday-theme .birthday-sidebar {
+  background: linear-gradient(180deg, #16122b 0%, #1c1230 48%, #0f172a 100%) !important;
+  border-right-color: rgba(245, 158, 11, 0.22) !important;
+}
+
+html.birthday-theme .birthday-nav-active {
+  background: linear-gradient(90deg, rgba(245, 158, 11, 0.16), rgba(244, 63, 94, 0.12)) !important;
+  color: #fde68a !important;
+  box-shadow: inset 0 0 0 1px rgba(251, 191, 36, 0.32) !important;
+}
+
+html.birthday-theme .birthday-nav-active svg {
+  color: #fbbf24 !important;
+}
+
+html.birthday-theme main .rounded-2xl {
+  border-color: rgba(245, 158, 11, 0.22);
+}
+
+html.dark.birthday-theme main .rounded-2xl {
+  border-color: rgba(245, 158, 11, 0.16);
 }

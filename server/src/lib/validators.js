@@ -21,8 +21,6 @@ exports.onboardingSubmitSchema = zod_1.z.object({
         emergencyContactPhone: zod_1.z.string().regex(/^\d{10}$/, "Enter a valid 10-digit phone"),
         currentAddress: zod_1.z.string().min(5, "Current address is required"),
         permanentAddress: zod_1.z.string().min(5, "Permanent address is required"),
-        bloodGroup: zod_1.z.string().optional(),
-        maritalStatus: zod_1.z.string().optional(),
     }),
     family: zod_1.z.object({
         fatherName: zod_1.z.string().min(2, "Father's name is required"),
@@ -35,7 +33,7 @@ exports.onboardingSubmitSchema = zod_1.z.object({
         institution: zod_1.z.string().min(2, "College / University / School name is required"),
         passingYear: zod_1.z.string().optional(),
         percentage: zod_1.z.string().optional(),
-        certificateKey: zod_1.z.string().min(1, "Qualification certificate is required"),
+        certificateKey: zod_1.z.string().optional().default(""),
     }),
     identity: zod_1.z.object({
         aadhaarNumber: zod_1.z.string().regex(/^\d{12}$/, "Aadhaar must be exactly 12 digits"),
@@ -109,6 +107,7 @@ exports.approveOnboardingSchema = zod_1.z.object({
         daRupees: zod_1.z.number().nonnegative().optional().default(0),
         allowancesRupees: zod_1.z.number().nonnegative(),
         incentiveRupees: zod_1.z.number().nonnegative().optional().default(0),
+        weeklyIncentiveRupees: zod_1.z.number().nonnegative().optional().default(0),
         pfRupees: zod_1.z.number().nonnegative(),
         esiRupees: zod_1.z.number().nonnegative(),
         ptRupees: zod_1.z.number().nonnegative(),

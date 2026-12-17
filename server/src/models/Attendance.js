@@ -61,6 +61,7 @@ const AttendanceSchema = new mongoose_1.Schema({
     outTime: { type: String, default: "" },
     overtimeHours: { type: Number, default: 0 },
     lateMark: { type: Boolean, default: false },
+    earlyGoing: { type: Boolean, default: false },
     remarks: { type: String, default: "" },
     updatedBy: { type: mongoose_1.Schema.Types.ObjectId, ref: "User" },
 }, { timestamps: true });

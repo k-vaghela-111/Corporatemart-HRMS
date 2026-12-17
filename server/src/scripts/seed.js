@@ -150,8 +150,6 @@ async function runSeed(reset = false) {
                     emergencyContactPhone: "9800000001",
                     currentAddress: "24, 2nd Cross, Indiranagar, Bengaluru, Karnataka 560038",
                     permanentAddress: "24, 2nd Cross, Indiranagar, Bengaluru, Karnataka 560038",
-                    bloodGroup: "O+",
-                    maritalStatus: "Married",
                     profilePhotoKey: demoPhotoKey,
                 },
                 family: {

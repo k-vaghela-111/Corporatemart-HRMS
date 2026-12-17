@@ -2,8 +2,9 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import QRCode from "qrcode";
-import { Copy, Search, Eye, Check, FileSpreadsheet, RotateCcw } from "lucide-react";
+import { Copy, Search, Eye, Check, FileSpreadsheet, RotateCcw, QrCode } from "lucide-react";
 import { BrandedLoader, Button, Card, Input, Select, StatusBadge, } from "../components/ui/primitives";
+import { OnboardingQrModal } from "../components/onboarding-qr-modal";
 import { useToast } from "../components/providers";
 import { exportToExcel } from "../lib/export-excel";
 import { getTodayDate } from "../lib/utils";
@@ -17,10 +18,11 @@ export default function OnboardingQueuePage() {
     const [search, setSearch] = useState("");
     const [dateFilter, setDateFilter] = useState(getTodayDate());
     const [qrDataUrl, setQrDataUrl] = useState("");
+    const [qrOpen, setQrOpen] = useState(false);
     const [copied, setCopied] = useState(false);
     const joinUrl = `${window.location.origin}/join`;
     useEffect(() => {
-        QRCode.toDataURL(joinUrl, { width: 140, margin: 1 }).then(setQrDataUrl);
+        QRCode.toDataURL(joinUrl, { width: 360, margin: 1 }).then(setQrDataUrl);
     }, [joinUrl]);
     const { data: statusData } = useQuery({
         queryKey: ["onboarding-status"],
@@ -53,49 +55,31 @@ export default function OnboardingQueuePage() {
             { header: "Submitted Date", value: (s) => new Date(s.createdAt).toLocaleDateString() },
         ], submissions);
     }
-    return (<div className="space-y-6">
+    return (<div className="space-y-5">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold tracking-tight">
             Candidate Onboarding Queue
           </h1>
           <p className="text-sm text-slate-500">
-            Share the public link below with new joiners and review their submitted
-            details here.
+            Review external candidate submissions before activating employee profiles.
           </p>
         </div>
-        <Button variant="outline" onClick={handleExportExcel} disabled={!submissions.length}>
-          <FileSpreadsheet className="w-4 h-4 text-emerald-600"/> Export Excel
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button size="sm" variant="outline" onClick={copyLink}>
+            {copied ? <Check className="w-3.5 h-3.5 text-emerald-600"/> : <Copy className="w-3.5 h-3.5"/>}
+            {copied ? "Copied Link" : "Copy Join Link"}
+          </Button>
+          {qrDataUrl && (<Button size="sm" variant="outline" onClick={() => setQrOpen(true)}>
+              <QrCode className="w-3.5 h-3.5"/> QR
+            </Button>)}
+          <Button size="sm" variant="outline" onClick={handleExportExcel} disabled={!submissions.length}>
+            <FileSpreadsheet className="w-4 h-4 text-emerald-600"/> Export Excel
+          </Button>
+        </div>
       </div>
 
-      <Card className="p-5 flex flex-col md:flex-row items-start md:items-center justify-between gap-5 bg-gradient-to-r from-indigo-50/80 to-white dark:from-indigo-950/30 dark:to-slate-900">
-        <div className="space-y-2 flex-1">
-          <div className="flex items-center gap-2">
-            <span className="text-xs font-bold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
-              Shareable New Joiner Link
-            </span>
-            <StatusBadge status={statusData?.enabled ? "ACTIVE" : "INACTIVE"}/>
-          </div>
-          <p className="text-sm text-slate-600 dark:text-slate-300">
-            Send this link to external candidates. Their submissions appear in the
-            review queue below.
-          </p>
-          <div className="flex flex-wrap items-center gap-2 pt-1">
-            <code className="px-3 py-1.5 rounded-lg bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs font-mono">
-              {joinUrl}
-            </code>
-            <Button size="sm" onClick={copyLink}>
-              {copied ? <Check className="w-3.5 h-3.5"/> : <Copy className="w-3.5 h-3.5"/>}
-              {copied ? "Copied" : "Copy Link"}
-            </Button>
-          </div>
-        </div>
-        {qrDataUrl && (<div className="p-2 bg-white rounded-xl border border-slate-200 shrink-0 text-center">
-            <img src={qrDataUrl} alt="Onboarding QR Code" className="w-28 h-28"/>
-            <p className="text-[10px] text-slate-500 mt-1">Scan to Onboard</p>
-          </div>)}
-      </Card>
+      <OnboardingQrModal open={qrOpen} onClose={() => setQrOpen(false)} qrDataUrl={qrDataUrl} joinUrl={joinUrl} isActive={Boolean(statusData?.enabled)}/>
 
       <Card className="p-4 space-y-2.5">
         <div className="flex flex-col lg:flex-row lg:items-center gap-3">

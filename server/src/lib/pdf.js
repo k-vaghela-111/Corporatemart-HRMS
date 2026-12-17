@@ -134,7 +134,7 @@ async function generateSalarySlipPdf(data) {
             ["Bank / A/C:", `${data.bankName || ""} ${data.accountMasked || ""}`.trim() || "N/A"],
             [
                 "Payable Days:",
-                `${data.payableDays} / ${data.totalDaysInMonth} (LWP: ${data.unpaidLeaveDays})`,
+                `${data.payableDays} / ${data.workingDaysBasis || data.totalDaysInMonth} (LWP: ${data.unpaidLeaveDays})`,
             ],
         ];
         detailsLeft.forEach(([k, v], idx) => {
@@ -169,7 +169,8 @@ async function generateSalarySlipPdf(data) {
             ["House Rent Allowance (HRA)", data.hraEarnedPaise],
             ...(data.daEarnedPaise > 0 ? [["Dearness Allowance (DA)", data.daEarnedPaise]] : []),
             ["Special & Other Allowances", data.allowancesEarnedPaise],
-            ...(data.incentiveEarnedPaise > 0 ? [["Fixed / Sales Incentive", data.incentiveEarnedPaise]] : []),
+            ...(data.incentiveEarnedPaise > 0 ? [["Monthly / Sales Incentive", data.incentiveEarnedPaise]] : []),
+            ...(data.weeklyIncentiveEarnedPaise > 0 ? [["Weekly Sales Incentive", data.weeklyIncentiveEarnedPaise]] : []),
             ...(data.overtimePaise > 0 ? [["Overtime Pay", data.overtimePaise]] : []),
             ...(data.bonusPaise > 0 ? [["Bonus", data.bonusPaise]] : []),
             ...(data.incentivesPaise > 0 ? [["Additional Incentives", data.incentivesPaise]] : []),

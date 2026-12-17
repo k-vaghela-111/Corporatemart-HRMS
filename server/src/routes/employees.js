@@ -2,6 +2,8 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 const express_1 = require("express");
 const zod_1 = require("zod");
+const bcryptjs_1 = require("bcryptjs");
+const crypto_1 = require("crypto");
 const db_1 = require("../lib/db");
 const auth_1 = require("../lib/auth");
 const Employee_1 = require("../models/Employee");
@@ -10,9 +12,11 @@ const Attendance_1 = require("../models/Attendance");
 const PayrollItem_1 = require("../models/PayrollItem");
 const AuditLog_1 = require("../models/AuditLog");
 const User_1 = require("../models/User");
-const crypto_1 = require("../lib/crypto");
+const Settings_1 = require("../models/Settings");
+const crypto_2 = require("../lib/crypto");
 const storage_1 = require("../lib/storage");
 const audit_1 = require("../lib/audit");
+const mail_1 = require("../lib/mail");
 const router = (0, express_1.Router)();
 async function safeSign(key) {
     if (!key)
@@ -51,17 +55,38 @@ router.get("/", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req, res) => {
     const enriched = employees.map((emp) => {
         const sal = salaryMap.get(String(emp._id));
         const missingDocs = [];
-        if (!emp.identity?.aadhaarFrontKey)
+        if (!emp.identity?.aadhaarFrontKey && !emp.identity?.aadhaarBackKey)
             missingDocs.push("Aadhaar");
         if (!emp.identity?.panDocKey)
             missingDocs.push("PAN");
         if (!emp.bank?.chequeKey)
             missingDocs.push("Bank Account PDF");
-        if (!emp.documents?.certificateKey && !emp.education?.certificateKey)
-            missingDocs.push("Qualification Cert");
         return { ...emp, salaryStructure: sal || null, missingDocs };
     });
     res.json({ employees: enriched });
+});
+router.get("/me", (0, auth_1.requireRole)(["EMPLOYEE"]), async (req, res) => {
+    if (!req.user.employeeId) {
+        res.status(404).json({ error: "Employee profile not linked" });
+        return;
+    }
+    await (0, db_1.connectDB)();
+    const [emp, salary, settings] = await Promise.all([
+        Employee_1.Employee.findOne({ _id: req.user.employeeId, deletedAt: null })
+            .select("employeeCode status personal.fullName personal.email personal.phone personal.dob employment leaveBalances")
+            .lean(),
+        SalaryStructure_1.SalaryStructure.findOne({ employeeId: req.user.employeeId, isActive: true })
+            .select("monthlyGrossPaise effectiveFrom")
+            .lean(),
+        Settings_1.Settings.findOne({ key: "default" })
+            .select("companyName workStartTime workEndTime lateMarkCutoffTime")
+            .lean(),
+    ]);
+    if (!emp) {
+        res.status(404).json({ error: "Employee not found" });
+        return;
+    }
+    res.json({ employee: emp, salary: salary || null, settings: settings || null });
 });
 router.get("/:id", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req, res) => {
     const { id } = req.params;
@@ -73,7 +98,7 @@ router.get("/:id", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req, res) =>
         res.status(404).json({ error: "Employee not found" });
         return;
     }
-    const [salary, recentAttendance, payrollHistory, timeline] = await Promise.all([
+    const [salary, recentAttendance, payrollHistory, timeline, portalUser] = await Promise.all([
         SalaryStructure_1.SalaryStructure.findOne({ employeeId: id, isActive: true }).lean(),
         Attendance_1.Attendance.find({ employeeId: id }).sort({ date: -1 }).limit(62).lean(),
         PayrollItem_1.PayrollItem.find({ employeeId: id, deletedAt: null })
@@ -81,17 +106,28 @@ router.get("/:id", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req, res) =>
             .limit(12)
             .lean(),
         AuditLog_1.AuditLog.find({ entityId: id }).sort({ createdAt: -1 }).limit(20).lean(),
+        User_1.User.findOne({ employeeId: id, role: "EMPLOYEE", deletedAt: null })
+            .select("email isActive lastLoginAt")
+            .lean(),
     ]);
     const docUrls = {
         profilePhoto: await safeSign(emp.personal?.profilePhotoKey),
-        aadhaarFront: await safeSign(emp.identity?.aadhaarFrontKey),
-        aadhaarBack: await safeSign(emp.identity?.aadhaarBackKey),
+        aadhaar: await safeSign(emp.identity?.aadhaarFrontKey || emp.identity?.aadhaarBackKey),
         panDoc: await safeSign(emp.identity?.panDocKey),
         cheque: await safeSign(emp.bank?.chequeKey),
         lastSlip: await safeSign(emp.documents?.lastSlipKey),
         joiningLetter: await safeSign(emp.documents?.joiningLetterKey),
         experienceLetter: await safeSign(emp.documents?.experienceLetterKey),
-        certificate: await safeSign(emp.documents?.certificateKey),
+        certificate: await safeSign(emp.documents?.certificateKey || emp.education?.certificateKey),
+    };
+    const docKeys = {
+        aadhaar: emp.identity?.aadhaarFrontKey || emp.identity?.aadhaarBackKey || "",
+        panDoc: emp.identity?.panDocKey || "",
+        cheque: emp.bank?.chequeKey || "",
+        lastSlip: emp.documents?.lastSlipKey || "",
+        joiningLetter: emp.documents?.joiningLetterKey || "",
+        experienceLetter: emp.documents?.experienceLetterKey || "",
+        certificate: emp.documents?.certificateKey || emp.education?.certificateKey || "",
     };
     res.json({
         employee: emp,
@@ -100,7 +136,53 @@ router.get("/:id", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req, res) =>
         payrollHistory,
         timeline,
         docUrls,
+        docKeys,
+        portalUser: portalUser || null,
     });
+});
+router.post("/:id/portal-login", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req, res) => {
+    await (0, db_1.connectDB)();
+    const emp = await Employee_1.Employee.findOne({ _id: req.params.id, deletedAt: null }).lean();
+    if (!emp) {
+        res.status(404).json({ error: "Employee not found" });
+        return;
+    }
+    const tempPassword = `CM-${crypto_1.randomBytes(3).toString("hex").toUpperCase()}`;
+    const passwordHash = await bcryptjs_1.hash(tempPassword, 10);
+    const loginEmail = emp.personal.email.toLowerCase();
+    await User_1.User.findOneAndUpdate(
+        { email: loginEmail },
+        {
+            $set: {
+                email: loginEmail,
+                passwordHash,
+                name: emp.personal.fullName,
+                role: "EMPLOYEE",
+                employeeId: emp._id,
+                isActive: true,
+                failedLoginAttempts: 0,
+                lockUntil: null,
+                deletedAt: null,
+            },
+        },
+        { upsert: true, new: true }
+    );
+    const settingsDoc = await Settings_1.Settings.findOne({ key: "default" }).lean();
+    const companyName = settingsDoc?.companyName || "CorporateMart";
+    const portalUrl = `${(process.env.CLIENT_URL || "http://localhost:5173").replace(/\/$/, "")}/login`;
+    await mail_1.mailService.send({
+        to: loginEmail,
+        subject: `${companyName} Employee Portal Login Credentials (${emp.employeeCode})`,
+        html: `<p>Dear <strong>${emp.personal.fullName}</strong>,</p><p>Your ${companyName} Employee Self-Service Portal login has been issued/reset for team <strong>${emp.employment.department}</strong> (${emp.employment.designation}).</p><p><strong>Portal URL:</strong> <a href="${portalUrl}">${portalUrl}</a><br/><strong>Email:</strong> ${loginEmail}<br/><strong>Temporary Password:</strong> <code>${tempPassword}</code></p><p>Please sign in and change your password from the sidebar.</p>`,
+    });
+    await (0, audit_1.recordAuditLog)({
+        actor: req.user,
+        action: "EMPLOYEE_PORTAL_LOGIN_ISSUED",
+        entityType: "Employee",
+        entityId: String(emp._id),
+        details: { employeeCode: emp.employeeCode, email: loginEmail },
+    });
+    res.json({ ok: true, email: loginEmail, tempPassword });
 });
 router.patch("/:id", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req, res) => {
     const { id } = req.params;
@@ -114,6 +196,24 @@ router.patch("/:id", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req, res) 
         emp.employment = { ...emp.employment, ...req.body.employment };
         await emp.save();
     }
+    if (req.body.docKeys && typeof req.body.docKeys === "object") {
+        const dk = req.body.docKeys;
+        if (dk.aadhaar)
+            emp.identity.aadhaarFrontKey = String(dk.aadhaar);
+        if (dk.panDoc)
+            emp.identity.panDocKey = String(dk.panDoc);
+        if (dk.cheque)
+            emp.bank.chequeKey = String(dk.cheque);
+        if (dk.lastSlip)
+            emp.documents.lastSlipKey = String(dk.lastSlip);
+        if (dk.joiningLetter)
+            emp.documents.joiningLetterKey = String(dk.joiningLetter);
+        if (dk.experienceLetter)
+            emp.documents.experienceLetterKey = String(dk.experienceLetter);
+        if (dk.certificate)
+            emp.documents.certificateKey = String(dk.certificate);
+        await emp.save();
+    }
     if (req.body.salary) {
         const toPaise = (r) => Math.round((Number(r) || 0) * 100);
         const basicPaise = toPaise(req.body.salary.basicRupees);
@@ -121,9 +221,10 @@ router.patch("/:id", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req, res) 
         const daPaise = toPaise(req.body.salary.daRupees);
         const allowancesPaise = toPaise(req.body.salary.allowancesRupees);
         const incentivePaise = toPaise(req.body.salary.incentiveRupees);
+        const weeklyIncentivePaise = toPaise(req.body.salary.weeklyIncentiveRupees);
         const computedGross = basicPaise + hraPaise + daPaise + allowancesPaise + incentivePaise;
         const monthlyGrossPaise = computedGross > 0 ? computedGross : toPaise(req.body.salary.monthlyGrossRupees);
-        if (monthlyGrossPaise <= 0) {
+        if (monthlyGrossPaise <= 0 && weeklyIncentivePaise <= 0) {
             res.status(400).json({ error: "Monthly gross salary must be greater than zero" });
             return;
         }
@@ -137,6 +238,7 @@ router.patch("/:id", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req, res) 
             daPaise,
             allowancesPaise,
             incentivePaise,
+            weeklyIncentivePaise,
             pfPaise: toPaise(req.body.salary.pfRupees),
             esiPaise: toPaise(req.body.salary.esiRupees),
             ptPaise: toPaise(req.body.salary.ptRupees),
@@ -187,11 +289,11 @@ router.post("/:id/reveal", (0, auth_1.requireRole)(["ADMIN", "HR", "ACCOUNTS"]),
     }
     let value = "";
     if (parsed.data.field === "aadhaar")
-        value = (0, crypto_1.decryptField)(emp.identity.aadhaarEnc);
+        value = (0, crypto_2.decryptField)(emp.identity.aadhaarEnc);
     if (parsed.data.field === "pan")
-        value = (0, crypto_1.decryptField)(emp.identity.panEnc);
+        value = (0, crypto_2.decryptField)(emp.identity.panEnc);
     if (parsed.data.field === "account")
-        value = (0, crypto_1.decryptField)(emp.bank.accountEnc);
+        value = (0, crypto_2.decryptField)(emp.bank.accountEnc);
     await (0, audit_1.recordAuditLog)({
         actor: req.user,
         action: "EMPLOYEE_SENSITIVE_REVEAL",

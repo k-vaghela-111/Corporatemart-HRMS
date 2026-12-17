@@ -73,6 +73,7 @@ const PayrollItemSchema = new mongoose_1.Schema({
     daEarnedPaise: { type: Number, default: 0 },
     allowancesEarnedPaise: { type: Number, default: 0 },
     incentiveEarnedPaise: { type: Number, default: 0 },
+    weeklyIncentiveEarnedPaise: { type: Number, default: 0 },
     perDayPaise: { type: Number, required: true },
     grossEarnedPaise: { type: Number, required: true },
     overtimePaise: { type: Number, default: 0 },
@@ -114,6 +115,8 @@ const PayrollItemSchema = new mongoose_1.Schema({
     slipError: String,
     slipGeneratedAt: Date,
     slipSentAt: Date,
+    attendanceLocked: { type: Boolean, default: false },
+    attendanceUnlockedReason: { type: String, default: "" },
     deletedAt: { type: Date, default: null },
 }, { timestamps: true });
 PayrollItemSchema.index({ runId: 1, employeeId: 1 }, { unique: true, partialFilterExpression: { deletedAt: null } });

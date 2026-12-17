@@ -8,7 +8,15 @@ const promises_1 = __importDefault(require("fs/promises"));
 const path_1 = __importDefault(require("path"));
 const nodemailer_1 = __importDefault(require("nodemailer"));
 function getMailDriver() {
-    return process.env.MAIL_DRIVER === "smtp" ? "smtp" : "dev";
+    if (process.env.MAIL_DRIVER === "smtp")
+        return "smtp";
+    if (process.env.MAIL_DRIVER !== "dev" &&
+        process.env.SMTP_HOST &&
+        process.env.SMTP_USER &&
+        process.env.SMTP_PASS) {
+        return "smtp";
+    }
+    return "dev";
 }
 const SERVER_ROOT = path_1.default.resolve(__dirname, "../..");
 function getDevMailDir() {
@@ -24,16 +32,23 @@ function getDevMailDir() {
 }
 exports.mailService = {
     async send(options) {
-        const from = process.env.MAIL_FROM || "HR Payroll <noreply@demo.local>";
+        const from = process.env.MAIL_FROM || (process.env.SMTP_USER ? `Corporate Mart <${process.env.SMTP_USER}>` : "HR Payroll <noreply@demo.local>");
         if (getMailDriver() === "smtp") {
+            const port = Number(process.env.SMTP_PORT || 587);
+            const secure = process.env.SMTP_SECURE
+                ? process.env.SMTP_SECURE === "true"
+                : port === 465;
             const transporter = nodemailer_1.default.createTransport({
                 host: process.env.SMTP_HOST,
-                port: Number(process.env.SMTP_PORT || 587),
-                secure: process.env.SMTP_SECURE === "true",
+                port,
+                secure,
                 auth: {
                     user: process.env.SMTP_USER,
                     pass: process.env.SMTP_PASS,
                 },
+                connectionTimeout: 15000,
+                greetingTimeout: 15000,
+                socketTimeout: 20000,
             });
             const info = await transporter.sendMail({
                 from,

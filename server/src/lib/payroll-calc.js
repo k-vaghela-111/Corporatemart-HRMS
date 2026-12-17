@@ -22,7 +22,9 @@ function calculateEmployeePayroll(input) {
     }
     const workingDaysBasis = input.workingDaysMode === "working_days"
         ? Math.max(1, workingDaysCount)
-        : totalDaysInMonth;
+        : 30;
+    const asOfDate = input.asOfDate ||
+        new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date());
     // Map attendance by date
     const attMap = new Map();
     for (const rec of input.attendanceRecords) {
@@ -42,6 +44,8 @@ function calculateEmployeePayroll(input) {
     let holidayDays = 0;
     let overtimeHours = 0;
     let lateMarks = 0;
+    const isOutOfEmploymentWindow = input.dateOfJoining > monthEnd ||
+        Boolean(input.lastWorkingDay && input.lastWorkingDay < monthStart);
     const effectiveStart = input.dateOfJoining > monthStart ? input.dateOfJoining : monthStart;
     const effectiveEnd = input.lastWorkingDay && input.lastWorkingDay < monthEnd
         ? input.lastWorkingDay
@@ -49,7 +53,7 @@ function calculateEmployeePayroll(input) {
     for (let d = 1; d <= totalDaysInMonth; d++) {
         const dateStr = `${input.month}-${String(d).padStart(2, "0")}`;
         // Skip days outside employment window (mid-month joiner or exited)
-        if (dateStr < effectiveStart || dateStr > effectiveEnd) {
+        if (isOutOfEmploymentWindow || dateStr < effectiveStart || dateStr > effectiveEnd) {
             continue;
         }
         const existing = attMap.get(dateStr);
@@ -84,8 +88,8 @@ function calculateEmployeePayroll(input) {
                     break;
             }
         }
-        else {
-            // Infer weekly off / holiday if no explicit attendance record was saved
+        else if (dateStr <= asOfDate) {
+            // Infer weekly off / holiday only up to asOfDate (never future unmarked dates)
             const dayOfWeek = new Date(year, monthNum - 1, d).getDay();
             if (holidaySet.has(dateStr)) {
                 holidayDays++;
@@ -93,32 +97,62 @@ function calculateEmployeePayroll(input) {
             else if (weeklyOffSet.has(dayOfWeek)) {
                 weeklyOffDays++;
             }
-            // Unmarked working days are not counted as payable
         }
     }
+    // Pre-joining automatic absent days (e.g. joining on 15th => days 1-14 are absent)
+    const joinDay = !isOutOfEmploymentWindow && input.dateOfJoining > monthStart
+        ? Number(input.dateOfJoining.slice(8, 10))
+        : 1;
+    const preJoiningAbsentDays = isOutOfEmploymentWindow
+        ? 0
+        : Math.min(29, Math.max(0, joinDay - 1));
+    const postExitDays = !isOutOfEmploymentWindow && input.lastWorkingDay && input.lastWorkingDay < monthEnd
+        ? Math.max(0, 30 - Number(input.lastWorkingDay.slice(8, 10)))
+        : 0;
     // Payable days formula:
-    // In calendar_days mode: Present + WFH + PaidLeave + WeeklyOff + Holiday + (HalfDay * 0.5)
-    // In working_days mode: Present + WFH + PaidLeave + (HalfDay * 0.5) (since weeklyOff & holidays are excluded from divisor)
-    const payableDays = input.workingDaysMode === "working_days"
-        ? presentDays + wfhDays + paidLeaveDays + halfDays * 0.5
-        : presentDays +
-            wfhDays +
-            paidLeaveDays +
-            weeklyOffDays +
-            holidayDays +
+    // In 30-day calendar mode: salary is already divided into 30 days (4 Sundays included as paid).
+    // Deduct pre-joining days (e.g. 1-14 if joined on 15th), post-exit days, Absent, Unpaid Leave, and Half Day (0.5).
+    // Up to asOfDate if running mid-month; full 30 days once month has ended.
+    let cappedPayableDays;
+    let rawPayableDays;
+    if (input.workingDaysMode === "working_days") {
+        rawPayableDays = presentDays + wfhDays + paidLeaveDays + halfDays * 0.5;
+        cappedPayableDays = Math.min(workingDaysBasis, Math.max(0, rawPayableDays));
+    }
+    else if (isOutOfEmploymentWindow || asOfDate < monthStart) {
+        rawPayableDays = 0;
+        cappedPayableDays = 0;
+    }
+    else {
+        const monthElapsedCap = asOfDate >= monthEnd
+            ? 30
+            : Math.min(30, Number(asOfDate.slice(8, 10)));
+        const deductedDays = preJoiningAbsentDays +
+            postExitDays +
+            absentDays +
+            unpaidLeaveDays +
             halfDays * 0.5;
-    const cappedPayableDays = Math.min(workingDaysBasis, Math.max(0, payableDays));
+        rawPayableDays = Math.max(0, monthElapsedCap - deductedDays);
+        cappedPayableDays = Math.min(30, rawPayableDays);
+        absentDays += preJoiningAbsentDays;
+    }
     const perDayPaise = Math.round(input.monthlyGrossPaise / workingDaysBasis);
     // Prorate earnings accurately in integer paise
     const ratio = cappedPayableDays / workingDaysBasis;
     const daPaise = input.daPaise || 0;
     const incentivePaise = input.incentivePaise || 0;
-    const grossEarnedPaise = Math.round(input.monthlyGrossPaise * ratio);
+    const weeklyIncentivePaise = input.weeklyIncentivePaise || 0;
+    const baseGrossEarnedPaise = Math.round(input.monthlyGrossPaise * ratio);
     const basicEarnedPaise = Math.round(input.basicPaise * ratio);
     const hraEarnedPaise = Math.round(input.hraPaise * ratio);
     const daEarnedPaise = Math.round(daPaise * ratio);
     const incentiveEarnedPaise = Math.round(incentivePaise * ratio);
-    const allowancesEarnedPaise = Math.max(0, grossEarnedPaise - basicEarnedPaise - hraEarnedPaise - daEarnedPaise - incentiveEarnedPaise);
+    const allowancesEarnedPaise = Math.max(0, baseGrossEarnedPaise - basicEarnedPaise - hraEarnedPaise - daEarnedPaise - incentiveEarnedPaise);
+    const weeklyIncentiveDays = Math.min(cappedPayableDays, totalDaysInMonth);
+    const weeklyIncentiveEarnedPaise = cappedPayableDays > 0 && weeklyIncentivePaise > 0
+        ? Math.round(weeklyIncentivePaise * (weeklyIncentiveDays / 7))
+        : 0;
+    const grossEarnedPaise = baseGrossEarnedPaise + weeklyIncentiveEarnedPaise;
     // Additions
     const overtimePaise = Math.round(overtimeHours * input.overtimeHourlyRatePaise);
     const bonusPaise = input.adjustments?.bonusPaise || 0;
@@ -162,6 +196,7 @@ function calculateEmployeePayroll(input) {
         daEarnedPaise,
         allowancesEarnedPaise,
         incentiveEarnedPaise,
+        weeklyIncentiveEarnedPaise,
         overtimePaise,
         bonusPaise,
         incentivesPaise,

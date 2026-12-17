@@ -5,6 +5,7 @@ import QRCode from "qrcode";
 import { Users, UserPlus, CalendarCheck, IndianRupee, Copy, Check, FileCheck, Landmark, Clock, CheckCircle2, ArrowRight, ShieldCheck, Settings, } from "lucide-react";
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip, CartesianGrid, LabelList, Legend, } from "recharts";
 import { BrandedLoader, Button, Card, StatusBadge } from "../components/ui/primitives";
+import { OnboardingQrModal } from "../components/onboarding-qr-modal";
 import { useToast } from "../components/providers";
 import { formatINR } from "../lib/utils";
 const MONTHS_SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -63,6 +64,7 @@ const ACCOUNTS_PIPELINE = [
 export default function DashboardPage() {
     const { toast } = useToast();
     const [qrUrl, setQrUrl] = useState("");
+    const [qrOpen, setQrOpen] = useState(false);
     const [copied, setCopied] = useState(false);
     const joinUrl = `${window.location.origin}/join`;
     const { data, isLoading } = useQuery({
@@ -72,7 +74,7 @@ export default function DashboardPage() {
     const role = data?.role;
     useEffect(() => {
         if (role && role !== "ACCOUNTS") {
-            QRCode.toDataURL(joinUrl, { width: 110, margin: 1 }).then(setQrUrl);
+            QRCode.toDataURL(joinUrl, { width: 360, margin: 1 }).then(setQrUrl);
         }
     }, [joinUrl, role]);
     if (isLoading) {
@@ -282,26 +284,14 @@ export default function DashboardPage() {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold tracking-tight">
-            {role === "HR" ? `HR Operations Overview (${kpis.currentMonth})` : `Company Overview (${kpis.currentMonth})`}
+            {role === "HR" ? `HR Overview (${kpis.currentMonth})` : `Company Overview (${kpis.currentMonth})`}
           </h1>
           <p className="text-sm text-slate-500">
             {role === "HR"
-                ? "Manage new joiner approvals, daily attendance, payroll runs, and salary slip dispatch."
-                : "Company-wide headcount, onboarding, attendance, payroll pipeline, and controls."}
+                ? "Approvals, attendance, payroll & slip dispatch."
+                : "Company-wide headcount, attendance, and payroll status."}
           </p>
         </div>
-        {role === "ADMIN" && (<div className="flex gap-2">
-            <Link to="/audit-logs">
-              <Button variant="outline" size="sm">
-                <ShieldCheck className="w-3.5 h-3.5"/> Audit Logs
-              </Button>
-            </Link>
-            <Link to="/settings">
-              <Button variant="outline" size="sm">
-                <Settings className="w-3.5 h-3.5"/> Settings
-              </Button>
-            </Link>
-          </div>)}
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -419,9 +409,12 @@ export default function DashboardPage() {
               Copy Link for Joiners
             </Button>
           </div>
-          {qrUrl && (<img src={qrUrl} alt="QR" className="w-20 h-20 rounded-lg border bg-white p-1 shrink-0"/>)}
+          {qrUrl && (<button type="button" onClick={() => setQrOpen(true)} title="Open QR, Copy & Share on WhatsApp" className="shrink-0 rounded-xl border border-slate-200 dark:border-slate-700 bg-white p-1 hover:ring-2 hover:ring-sky-500/40 transition-all cursor-pointer">
+              <img src={qrUrl} alt="QR" className="w-20 h-20 rounded-lg"/>
+            </button>)}
         </Card>
       </div>
+      <OnboardingQrModal open={qrOpen} onClose={() => setQrOpen(false)} qrDataUrl={qrUrl} joinUrl={joinUrl} isActive={Boolean(linkInfo.enabled)}/>
 
       <div className={`grid grid-cols-1 ${role === "ADMIN" ? "lg:grid-cols-3" : "lg:grid-cols-2"} gap-6`}>
         <Card className="p-5">

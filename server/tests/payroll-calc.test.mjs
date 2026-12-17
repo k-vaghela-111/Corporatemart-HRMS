@@ -3,6 +3,8 @@ import { createRequire } from "module";
 
 const require = createRequire(import.meta.url);
 const { calculateEmployeePayroll } = require("../src/lib/payroll-calc");
+const { getISTDateTime } = require("../src/lib/utils");
+const { ensureSundayAttendanceAutoFilled } = require("../src/lib/sunday-attendance");
 
 const baseInput = {
   dateOfJoining: "2026-01-01",
@@ -29,14 +31,15 @@ function makeFullMonthAttendance(month, days) {
 }
 
 describe("calculateEmployeePayroll", () => {
-  it("handles 28-day month (Feb 2026) with full attendance", () => {
+  it("handles 28-day month (Feb 2026) with full attendance on 30-day salary basis", () => {
     const res = calculateEmployeePayroll({
       ...baseInput,
       month: "2026-02",
       attendanceRecords: makeFullMonthAttendance("2026-02", 28),
     });
     expect(res.totalDaysInMonth).toBe(28);
-    expect(res.payableDays).toBe(28);
+    expect(res.workingDaysBasis).toBe(30);
+    expect(res.payableDays).toBe(30);
     expect(res.grossEarnedPaise).toBe(3000000);
     expect(res.netPayPaise).toBe(3000000 - 200000);
   });
@@ -55,27 +58,79 @@ describe("calculateEmployeePayroll", () => {
     });
 
     expect(res.totalDaysInMonth).toBe(30);
+    expect(res.workingDaysBasis).toBe(30);
     expect(res.payableDays).toBe(27);
     expect(res.grossEarnedPaise).toBe(2700000);
     expect(res.netPayPaise).toBe(2500000);
   });
 
-  it("handles 31-day month (Dec 2026) with mid-month joining", () => {
-    const records = makeFullMonthAttendance("2026-12", 31);
+  it("handles 31-day month (Dec 2026) mid-month joiner on 15th with 1-14 auto-absent", () => {
     const res = calculateEmployeePayroll({
       ...baseInput,
       month: "2026-12",
-      dateOfJoining: "2026-12-16",
-      monthlyGrossPaise: 3100000,
-      basicPaise: 1550000,
-      hraPaise: 775000,
-      allowancesPaise: 775000,
-      attendanceRecords: records,
+      dateOfJoining: "2026-12-15",
+      asOfDate: "2026-12-31",
+      monthlyGrossPaise: 3000000,
+      basicPaise: 1500000,
+      hraPaise: 750000,
+      allowancesPaise: 750000,
+      pfPaise: 0,
+      ptPaise: 0,
+      attendanceRecords: [],
     });
 
     expect(res.totalDaysInMonth).toBe(31);
+    expect(res.workingDaysBasis).toBe(30);
+    expect(res.absentDays).toBe(14);
     expect(res.payableDays).toBe(16);
     expect(res.grossEarnedPaise).toBe(1600000);
+  });
+
+  it("deducts only absent days from 30 days (4 Sundays included as paid)", () => {
+    const res = calculateEmployeePayroll({
+      ...baseInput,
+      month: "2026-12",
+      dateOfJoining: "2026-01-01",
+      asOfDate: "2026-12-31",
+      monthlyGrossPaise: 3000000,
+      basicPaise: 3000000,
+      hraPaise: 0,
+      allowancesPaise: 0,
+      pfPaise: 0,
+      ptPaise: 0,
+      attendanceRecords: [
+        { date: "2026-12-10", status: "ABSENT" },
+        { date: "2026-12-11", status: "ABSENT" },
+      ],
+    });
+
+    expect(res.workingDaysBasis).toBe(30);
+    expect(res.absentDays).toBe(2);
+    expect(res.payableDays).toBe(28);
+    expect(res.grossEarnedPaise).toBe(2800000);
+  });
+
+  it("calculates 1 / 30 for a 17th mid-month joiner on the 17th", () => {
+    const res = calculateEmployeePayroll({
+      ...baseInput,
+      month: "2026-12",
+      dateOfJoining: "2026-12-17",
+      asOfDate: "2026-12-17",
+      monthlyGrossPaise: 3000000,
+      basicPaise: 3000000,
+      hraPaise: 0,
+      allowancesPaise: 0,
+      pfPaise: 0,
+      ptPaise: 0,
+      attendanceRecords: [{ date: "2026-12-17", status: "PRESENT" }],
+    });
+
+    expect(res.workingDaysBasis).toBe(30);
+    expect(res.presentDays).toBe(1);
+    expect(res.absentDays).toBe(16);
+    expect(res.payableDays).toBe(1);
+    expect(res.perDayPaise).toBe(100000);
+    expect(res.grossEarnedPaise).toBe(100000);
   });
 
   it("applies overtime, bonus, late-mark penalty, and adjustments", () => {
@@ -125,5 +180,50 @@ describe("calculateEmployeePayroll", () => {
     expect(res.grossEarnedPaise).toBe(5900000); // ₹59,000 (0.5 day deducted = ₹1,000)
     expect(res.daEarnedPaise).toBe(Math.round(1000000 * (29.5 / 30)));
     expect(res.incentiveEarnedPaise).toBe(Math.round(500000 * (29.5 / 30)));
+  });
+
+  it("calculates monthly and weekly sales incentives together", () => {
+    const records = makeFullMonthAttendance("2026-02", 28); // 28 days = exactly 4 weeks
+    const res = calculateEmployeePayroll({
+      ...baseInput,
+      month: "2026-02",
+      monthlyGrossPaise: 4000000, // ₹40,000 incl. ₹5,000 monthly incentive
+      basicPaise: 2000000,
+      hraPaise: 1000000,
+      daPaise: 500000,
+      allowancesPaise: 0,
+      incentivePaise: 500000,
+      weeklyIncentivePaise: 100000, // ₹1,000/week -> ₹4,000 for 28 days
+      attendanceRecords: records,
+    });
+
+    expect(res.payableDays).toBe(30);
+    expect(res.incentiveEarnedPaise).toBe(500000);
+    expect(res.weeklyIncentiveEarnedPaise).toBe(400000);
+    expect(res.grossEarnedPaise).toBe(4400000);
+  });
+});
+
+describe("Sunday 9 AM IST attendance check", () => {
+  it("skips non-Sunday dates and Sundays before 9:00 AM IST", async () => {
+    // 2026-12-17 10:00 IST (Thursday) -> skipped
+    const thu = await ensureSundayAttendanceAutoFilled({
+      now: new Date("2026-12-17T04:30:00.000Z"),
+    });
+    expect(thu.triggered).toBe(false);
+    expect(thu.reason).toBe("Not Sunday");
+
+    // 2026-12-20 08:30 IST (Sunday 03:00 UTC) -> skipped before 9 AM IST
+    const sunEarly = await ensureSundayAttendanceAutoFilled({
+      now: new Date("2026-12-20T03:00:00.000Z"),
+    });
+    expect(sunEarly.triggered).toBe(false);
+    expect(sunEarly.reason).toBe("Before 09:00 AM IST");
+
+    // Verify IST date parser on 09:00 AM IST Sunday (2026-12-20 03:30 UTC)
+    const ist = getISTDateTime(new Date("2026-12-20T03:30:00.000Z"));
+    expect(ist.dateStr).toBe("2026-12-20");
+    expect(ist.hour).toBe(9);
+    expect(ist.dayOfWeek).toBe(0);
   });
 });

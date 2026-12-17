@@ -356,8 +356,7 @@ router.get("/:id", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req, res) =>
     }
     const signedUrls = {
         profilePhoto: await safeSign(sub.profilePhotoKey),
-        aadhaarFront: await safeSign(sub.identity?.aadhaarFrontKey),
-        aadhaarBack: await safeSign(sub.identity?.aadhaarBackKey),
+        aadhaar: await safeSign(sub.identity?.aadhaarFrontKey || sub.identity?.aadhaarBackKey),
         panDoc: await safeSign(sub.identity?.panDocKey),
         cheque: await safeSign(sub.bank?.chequeKey),
         lastSlip: await safeSign(sub.previousEmployment?.lastSlipKey),
@@ -365,7 +364,16 @@ router.get("/:id", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req, res) =>
         experienceLetter: await safeSign(sub.previousEmployment?.experienceLetterKey),
         certificate: await safeSign(sub.education?.certificateKey || sub.previousEmployment?.certificateKey),
     };
-    res.json({ submission: sub, signedUrls });
+    const docKeys = {
+        aadhaar: sub.identity?.aadhaarFrontKey || sub.identity?.aadhaarBackKey || "",
+        panDoc: sub.identity?.panDocKey || "",
+        cheque: sub.bank?.chequeKey || "",
+        lastSlip: sub.previousEmployment?.lastSlipKey || "",
+        joiningLetter: sub.previousEmployment?.joiningLetterKey || "",
+        experienceLetter: sub.previousEmployment?.experienceLetterKey || "",
+        certificate: sub.education?.certificateKey || sub.previousEmployment?.certificateKey || "",
+    };
+    res.json({ submission: sub, signedUrls, docKeys });
 });
 router.post("/:id/review", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req, res) => {
     const parsed = validators_1.approveOnboardingSchema.safeParse(req.body);
@@ -480,6 +488,7 @@ router.post("/:id/review", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req,
         const daPaise = toPaise(salary.daRupees);
         const allowancesPaise = toPaise(salary.allowancesRupees);
         const incentivePaise = toPaise(salary.incentiveRupees);
+        const weeklyIncentivePaise = toPaise(salary.weeklyIncentiveRupees);
         const computedGross = basicPaise + hraPaise + daPaise + allowancesPaise + incentivePaise;
         await SalaryStructure_1.SalaryStructure.create([
             {
@@ -491,6 +500,7 @@ router.post("/:id/review", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req,
                 daPaise,
                 allowancesPaise,
                 incentivePaise,
+                weeklyIncentivePaise,
                 pfPaise: toPaise(salary.pfRupees),
                 esiPaise: toPaise(salary.esiRupees),
                 ptPaise: toPaise(salary.ptRupees),
@@ -507,6 +517,28 @@ router.post("/:id/review", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req,
         await sub.save({ session: session ?? undefined });
         return createdEmp;
     });
+    const tempPassword = `CM-${crypto_1.default.randomBytes(3).toString("hex").toUpperCase()}`;
+    const passwordHash = await bcryptjs_1.default.hash(tempPassword, 10);
+    await User_1.User.findOneAndUpdate(
+        { email: sub.personal.email.toLowerCase() },
+        {
+            $set: {
+                email: sub.personal.email.toLowerCase(),
+                passwordHash,
+                name: sub.personal.fullName,
+                role: "EMPLOYEE",
+                employeeId: result._id,
+                isActive: true,
+                failedLoginAttempts: 0,
+                lockUntil: null,
+                deletedAt: null,
+            },
+        },
+        { upsert: true, new: true }
+    );
+    const settingsDoc = await Settings_1.Settings.findOne({ key: "default" }).lean();
+    const companyName = settingsDoc?.companyName || "CorporateMart";
+    const portalUrl = `${(process.env.CLIENT_URL || "http://localhost:5173").replace(/\/$/, "")}/login`;
     await (0, audit_1.recordAuditLog)({
         actor: req.user,
         action: "ONBOARDING_APPROVED",
@@ -525,15 +557,47 @@ router.post("/:id/review", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req,
         type: "SUCCESS",
         link: `/employees/${result._id}`,
     });
-    await mail_1.mailService.send({
-        to: sub.personal.email,
-        subject: `Welcome aboard! Employee ID ${result.employeeCode}`,
-        html: `<p>Dear ${sub.personal.fullName},</p><p>Your onboarding has been approved! Your Employee ID is <strong>${result.employeeCode}</strong> (${employment.designation}, ${employment.department}).</p><p>Self-service portal login: ${sub.personal.email} / Temporary password: <code>Employee@123</code>.</p>`,
-    });
+    let emailSent = true;
+    let emailError = "";
+    try {
+        await mail_1.mailService.send({
+            to: sub.personal.email,
+            subject: `Welcome to ${companyName} (${employment.department} Team) · Employee ID ${result.employeeCode}`,
+            html: `
+          <div style="font-family:Segoe UI,Arial,sans-serif;max-width:600px;margin:0 auto;color:#0f172a;line-height:1.6;">
+            <h2 style="color:#0284c7;margin-bottom:8px;">Welcome to ${companyName}, ${sub.personal.fullName}!</h2>
+            <p>Congratulations! Your onboarding has been approved and you are now an active member of the <strong>${employment.department}</strong> team.</p>
+            <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:16px;margin:16px 0;">
+              <p style="margin:4px 0;"><strong>Employee ID:</strong> ${result.employeeCode}</p>
+              <p style="margin:4px 0;"><strong>Team / Department:</strong> ${employment.department}</p>
+              <p style="margin:4px 0;"><strong>Designation:</strong> ${employment.designation}</p>
+              <p style="margin:4px 0;"><strong>Date of Joining:</strong> ${employment.dateOfJoining}</p>
+              <p style="margin:4px 0;"><strong>Reporting Manager:</strong> ${employment.reportingManager || "HR & Department Lead"}</p>
+              <p style="margin:4px 0;"><strong>Work Shift:</strong> 09:30 AM – 06:30 PM (Grace until 09:35 AM)</p>
+            </div>
+            <div style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:10px;padding:16px;margin:16px 0;">
+              <p style="margin:0 0 8px 0;font-weight:700;color:#1d4ed8;">Your Employee Self-Service Portal Login</p>
+              <p style="margin:4px 0;"><strong>Portal URL:</strong> <a href="${portalUrl}">${portalUrl}</a></p>
+              <p style="margin:4px 0;"><strong>Login Email:</strong> ${sub.personal.email.toLowerCase()}</p>
+              <p style="margin:4px 0;"><strong>Temporary Password:</strong> <code>${tempPassword}</code></p>
+              <p style="margin:8px 0 0 0;font-size:12px;color:#475569;">Use the portal to track your attendance, apply for advance leaves, view the holiday calendar, and download salary slips. Please change your password after signing in.</p>
+            </div>
+          </div>`,
+        });
+    }
+    catch (mailErr) {
+        emailSent = false;
+        emailError = mailErr instanceof Error ? mailErr.message : "Email dispatch failed";
+        console.error("Onboarding welcome email failed:", emailError);
+    }
     res.json({
         status: "APPROVED",
         employeeId: String(result._id),
         employeeCode: result.employeeCode,
+        portalLoginEmail: sub.personal.email.toLowerCase(),
+        tempPassword,
+        emailSent,
+        emailError,
     });
 });
 router.post("/:id/reveal", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req, res) => {

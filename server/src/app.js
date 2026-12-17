@@ -41,7 +41,7 @@ const allowedOrigins = new Set(
 app.use((0, helmet_1.default)());
 app.use((0, cors_1.default)({
     origin(origin, cb) {
-        if (!origin || allowedOrigins.has(origin) || origin.endsWith(".vercel.app")) {
+        if (!origin || allowedOrigins.has(origin) || origin.endsWith(".vercel.app") || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)) {
             cb(null, true);
         }
         else {

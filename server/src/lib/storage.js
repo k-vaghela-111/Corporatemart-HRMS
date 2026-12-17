@@ -12,6 +12,8 @@ const path_1 = __importDefault(require("path"));
 const crypto_1 = __importDefault(require("crypto"));
 const client_s3_1 = require("@aws-sdk/client-s3");
 const s3_request_presigner_1 = require("@aws-sdk/s3-request-presigner");
+const db_1 = require("./db");
+const StoredFile_1 = require("../models/StoredFile");
 exports.ALLOWED_MIME_TYPES = [
     "application/pdf",
     "image/jpeg",
@@ -101,12 +103,23 @@ exports.storageService = {
             }));
             return;
         }
-        const safePath = path_1.default.resolve(getLocalUploadRoot(), key);
-        if (!safePath.startsWith(getLocalUploadRoot())) {
-            throw new Error("Invalid file key path");
+        // Persist in MongoDB so uploads & slips remain accessible across Vercel serverless instances
+        try {
+            await (0, db_1.connectDB)();
+            await StoredFile_1.StoredFile.findOneAndUpdate({ key }, { $set: { key, contentType: contentType || "application/octet-stream", data: buffer } }, { upsert: true });
         }
-        await promises_1.default.mkdir(path_1.default.dirname(safePath), { recursive: true });
-        await promises_1.default.writeFile(safePath, buffer);
+        catch (err) {
+            if (process.env.VERCEL)
+                throw err;
+        }
+        if (!process.env.VERCEL) {
+            const safePath = path_1.default.resolve(getLocalUploadRoot(), key);
+            if (!safePath.startsWith(getLocalUploadRoot())) {
+                throw new Error("Invalid file key path");
+            }
+            await promises_1.default.mkdir(path_1.default.dirname(safePath), { recursive: true });
+            await promises_1.default.writeFile(safePath, buffer);
+        }
     },
     async readBuffer(key) {
         if (getDriver() === "s3") {
@@ -117,11 +130,27 @@ exports.storageService = {
                 throw new Error("File not found in S3");
             return Buffer.from(bytes);
         }
-        const safePath = path_1.default.resolve(getLocalUploadRoot(), key);
-        if (!safePath.startsWith(getLocalUploadRoot())) {
-            throw new Error("Invalid file key path");
+        if (!process.env.VERCEL) {
+            const safePath = path_1.default.resolve(getLocalUploadRoot(), key);
+            if (safePath.startsWith(getLocalUploadRoot())) {
+                try {
+                    return await promises_1.default.readFile(safePath);
+                }
+                catch {
+                    // Fallback to MongoDB StoredFile
+                }
+            }
         }
-        return promises_1.default.readFile(safePath);
+        await (0, db_1.connectDB)();
+        const stored = await StoredFile_1.StoredFile.findOne({ key }).lean();
+        if (stored?.data) {
+            if (Buffer.isBuffer(stored.data))
+                return stored.data;
+            if (typeof stored.data.value === "function")
+                return Buffer.from(stored.data.value(true));
+            return Buffer.from(stored.data.buffer || stored.data);
+        }
+        throw new Error("File not found");
     },
     async getSignedReadUrl(key) {
         if (getDriver() === "s3") {

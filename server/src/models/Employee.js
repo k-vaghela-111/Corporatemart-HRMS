@@ -59,8 +59,6 @@ const EmployeeSchema = new mongoose_1.Schema({
         emergencyContactPhone: { type: String, default: "" },
         currentAddress: { type: String, default: "" },
         permanentAddress: { type: String, default: "" },
-        bloodGroup: { type: String, default: "" },
-        maritalStatus: { type: String, default: "" },
         profilePhotoKey: { type: String, default: "" },
     },
     family: {
@@ -125,6 +123,7 @@ const EmployeeSchema = new mongoose_1.Schema({
         sick: { type: Number, default: 6 },
         earned: { type: Number, default: 12 },
     },
+    birthdayWishSentYear: { type: Number, default: null },
     exitInfo: {
         resignationDate: String,
         lastWorkingDay: String,

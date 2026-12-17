@@ -60,8 +60,6 @@ const OnboardingSubmissionSchema = new mongoose_1.Schema({
         emergencyContactPhone: { type: String, required: true },
         currentAddress: { type: String, required: true },
         permanentAddress: { type: String, required: true },
-        bloodGroup: { type: String, default: "" },
-        maritalStatus: { type: String, default: "Single" },
     },
     family: {
         fatherName: { type: String, required: true },
