@@ -17,6 +17,7 @@ const crypto_2 = require("../lib/crypto");
 const storage_1 = require("../lib/storage");
 const audit_1 = require("../lib/audit");
 const mail_1 = require("../lib/mail");
+const cache_1 = require("../lib/cache");
 const router = (0, express_1.Router)();
 async function safeSign(key) {
     if (!key)
@@ -46,11 +47,15 @@ router.get("/", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req, res) => {
             { "employment.designation": { $regex: search, $options: "i" } },
         ];
     }
-    const employees = await Employee_1.Employee.find(filter)
-        .select("-identity.aadhaarEnc -identity.panEnc -bank.accountEnc -identity.aadhaarHash -identity.panHash")
-        .sort({ employeeCode: 1 })
-        .lean();
-    const salaryList = await SalaryStructure_1.SalaryStructure.find({ isActive: true }).lean();
+    const [employees, salaryList] = await Promise.all([
+        Employee_1.Employee.find(filter)
+            .select("-identity.aadhaarEnc -identity.panEnc -bank.accountEnc -identity.aadhaarHash -identity.panHash -documents -family -education -health")
+            .sort({ employeeCode: 1 })
+            .lean(),
+        SalaryStructure_1.SalaryStructure.find({ isActive: true })
+            .select("employeeId monthlyGrossPaise basicPaise hraPaise daPaise allowancesPaise incentivePaise weeklyIncentivePaise pfPaise esiPaise ptPaise tdsPaise effectiveFrom")
+            .lean(),
+    ]);
     const salaryMap = new Map(salaryList.map((s) => [String(s.employeeId), s]));
     const enriched = employees.map((emp) => {
         const sal = salaryMap.get(String(emp._id));
@@ -78,15 +83,23 @@ router.get("/me", (0, auth_1.requireRole)(["EMPLOYEE"]), async (req, res) => {
         SalaryStructure_1.SalaryStructure.findOne({ employeeId: req.user.employeeId, isActive: true })
             .select("monthlyGrossPaise effectiveFrom")
             .lean(),
-        Settings_1.Settings.findOne({ key: "default" })
-            .select("companyName workStartTime workEndTime lateMarkCutoffTime")
-            .lean(),
+        (0, cache_1.getCachedSettings)(),
     ]);
     if (!emp) {
         res.status(404).json({ error: "Employee not found" });
         return;
     }
-    res.json({ employee: emp, salary: salary || null, settings: settings || null });
+    res.json({
+        employee: emp,
+        salary: salary || null,
+        settings: settings
+            ? {
+                companyName: settings.companyName,
+                workStartTime: settings.workStartTime,
+                workEndTime: settings.workEndTime,
+            }
+            : null,
+    });
 });
 router.get("/:id", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req, res) => {
     const { id } = req.params;
@@ -98,7 +111,7 @@ router.get("/:id", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req, res) =>
         res.status(404).json({ error: "Employee not found" });
         return;
     }
-    const [salary, recentAttendance, payrollHistory, timeline, portalUser] = await Promise.all([
+    const [salary, recentAttendance, payrollHistory, timeline, portalUser, signedList] = await Promise.all([
         SalaryStructure_1.SalaryStructure.findOne({ employeeId: id, isActive: true }).lean(),
         Attendance_1.Attendance.find({ employeeId: id }).sort({ date: -1 }).limit(62).lean(),
         PayrollItem_1.PayrollItem.find({ employeeId: id, deletedAt: null })
@@ -109,16 +122,27 @@ router.get("/:id", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req, res) =>
         User_1.User.findOne({ employeeId: id, role: "EMPLOYEE", deletedAt: null })
             .select("email isActive lastLoginAt")
             .lean(),
+        Promise.all([
+            safeSign(emp.personal?.profilePhotoKey),
+            safeSign(emp.identity?.aadhaarFrontKey || emp.identity?.aadhaarBackKey),
+            safeSign(emp.identity?.panDocKey),
+            safeSign(emp.bank?.chequeKey),
+            safeSign(emp.documents?.lastSlipKey),
+            safeSign(emp.documents?.joiningLetterKey),
+            safeSign(emp.documents?.experienceLetterKey),
+            safeSign(emp.documents?.certificateKey || emp.education?.certificateKey),
+        ]),
     ]);
+    const [profilePhoto, aadhaar, panDoc, cheque, lastSlip, joiningLetter, experienceLetter, certificate] = signedList;
     const docUrls = {
-        profilePhoto: await safeSign(emp.personal?.profilePhotoKey),
-        aadhaar: await safeSign(emp.identity?.aadhaarFrontKey || emp.identity?.aadhaarBackKey),
-        panDoc: await safeSign(emp.identity?.panDocKey),
-        cheque: await safeSign(emp.bank?.chequeKey),
-        lastSlip: await safeSign(emp.documents?.lastSlipKey),
-        joiningLetter: await safeSign(emp.documents?.joiningLetterKey),
-        experienceLetter: await safeSign(emp.documents?.experienceLetterKey),
-        certificate: await safeSign(emp.documents?.certificateKey || emp.education?.certificateKey),
+        profilePhoto,
+        aadhaar,
+        panDoc,
+        cheque,
+        lastSlip,
+        joiningLetter,
+        experienceLetter,
+        certificate,
     };
     const docKeys = {
         aadhaar: emp.identity?.aadhaarFrontKey || emp.identity?.aadhaarBackKey || "",

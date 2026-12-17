@@ -121,5 +121,6 @@ const OnboardingSubmissionSchema = new mongoose_1.Schema({
     deletedAt: { type: Date, default: null },
 }, { timestamps: true });
 OnboardingSubmissionSchema.index({ createdAt: -1 });
+OnboardingSubmissionSchema.index({ deletedAt: 1, status: 1, createdAt: -1 });
 exports.OnboardingSubmission = mongoose_1.default.models.OnboardingSubmission ||
     mongoose_1.default.model("OnboardingSubmission", OnboardingSubmissionSchema);

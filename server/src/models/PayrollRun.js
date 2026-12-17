@@ -84,5 +84,6 @@ const PayrollRunSchema = new mongoose_1.Schema({
     deletedAt: { type: Date, default: null },
 }, { timestamps: true });
 PayrollRunSchema.index({ month: 1 });
+PayrollRunSchema.index({ deletedAt: 1, month: -1, createdAt: -1 });
 exports.PayrollRun = mongoose_1.default.models.PayrollRun ||
     mongoose_1.default.model("PayrollRun", PayrollRunSchema);

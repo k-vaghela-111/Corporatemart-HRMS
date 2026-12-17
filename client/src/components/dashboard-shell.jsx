@@ -80,7 +80,8 @@ export function DashboardShell() {
             return r.json();
         },
         enabled: Boolean(user),
-        refetchInterval: 30_000,
+        refetchInterval: 60_000,
+        refetchIntervalInBackground: false,
     });
     const { data: devMailsData, refetch: refetchDevMails } = useQuery({
         queryKey: ["dev-emails"],

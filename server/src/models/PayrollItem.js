@@ -120,5 +120,8 @@ const PayrollItemSchema = new mongoose_1.Schema({
     deletedAt: { type: Date, default: null },
 }, { timestamps: true });
 PayrollItemSchema.index({ runId: 1, employeeId: 1 }, { unique: true, partialFilterExpression: { deletedAt: null } });
+PayrollItemSchema.index({ deletedAt: 1, runId: 1, employeeCode: 1 });
+PayrollItemSchema.index({ deletedAt: 1, employeeId: 1, month: -1 });
+PayrollItemSchema.index({ deletedAt: 1, paymentStatus: 1, sentBackToHr: 1 });
 exports.PayrollItem = mongoose_1.default.models.PayrollItem ||
     mongoose_1.default.model("PayrollItem", PayrollItemSchema);

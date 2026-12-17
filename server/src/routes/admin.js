@@ -19,6 +19,7 @@ const Notification_1 = require("../models/Notification");
 const AuditLog_1 = require("../models/AuditLog");
 const utils_1 = require("../lib/utils");
 const audit_1 = require("../lib/audit");
+const cache_1 = require("../lib/cache");
 const birthday_wishes_1 = require("../lib/birthday-wishes");
 const router = (0, express_1.Router)();
 router.get("/health", async (_req, res) => {
@@ -34,15 +35,16 @@ router.get("/health", async (_req, res) => {
     }
 });
 router.get("/dashboard", auth_1.requireAuth, async (req, res) => {
-    await (0, db_1.connectDB)();
-    const currentMonth = (0, utils_1.getCurrentMonth)();
-    const today = (0, utils_1.getTodayDate)();
     const user = req.user;
     if (!auth_1.STAFF_ROLES.has(user.role)) {
         res.status(403).json({ error: "Forbidden" });
         return;
     }
-    if (user.role === "ACCOUNTS") {
+    const payload = await (0, cache_1.getCachedDashboard)(user.role, async () => {
+        await (0, db_1.connectDB)();
+        const currentMonth = (0, utils_1.getCurrentMonth)();
+        const today = (0, utils_1.getTodayDate)();
+        if (user.role === "ACCOUNTS") {
         const receivedRuns = await PayrollRun_1.PayrollRun.find({
             deletedAt: null,
             status: { $ne: "HR_DRAFT" },
@@ -115,7 +117,7 @@ router.get("/dashboard", auth_1.requireAuth, async (req, res) => {
             department,
             net,
         }));
-        res.json({
+        return {
             role: "ACCOUNTS",
             kpis: {
                 currentMonth,
@@ -134,57 +136,66 @@ router.get("/dashboard", auth_1.requireAuth, async (req, res) => {
                 payoutTrend,
                 departmentCost,
             },
-        });
-        return;
+        };
     }
-    const [totalEmployees, activeEmployees, newJoinersThisMonth, pendingOnboarding, todayAtt, currentRun, recentRuns, deptAgg, settings,] = await Promise.all([
-        Employee_1.Employee.countDocuments({ deletedAt: null }),
-        Employee_1.Employee.countDocuments({ deletedAt: null, status: "ACTIVE" }),
-        Employee_1.Employee.countDocuments({
-            deletedAt: null,
-            "employment.dateOfJoining": { $regex: `^${currentMonth}` },
-        }),
+    const [empDocs, pendingOnboarding, monthAtt, recentRuns, monthItems, settings] = await Promise.all([
+        Employee_1.Employee.find({ deletedAt: null })
+            .select("status employment.department employment.dateOfJoining -_id")
+            .lean(),
         OnboardingSubmission_1.OnboardingSubmission.countDocuments({
             deletedAt: null,
             status: { $in: ["PENDING_REVIEW", "CORRECTION_REQUESTED"] },
         }),
-        Attendance_1.Attendance.find({ date: today }).lean(),
-        PayrollRun_1.PayrollRun.findOne({ month: currentMonth, deletedAt: null }).sort({ createdAt: -1 }).lean(),
-        PayrollRun_1.PayrollRun.find({ deletedAt: null }).sort({ month: -1, createdAt: -1 }).limit(6).lean(),
-        Employee_1.Employee.aggregate([
-            { $match: { deletedAt: null, status: "ACTIVE" } },
-            { $group: { _id: "$employment.department", count: { $sum: 1 } } },
-            { $sort: { count: -1 } },
-        ]),
-        Settings_1.Settings.findOne({ key: "default" }).lean(),
+        Attendance_1.Attendance.find({ month: currentMonth }).select("date status -_id").lean(),
+        PayrollRun_1.PayrollRun.find({ deletedAt: null })
+            .sort({ month: -1, createdAt: -1 })
+            .limit(12)
+            .select("month status totalGrossPaise totalNetPaise")
+            .lean(),
+        PayrollItem_1.PayrollItem.find({ month: currentMonth, deletedAt: null })
+            .select("netPayPaise paymentStatus slipStatus sentBackToHr -_id")
+            .lean(),
+        (0, cache_1.getCachedSettings)(),
     ]);
+    const totalEmployees = empDocs.length;
+    let activeEmployees = 0;
+    let newJoinersThisMonth = 0;
+    const deptCounts = new Map();
+    for (const e of empDocs) {
+        if (e.status === "ACTIVE") {
+            activeEmployees++;
+            const dept = e.employment?.department || "Unassigned";
+            deptCounts.set(dept, (deptCounts.get(dept) || 0) + 1);
+        }
+        if (e.employment?.dateOfJoining?.startsWith(currentMonth)) {
+            newJoinersThisMonth++;
+        }
+    }
+    const deptAgg = Array.from(deptCounts.entries())
+        .map(([department, count]) => ({ department, count }))
+        .sort((a, b) => b.count - a.count);
+    const currentRun = recentRuns.find((r) => r.month === currentMonth) || null;
+    const recentSixRuns = recentRuns.slice(0, 6);
     let paidAmountPaise = 0;
     let pendingAmountPaise = 0;
     let slipsSentCount = 0;
     let slipsReadyToSendCount = 0;
-    const monthRuns = await PayrollRun_1.PayrollRun.find({ month: currentMonth, deletedAt: null }).select("_id").lean();
-    if (monthRuns.length > 0) {
-        const items = await PayrollItem_1.PayrollItem.find({
-            runId: { $in: monthRuns.map((r) => r._id) },
-            deletedAt: null,
-        }).lean();
-        for (const i of items) {
-            if (i.paymentStatus === "PAID")
-                paidAmountPaise += i.netPayPaise;
-            else
-                pendingAmountPaise += i.netPayPaise;
-            if (i.slipStatus === "SENT")
-                slipsSentCount++;
-            else if (i.paymentStatus === "PAID" && i.sentBackToHr)
-                slipsReadyToSendCount++;
-        }
+    for (const i of monthItems) {
+        if (i.paymentStatus === "PAID")
+            paidAmountPaise += i.netPayPaise;
+        else
+            pendingAmountPaise += i.netPayPaise;
+        if (i.slipStatus === "SENT")
+            slipsSentCount++;
+        else if (i.paymentStatus === "PAID" && i.sentBackToHr)
+            slipsReadyToSendCount++;
     }
+    const todayAtt = monthAtt.filter((a) => a.date === today);
     const todayPresent = todayAtt.filter((a) => a.status === "PRESENT" || a.status === "WFH").length;
     const todayAbsent = todayAtt.filter((a) => a.status === "ABSENT").length;
     const todayLeave = todayAtt.filter((a) => a.status === "PAID_LEAVE" || a.status === "UNPAID_LEAVE").length;
     const todayMarked = todayAtt.length;
     const todayUnmarked = Math.max(0, activeEmployees - todayMarked);
-    const monthAtt = await Attendance_1.Attendance.find({ month: currentMonth }).lean();
     const byDate = new Map();
     for (const a of monthAtt) {
         if (!byDate.has(a.date))
@@ -201,12 +212,12 @@ router.get("/dashboard", auth_1.requireAuth, async (req, res) => {
         .sort(([a], [b]) => a.localeCompare(b))
         .slice(-14)
         .map(([date, vals]) => ({ date: date.slice(5), ...vals }));
-    const salaryCostTrend = [...recentRuns].reverse().map((r) => ({
+    const salaryCostTrend = [...recentSixRuns].reverse().map((r) => ({
         month: r.month,
         gross: Math.round(r.totalGrossPaise / 100),
         net: Math.round(r.totalNetPaise / 100),
     }));
-    res.json({
+    return {
         role: user.role,
         kpis: {
             totalEmployees,
@@ -228,10 +239,7 @@ router.get("/dashboard", auth_1.requireAuth, async (req, res) => {
             currentMonth,
         },
         charts: {
-            departmentHeadcount: deptAgg.map((d) => ({
-                department: d._id || "Unassigned",
-                count: d.count,
-            })),
+            departmentHeadcount: deptAgg,
             attendanceTrend,
             ...(user.role === "ADMIN" ? { salaryCostTrend } : {}),
         },
@@ -239,7 +247,9 @@ router.get("/dashboard", auth_1.requireAuth, async (req, res) => {
             enabled: settings?.onboardingEnabled ?? true,
             passcodeEnabled: settings?.onboardingPasscodeEnabled ?? false,
         },
+    };
     });
+    res.json(payload);
 });
 router.get("/reports", (0, auth_1.requireRole)(["ADMIN", "HR", "ACCOUNTS"]), async (req, res) => {
     const type = String(req.query.type || "payroll_register");
@@ -409,12 +419,8 @@ router.get("/audit-logs", (0, auth_1.requireRole)(["ADMIN"]), async (req, res) =
     res.json({ logs });
 });
 router.get("/settings", (0, auth_1.requireRole)(["ADMIN", "HR", "ACCOUNTS"]), async (_req, res) => {
-    await (0, db_1.connectDB)();
-    let settings = await Settings_1.Settings.findOne({ key: "default" })
-        .select("-onboardingPasscodeHash")
-        .lean();
-    if (!settings)
-        settings = await Settings_1.Settings.create({ key: "default" });
+    const rawSettings = await (0, cache_1.getCachedSettings)();
+    const { onboardingPasscodeHash: _omit, ...settings } = rawSettings;
     res.json({ settings });
 });
 router.patch("/settings", (0, auth_1.requireRole)(["ADMIN"]), async (req, res) => {
@@ -449,6 +455,8 @@ router.patch("/settings", (0, auth_1.requireRole)(["ADMIN"]), async (req, res) =
         settings.onboardingPasscodeHash = await bcryptjs_1.default.hash(req.body.onboardingPasscode.trim(), 10);
     }
     await settings.save();
+    (0, cache_1.invalidateSettingsCache)();
+    (0, cache_1.invalidateDashboardCache)();
     await (0, audit_1.recordAuditLog)({
         actor: req.user,
         action: "SETTINGS_UPDATED",

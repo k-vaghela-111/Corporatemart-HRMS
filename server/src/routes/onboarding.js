@@ -21,12 +21,10 @@ const mail_1 = require("../lib/mail");
 const notify_1 = require("../lib/notify");
 const storage_1 = require("../lib/storage");
 const audit_1 = require("../lib/audit");
+const cache_1 = require("../lib/cache");
 const router = (0, express_1.Router)();
 router.get("/status", async (_req, res) => {
-    await (0, db_1.connectDB)();
-    let settings = await Settings_1.Settings.findOne({ key: "default" }).lean();
-    if (!settings)
-        settings = await Settings_1.Settings.create({ key: "default" });
+    const settings = await (0, cache_1.getCachedSettings)();
     res.json({
         enabled: settings.onboardingEnabled,
         passcodeRequired: settings.onboardingPasscodeEnabled,
@@ -354,15 +352,25 @@ router.get("/:id", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req, res) =>
         res.status(404).json({ error: "Submission not found" });
         return;
     }
+    const [profilePhoto, aadhaar, panDoc, cheque, lastSlip, joiningLetter, experienceLetter, certificate] = await Promise.all([
+        safeSign(sub.profilePhotoKey),
+        safeSign(sub.identity?.aadhaarFrontKey || sub.identity?.aadhaarBackKey),
+        safeSign(sub.identity?.panDocKey),
+        safeSign(sub.bank?.chequeKey),
+        safeSign(sub.previousEmployment?.lastSlipKey),
+        safeSign(sub.previousEmployment?.joiningLetterKey),
+        safeSign(sub.previousEmployment?.experienceLetterKey),
+        safeSign(sub.education?.certificateKey || sub.previousEmployment?.certificateKey),
+    ]);
     const signedUrls = {
-        profilePhoto: await safeSign(sub.profilePhotoKey),
-        aadhaar: await safeSign(sub.identity?.aadhaarFrontKey || sub.identity?.aadhaarBackKey),
-        panDoc: await safeSign(sub.identity?.panDocKey),
-        cheque: await safeSign(sub.bank?.chequeKey),
-        lastSlip: await safeSign(sub.previousEmployment?.lastSlipKey),
-        joiningLetter: await safeSign(sub.previousEmployment?.joiningLetterKey),
-        experienceLetter: await safeSign(sub.previousEmployment?.experienceLetterKey),
-        certificate: await safeSign(sub.education?.certificateKey || sub.previousEmployment?.certificateKey),
+        profilePhoto,
+        aadhaar,
+        panDoc,
+        cheque,
+        lastSlip,
+        joiningLetter,
+        experienceLetter,
+        certificate,
     };
     const docKeys = {
         aadhaar: sub.identity?.aadhaarFrontKey || sub.identity?.aadhaarBackKey || "",

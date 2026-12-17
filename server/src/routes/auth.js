@@ -17,23 +17,28 @@ const audit_1 = require("../lib/audit");
 const rate_limit_1 = require("../lib/rate-limit");
 const mail_1 = require("../lib/mail");
 const utils_1 = require("../lib/utils");
+const cache_1 = require("../lib/cache");
 const birthday_wishes_1 = require("../lib/birthday-wishes");
 const router = (0, express_1.Router)();
 async function enrichUserBirthday(userPayload) {
     try {
-        await (0, db_1.connectDB)();
         const mmdd = (0, utils_1.getISTDateTime)().dateStr.slice(5, 10);
-        const [userDoc, settingsDoc] = await Promise.all([
-            User_1.User.findById(userPayload.userId).select("dob employeeId").lean(),
-            Settings_1.Settings.findOne({ key: "default" }).select("companyName").lean(),
+        const [meta, settingsDoc] = await Promise.all([
+            (0, cache_1.getCachedUserMeta)(userPayload.userId, async () => {
+                await (0, db_1.connectDB)();
+                const userDoc = await User_1.User.findById(userPayload.userId).select("dob employeeId").lean();
+                let dob = userDoc?.dob || "";
+                if (!dob && (userDoc?.employeeId || userPayload.employeeId)) {
+                    const emp = await Employee_1.Employee.findById(userDoc?.employeeId || userPayload.employeeId)
+                        .select("personal.dob")
+                        .lean();
+                    dob = emp?.personal?.dob || "";
+                }
+                return { dob };
+            }),
+            (0, cache_1.getCachedSettings)(),
         ]);
-        let dob = userDoc?.dob || "";
-        if (!dob && (userDoc?.employeeId || userPayload.employeeId)) {
-            const emp = await Employee_1.Employee.findById(userDoc?.employeeId || userPayload.employeeId)
-                .select("personal.dob")
-                .lean();
-            dob = emp?.personal?.dob || "";
-        }
+        const dob = meta?.dob || "";
         const isBirthdayToday = Boolean(dob && dob.length >= 10 && dob.slice(5, 10) === mmdd);
         if (isBirthdayToday) {
             (0, birthday_wishes_1.processBirthdayWishes)().catch(() => null);

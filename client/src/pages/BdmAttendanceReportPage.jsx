@@ -1,8 +1,7 @@
-import React, { useState } from "react";
+import React, { useDeferredValue, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { FileSpreadsheet, RotateCcw, Search, AlertTriangle } from "lucide-react";
 import { BrandedLoader, Button, Card, Input, Select, StatusBadge } from "../components/ui/primitives";
-import { BirthdayWishesCard } from "../components/birthday-wishes-card";
 import { getCurrentMonth } from "../lib/utils";
 import { exportToExcel } from "../lib/export-excel";
 
@@ -10,6 +9,7 @@ export default function BdmAttendanceReportPage() {
     const [month, setMonth] = useState(getCurrentMonth());
     const [department, setDepartment] = useState("ALL");
     const [search, setSearch] = useState("");
+    const deferredSearch = useDeferredValue(search);
     const [logFilter, setLogFilter] = useState("ALL");
 
     const { data: meData } = useQuery({
@@ -26,8 +26,8 @@ export default function BdmAttendanceReportPage() {
     });
 
     const { data: reportData, isLoading } = useQuery({
-        queryKey: ["bdm-report", month, department, search],
-        queryFn: () => fetch(`/api/attendance/bdm-report?month=${encodeURIComponent(month)}&department=${encodeURIComponent(department)}&search=${encodeURIComponent(search)}`, { credentials: "include" }).then((r) => r.json()),
+        queryKey: ["bdm-report", month, department, deferredSearch],
+        queryFn: () => fetch(`/api/attendance/bdm-report?month=${encodeURIComponent(month)}&department=${encodeURIComponent(department)}&search=${encodeURIComponent(deferredSearch)}`, { credentials: "include" }).then((r) => r.json()),
         enabled: Boolean(user),
     });
 
@@ -35,9 +35,9 @@ export default function BdmAttendanceReportPage() {
     const dailyLogs = reportData?.dailyLogs || [];
     const empProfile = profileData?.employee;
 
-    const departments = Array.from(new Set(rows.map((r) => r.department).filter(Boolean))).sort();
+    const departments = useMemo(() => Array.from(new Set(rows.map((r) => r.department).filter(Boolean))).sort(), [rows]);
 
-    const filteredLogs = dailyLogs.filter((l) => {
+    const filteredLogs = useMemo(() => dailyLogs.filter((l) => {
         if (logFilter === "LATE")
             return l.lateComing;
         if (logFilter === "EARLY")
@@ -49,7 +49,7 @@ export default function BdmAttendanceReportPage() {
         if (logFilter === "LEAVE")
             return l.status === "PAID_LEAVE" || l.status === "UNPAID_LEAVE";
         return true;
-    });
+    }), [dailyLogs, logFilter]);
 
     function handleExportExcel() {
         if (isEmployee) {
@@ -262,8 +262,6 @@ export default function BdmAttendanceReportPage() {
             </table>
           </div>
         </Card>
-
-        {isEmployee && <BirthdayWishesCard/>}
       </div>
     );
 }

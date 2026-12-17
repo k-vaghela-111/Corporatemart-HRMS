@@ -10,6 +10,7 @@ if (!process.env.MONGODB_URI) {
     dotenv_1.default.config({ path: path_1.default.resolve(__dirname, "../.env") });
 }
 const express_1 = __importDefault(require("express"));
+const zlib_1 = __importDefault(require("zlib"));
 const cors_1 = __importDefault(require("cors"));
 const helmet_1 = __importDefault(require("helmet"));
 const cookie_parser_1 = __importDefault(require("cookie-parser"));
@@ -25,6 +26,39 @@ const admin_1 = __importDefault(require("./routes/admin"));
 
 const app = (0, express_1.default)();
 app.set("trust proxy", 1);
+app.disable("x-powered-by");
+
+if (!process.env.VERCEL) {
+    app.use("/api", (req, res, next) => {
+        const acceptEncoding = String(req.headers["accept-encoding"] || "");
+        if (!acceptEncoding.includes("gzip")) {
+            next();
+            return;
+        }
+        const origJson = res.json.bind(res);
+        res.json = (body) => {
+            if (res.headersSent)
+                return origJson(body);
+            const raw = Buffer.from(JSON.stringify(body));
+            if (raw.length < 1024) {
+                return origJson(body);
+            }
+            zlib_1.default.gzip(raw, (err, zipped) => {
+                if (err || res.headersSent) {
+                    res.setHeader("Content-Type", "application/json; charset=utf-8");
+                    res.send(raw);
+                    return;
+                }
+                res.setHeader("Content-Type", "application/json; charset=utf-8");
+                res.setHeader("Content-Encoding", "gzip");
+                res.setHeader("Vary", "Accept-Encoding");
+                res.send(zipped);
+            });
+            return res;
+        };
+        next();
+    });
+}
 
 const allowedOrigins = new Set(
     [

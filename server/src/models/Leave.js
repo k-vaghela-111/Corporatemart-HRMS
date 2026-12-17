@@ -61,4 +61,6 @@ const LeaveSchema = new mongoose_1.Schema({
     reviewedAt: Date,
     remarks: String,
 }, { timestamps: true });
+LeaveSchema.index({ employeeId: 1, status: 1, fromDate: -1 });
+LeaveSchema.index({ status: 1, createdAt: -1 });
 exports.Leave = mongoose_1.default.models.Leave || mongoose_1.default.model("Leave", LeaveSchema);

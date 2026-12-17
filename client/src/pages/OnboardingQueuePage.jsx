@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useDeferredValue, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import QRCode from "qrcode";
@@ -16,21 +16,24 @@ export default function OnboardingQueuePage() {
     const { toast } = useToast();
     const [status, setStatus] = useState("ALL");
     const [search, setSearch] = useState("");
+    const deferredSearch = useDeferredValue(search);
     const [dateFilter, setDateFilter] = useState(getTodayDate());
     const [qrDataUrl, setQrDataUrl] = useState("");
     const [qrOpen, setQrOpen] = useState(false);
     const [copied, setCopied] = useState(false);
     const joinUrl = `${window.location.origin}/join`;
     useEffect(() => {
-        QRCode.toDataURL(joinUrl, { width: 360, margin: 1 }).then(setQrDataUrl);
-    }, [joinUrl]);
+        if (qrOpen && !qrDataUrl) {
+            QRCode.toDataURL(joinUrl, { width: 360, margin: 1 }).then(setQrDataUrl);
+        }
+    }, [joinUrl, qrOpen, qrDataUrl]);
     const { data: statusData } = useQuery({
         queryKey: ["onboarding-status"],
         queryFn: () => fetch("/api/onboarding/status").then((r) => r.json()),
     });
     const { data, isLoading } = useQuery({
-        queryKey: ["onboarding-list", status, search],
-        queryFn: () => fetch(`/api/onboarding?status=${encodeURIComponent(status)}&search=${encodeURIComponent(search)}`, { credentials: "include" }).then((r) => r.json()),
+        queryKey: ["onboarding-list", status, deferredSearch],
+        queryFn: () => fetch(`/api/onboarding?status=${encodeURIComponent(status)}&search=${encodeURIComponent(deferredSearch)}`, { credentials: "include" }).then((r) => r.json()),
     });
     function copyLink() {
         navigator.clipboard.writeText(joinUrl);
@@ -39,9 +42,9 @@ export default function OnboardingQueuePage() {
         setTimeout(() => setCopied(false), 2000);
     }
     const rawSubmissions = data?.submissions || [];
-    const submissions = dateFilter
+    const submissions = useMemo(() => (dateFilter
         ? rawSubmissions.filter((s) => toLocalDateStr(s.createdAt) === dateFilter)
-        : rawSubmissions;
+        : rawSubmissions), [rawSubmissions, dateFilter]);
     function handleExportExcel() {
         exportToExcel("onboarding-queue.xlsx", "Onboarding", [
             { header: "Ref #", key: "referenceNo" },

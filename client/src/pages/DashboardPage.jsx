@@ -73,10 +73,10 @@ export default function DashboardPage() {
     });
     const role = data?.role;
     useEffect(() => {
-        if (role && role !== "ACCOUNTS") {
+        if (qrOpen && !qrUrl && role && role !== "ACCOUNTS") {
             QRCode.toDataURL(joinUrl, { width: 360, margin: 1 }).then(setQrUrl);
         }
-    }, [joinUrl, role]);
+    }, [joinUrl, role, qrOpen, qrUrl]);
     if (isLoading) {
         return <BrandedLoader label="Loading dashboard insights..."/>;
     }

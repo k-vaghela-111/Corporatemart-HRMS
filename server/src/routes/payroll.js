@@ -20,6 +20,7 @@ const crypto_1 = require("../lib/crypto");
 const utils_1 = require("../lib/utils");
 const audit_1 = require("../lib/audit");
 const notify_1 = require("../lib/notify");
+const cache_1 = require("../lib/cache");
 const sunday_attendance_1 = require("../lib/sunday-attendance");
 exports.payrollRouter = (0, express_1.Router)();
 exports.accountsRouter = (0, express_1.Router)();
@@ -65,8 +66,8 @@ exports.payrollRouter.post("/calculate", (0, auth_1.requireRole)(["ADMIN", "HR"]
         ? new Set((await PayrollItem_1.PayrollItem.find({ runId: { $in: nonDraftRunIds }, deletedAt: null }).distinct("employeeId")).map(String))
         : new Set();
     const [settings, holidays, allEligibleEmployees, salaryStructures, attendances] = await Promise.all([
-        Settings_1.Settings.findOne({ key: "default" }).lean(),
-        Holiday_1.Holiday.find({ date: { $regex: `^${month}` } }).lean(),
+        (0, cache_1.getCachedSettings)(),
+        Holiday_1.Holiday.find({ date: { $regex: `^${month}` } }).select("date -_id").lean(),
         Employee_1.Employee.find({
             deletedAt: null,
             $or: [
@@ -76,9 +77,11 @@ exports.payrollRouter.post("/calculate", (0, auth_1.requireRole)(["ADMIN", "HR"]
                     "exitInfo.lastWorkingDay": { $gte: `${month}-01` },
                 },
             ],
-        }).lean(),
+        })
+            .select("employeeCode personal.fullName personal.email employment.department employment.designation employment.dateOfJoining exitInfo.lastWorkingDay")
+            .lean(),
         SalaryStructure_1.SalaryStructure.find({ isActive: true }).lean(),
-        Attendance_1.Attendance.find({ month }).lean(),
+        Attendance_1.Attendance.find({ month }).select("employeeId date status overtimeHours lateMark -_id").lean(),
     ]);
     const employees = allEligibleEmployees.filter((e) => !alreadyProcessedEmpIds.has(String(e._id)));
     if (employees.length === 0) {
@@ -127,6 +130,7 @@ exports.payrollRouter.post("/calculate", (0, auth_1.requireRole)(["ADMIN", "HR"]
         let totalNetPaise = 0;
         let employeeCount = 0;
         const activeEmpIdsInRun = [];
+        const bulkOps = [];
         for (const emp of employees) {
             const sal = salaryMap.get(String(emp._id));
             if (!sal)
@@ -170,18 +174,24 @@ exports.payrollRouter.post("/calculate", (0, auth_1.requireRole)(["ADMIN", "HR"]
                     }
                     : undefined,
             });
-            await PayrollItem_1.PayrollItem.findOneAndUpdate({ runId: run._id, employeeId: emp._id, deletedAt: null }, {
-                $set: {
-                    month,
-                    employeeCode: emp.employeeCode,
-                    employeeName: emp.personal.fullName,
-                    employeeEmail: emp.personal.email,
-                    department: emp.employment.department,
-                    designation: emp.employment.designation,
-                    monthlyGrossPaise: sal.monthlyGrossPaise,
-                    ...calc,
+            bulkOps.push({
+                updateOne: {
+                    filter: { runId: run._id, employeeId: emp._id, deletedAt: null },
+                    update: {
+                        $set: {
+                            month,
+                            employeeCode: emp.employeeCode,
+                            employeeName: emp.personal.fullName,
+                            employeeEmail: emp.personal.email,
+                            department: emp.employment.department,
+                            designation: emp.employment.designation,
+                            monthlyGrossPaise: sal.monthlyGrossPaise,
+                            ...calc,
+                        },
+                    },
+                    upsert: true,
                 },
-            }, { upsert: true, new: true, session: session ?? undefined });
+            });
             totalGrossPaise +=
                 calc.grossEarnedPaise +
                     calc.overtimePaise +
@@ -191,6 +201,9 @@ exports.payrollRouter.post("/calculate", (0, auth_1.requireRole)(["ADMIN", "HR"]
             totalDeductionsPaise += calc.totalDeductionsPaise;
             totalNetPaise += calc.netPayPaise;
             employeeCount++;
+        }
+        if (bulkOps.length > 0) {
+            await PayrollItem_1.PayrollItem.bulkWrite(bulkOps, { session: session ?? undefined });
         }
         await PayrollItem_1.PayrollItem.deleteMany({
             runId: run._id,

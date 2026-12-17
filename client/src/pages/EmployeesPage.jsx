@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useDeferredValue, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { Search, Eye, AlertCircle, FileSpreadsheet, RotateCcw } from "lucide-react";
@@ -8,17 +8,18 @@ import { exportToExcel } from "../lib/export-excel";
 const DEFAULT_DEPARTMENTS = ["Engineering", "Sales", "Operations", "HR", "Finance"];
 export default function EmployeesPage() {
     const [search, setSearch] = useState("");
+    const deferredSearch = useDeferredValue(search);
     const [department, setDepartment] = useState("ALL");
     const [status, setStatus] = useState("ACTIVE");
     const [empTypeFilter, setEmpTypeFilter] = useState("ALL");
     const [docsFilter, setDocsFilter] = useState("ALL");
     const { data, isLoading } = useQuery({
-        queryKey: ["employees", search, department, status],
-        queryFn: () => fetch(`/api/employees?search=${encodeURIComponent(search)}&department=${encodeURIComponent(department)}&status=${encodeURIComponent(status)}`, { credentials: "include" }).then((r) => r.json()),
+        queryKey: ["employees", deferredSearch, department, status],
+        queryFn: () => fetch(`/api/employees?search=${encodeURIComponent(deferredSearch)}&department=${encodeURIComponent(department)}&status=${encodeURIComponent(status)}`, { credentials: "include" }).then((r) => r.json()),
     });
     const rawEmployees = data?.employees || [];
-    const departmentOptions = Array.from(new Set([...DEFAULT_DEPARTMENTS, ...rawEmployees.map((e) => e.employment?.department).filter(Boolean)])).sort();
-    const employees = rawEmployees.filter((e) => {
+    const departmentOptions = useMemo(() => Array.from(new Set([...DEFAULT_DEPARTMENTS, ...rawEmployees.map((e) => e.employment?.department).filter(Boolean)])).sort(), [rawEmployees]);
+    const employees = useMemo(() => rawEmployees.filter((e) => {
         if (empTypeFilter !== "ALL" && e.employment?.employmentType !== empTypeFilter)
             return false;
         if (docsFilter === "COMPLETE" && (e.missingDocs?.length || 0) > 0)
@@ -26,7 +27,7 @@ export default function EmployeesPage() {
         if (docsFilter === "MISSING" && (e.missingDocs?.length || 0) === 0)
             return false;
         return true;
-    });
+    }), [rawEmployees, empTypeFilter, docsFilter]);
     const hasActiveFilters = Boolean(search.trim()) || department !== "ALL" || status !== "ACTIVE" || empTypeFilter !== "ALL" || docsFilter !== "ALL";
     function clearFilters() {
         setSearch("");

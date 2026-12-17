@@ -31,9 +31,9 @@ async function ensureSundayAttendanceAutoFilled(options = {}) {
     if (!options.ignoreTime && ist.hour < 9) {
         return { triggered: false, reason: "Before 09:00 AM IST", date: targetDate, hour: ist.hour };
     }
-    // Avoid redundant DB scans more than once per minute for the same Sunday unless forced
+    // Avoid redundant DB scans more than once every 5 minutes for the same Sunday unless forced
     const nowMs = Date.now();
-    if (!options.force && lastAutoFillDate === targetDate && nowMs - lastCheckAt < 60_000) {
+    if (!options.force && lastAutoFillDate === targetDate && nowMs - lastCheckAt < 300_000) {
         return { triggered: false, reason: "Recently checked", date: targetDate };
     }
 

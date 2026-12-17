@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckSquare, Download, FileSpreadsheet, Lock, Search, Unlock, Upload, Plus, Trash2, RotateCcw } from "lucide-react";
 import { BrandedLoader, Button, Card, ConfirmModal, Input, Label, Modal, Select, StatusBadge, } from "../components/ui/primitives";
@@ -91,15 +91,18 @@ export default function AttendancePage() {
     const employees = attData?.employees || [];
     const records = attData?.records || [];
     const isLocked = Boolean(attData?.isLocked);
-    const lockedEmpSet = new Set((attData?.lockedEmployeeIds || []).map(String));
+    const lockedEmpSet = useMemo(() => new Set((attData?.lockedEmployeeIds || []).map(String)), [attData?.lockedEmployeeIds]);
     const cannotEditDaily = isLocked || isDateBlockedForHR;
-    const recMap = new Map();
-    for (const r of records) {
-        const key = tab === "daily" ? String(r.employeeId) : `${r.employeeId}:${r.date}`;
-        recMap.set(key, r);
-    }
-    const attDepartments = Array.from(new Set(employees.map((e) => e.employment?.department).filter(Boolean)));
-    const filteredEmployees = employees.filter((emp) => {
+    const recMap = useMemo(() => {
+        const m = new Map();
+        for (const r of records) {
+            const key = tab === "daily" ? String(r.employeeId) : `${r.employeeId}:${r.date}`;
+            m.set(key, r);
+        }
+        return m;
+    }, [records, tab]);
+    const attDepartments = useMemo(() => Array.from(new Set(employees.map((e) => e.employment?.department).filter(Boolean))), [employees]);
+    const filteredEmployees = useMemo(() => employees.filter((emp) => {
         if (deptFilter !== "ALL" && emp.employment?.department !== deptFilter)
             return false;
         if (tab === "daily" && statusFilter !== "ALL") {
@@ -113,7 +116,7 @@ export default function AttendancePage() {
                 return false;
         }
         return true;
-    });
+    }), [employees, deptFilter, tab, statusFilter, recMap, empSearch]);
     const allLeaves = leavesData?.leaves || [];
     const filteredLeaves = allLeaves.filter((l) => {
         if (leaveStatusFilter !== "ALL" && l.status !== leaveStatusFilter)

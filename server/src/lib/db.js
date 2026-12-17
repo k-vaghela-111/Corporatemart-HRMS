@@ -6,15 +6,33 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.connectDB = connectDB;
 exports.withTransaction = withTransaction;
 const mongoose_1 = __importDefault(require("mongoose"));
-const globalCache = globalThis.__mongooseCache || (globalThis.__mongooseCache = { conn: null, promise: null });
+const globalCache = globalThis.__mongooseCache || (globalThis.__mongooseCache = { conn: null, promise: null, listenersBound: false });
 async function connectDB() {
     if (globalCache.conn && mongoose_1.default.connection.readyState === 1) {
         return globalCache.conn;
     }
+    if (!globalCache.listenersBound) {
+        globalCache.listenersBound = true;
+        mongoose_1.default.connection.on("disconnected", () => {
+            globalCache.conn = null;
+            globalCache.promise = null;
+        });
+        mongoose_1.default.connection.on("error", (err) => {
+            console.error("MongoDB connection error:", err);
+            globalCache.conn = null;
+            globalCache.promise = null;
+        });
+    }
     if (!globalCache.promise) {
         const uri = process.env.MONGODB_URI ||
             "mongodb://127.0.0.1:27017/hr_payroll?replicaSet=rs0";
-        globalCache.promise = mongoose_1.default.connect(uri, { maxPoolSize: 10 }).then((conn) => {
+        globalCache.promise = mongoose_1.default.connect(uri, {
+            maxPoolSize: 10,
+            minPoolSize: process.env.VERCEL ? 0 : 2,
+            serverSelectionTimeoutMS: 5000,
+            socketTimeoutMS: 30000,
+            connectTimeoutMS: 8000,
+        }).then((conn) => {
             globalCache.conn = conn;
             return conn;
         }).catch((err) => {

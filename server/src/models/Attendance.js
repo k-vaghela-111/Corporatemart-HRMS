@@ -67,6 +67,7 @@ const AttendanceSchema = new mongoose_1.Schema({
 }, { timestamps: true });
 AttendanceSchema.index({ employeeId: 1, date: 1 }, { unique: true });
 AttendanceSchema.index({ month: 1, employeeId: 1 });
+AttendanceSchema.index({ date: 1, status: 1 });
 exports.Attendance = mongoose_1.default.models.Attendance ||
     mongoose_1.default.model("Attendance", AttendanceSchema);
 const AttendanceLockSchema = new mongoose_1.Schema({

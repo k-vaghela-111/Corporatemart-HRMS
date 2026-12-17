@@ -85,16 +85,29 @@ exports.attendanceRouter.get("/", (0, auth_1.requireRole)(["ADMIN", "HR", "EMPLO
     if (req.user.role === "EMPLOYEE" && req.user.employeeId) {
         attFilter.employeeId = req.user.employeeId;
     }
-    const [employees, records, lockDoc, holidays, lockedSet] = await Promise.all([
+    const [employees, records, lockDoc, holidays, nonDraftRuns, lockedItems] = await Promise.all([
         Employee_1.Employee.find(empFilter)
             .select("employeeCode personal.fullName employment.department employment.designation")
             .sort({ employeeCode: 1 })
             .lean(),
-        Attendance_1.Attendance.find(attFilter).lean(),
+        Attendance_1.Attendance.find(attFilter)
+            .select("employeeId date month status overtimeHours lateMark earlyGoing remarks")
+            .lean(),
         Attendance_1.AttendanceLock.findOne({ month }).lean(),
-        Holiday_1.Holiday.find({ date: { $regex: `^${month}` } }).lean(),
-        getLockedEmployeeSet(month),
+        Holiday_1.Holiday.find({ date: { $regex: `^${month}` } }).select("date name optional").lean(),
+        PayrollRun_1.PayrollRun.find({ month, status: { $ne: "HR_DRAFT" }, deletedAt: null }).select("_id").lean(),
+        PayrollItem_1.PayrollItem.find({
+            month,
+            deletedAt: null,
+            attendanceLocked: { $ne: false },
+            $or: [
+                { attendanceUnlockedReason: { $exists: false } },
+                { attendanceUnlockedReason: "" },
+            ],
+        }).select("runId employeeId").lean(),
     ]);
+    const nonDraftIdSet = new Set(nonDraftRuns.map((r) => String(r._id)));
+    const lockedSet = new Set(lockedItems.filter((i) => nonDraftIdSet.has(String(i.runId))).map((i) => String(i.employeeId)));
     res.json({
         employees,
         records,
