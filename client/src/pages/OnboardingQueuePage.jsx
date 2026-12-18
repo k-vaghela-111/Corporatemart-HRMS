@@ -154,7 +154,14 @@ export default function OnboardingQueuePage() {
                       <td className="px-4 py-3 font-mono text-xs font-semibold">
                         {s.referenceNo}
                       </td>
-                      <td className="px-4 py-3 font-medium">{s.personal.fullName}</td>
+                      <td className="px-4 py-3 font-medium">
+                        <div className="flex items-center gap-3 min-w-[180px]">
+                          {s.profilePhotoUrl ? (<img src={s.profilePhotoUrl} alt={s.personal?.fullName || "Candidate"} className="w-10 h-10 rounded-xl object-cover object-top border border-slate-200 dark:border-slate-700 shadow-sm shrink-0"/>) : (<div className="w-10 h-10 rounded-xl bg-sky-100 dark:bg-sky-900/40 text-sky-700 dark:text-sky-300 flex items-center justify-center font-bold text-xs border border-sky-200/70 dark:border-sky-800/60 shrink-0">
+                              {(s.personal?.fullName || "?").trim().charAt(0).toUpperCase()}
+                            </div>)}
+                          <span className="font-semibold text-slate-900 dark:text-white truncate">{s.personal.fullName}</span>
+                        </div>
+                      </td>
                       <td className="px-4 py-3 text-xs text-slate-500">
                         <div>{s.personal.email}</div>
                         <div>{s.personal.phone}</div>

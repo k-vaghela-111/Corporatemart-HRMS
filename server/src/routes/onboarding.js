@@ -369,7 +369,11 @@ router.get("/", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route_utils_1.asyn
         .select("-identity.aadhaarEnc -identity.panEnc -bank.accountEnc -identity.aadhaarHash -identity.panHash -bank.accountHash")
         .sort({ createdAt: -1 })
         .lean();
-    res.json({ submissions });
+    const enriched = await Promise.all(submissions.map(async (s) => ({
+        ...s,
+        profilePhotoUrl: await safeSign(s.profilePhotoKey),
+    })));
+    res.json({ submissions: enriched });
 }));
 async function safeSign(key) {
     if (!key)
@@ -658,7 +662,7 @@ router.post("/:id/review", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route_u
               <p style="margin:0 0 8px 0;font-weight:700;color:#1d4ed8;">Your Employee Self-Service Portal Login</p>
               <p style="margin:4px 0;"><strong>Portal URL:</strong> <a href="${portalUrl}">${portalUrl}</a></p>
               <p style="margin:4px 0;"><strong>Login Email:</strong> ${sub.personal.email.toLowerCase()}</p>
-              <p style="margin:4px 0;"><strong>Temporary Password:</strong> <code>${tempPassword}</code></p>
+              <p style="margin:4px 0;"><strong>Password:</strong> <code>${tempPassword}</code></p>
               <p style="margin:8px 0 0 0;font-size:12px;color:#475569;">Use the portal to track your attendance, apply for advance leaves, view the holiday calendar, and download salary slips. Please change your password after signing in.</p>
             </div>
           </div>`,

@@ -174,39 +174,42 @@ export default function OnboardingDetailPage() {
         ? `₹${Number(lastSalRaw).toLocaleString("en-IN")}`
         : (lastSalRaw || "N/A");
     return (<div className="space-y-6">
-      <Card className="p-5">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <div className="flex items-center gap-4">
-            <Link to="/onboarding">
-              <Button variant="outline" size="sm">
-                <ArrowLeft className="w-4 h-4"/> Back
-              </Button>
-            </Link>
-            <div className="w-11 h-11 rounded-2xl bg-sky-50 dark:bg-sky-950/60 border border-sky-200 dark:border-sky-800 flex items-center justify-center text-sky-700 dark:text-sky-300 font-bold text-base shrink-0">
-              {sub.personal.fullName?.charAt(0) || "C"}
-            </div>
-            <div>
-              <div className="flex flex-wrap items-center gap-2.5">
-                <h1 className="text-xl font-bold tracking-tight">{sub.personal.fullName}</h1>
-                <StatusBadge status={sub.status}/>
-              </div>
-              <p className="text-xs font-mono text-slate-500 mt-0.5">
-                {sub.referenceNo} · Submitted {new Date(sub.createdAt).toLocaleString()}
-              </p>
-            </div>
-          </div>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <Link to="/onboarding">
+          <Button variant="outline" size="sm">
+            <ArrowLeft className="w-4 h-4"/> Back
+          </Button>
+        </Link>
 
-          {sub.status !== "APPROVED" && (<div className="flex flex-wrap gap-2">
-              <Button variant="outline" size="sm" onClick={() => setActionModal("REQUEST_CORRECTION")}>
-                <AlertTriangle className="w-3.5 h-3.5 text-amber-600"/> Request Correction
-              </Button>
-              <Button variant="danger" size="sm" onClick={() => setActionModal("REJECT")}>
-                <XCircle className="w-3.5 h-3.5"/> Reject
-              </Button>
-              <Button size="sm" onClick={() => setApproveOpen(true)}>
-                <CheckCircle2 className="w-3.5 h-3.5"/> Approve &amp; Onboard
-              </Button>
+        {sub.status !== "APPROVED" && (<div className="flex flex-wrap gap-2">
+            <Button variant="outline" size="sm" onClick={() => setActionModal("REQUEST_CORRECTION")}>
+              <AlertTriangle className="w-3.5 h-3.5 text-amber-600"/> Request Correction
+            </Button>
+            <Button variant="danger" size="sm" onClick={() => setActionModal("REJECT")}>
+              <XCircle className="w-3.5 h-3.5"/> Reject
+            </Button>
+            <Button size="sm" onClick={() => setApproveOpen(true)}>
+              <CheckCircle2 className="w-3.5 h-3.5"/> Approve &amp; Onboard
+            </Button>
+          </div>)}
+      </div>
+
+      <Card className="p-5">
+        <div className="flex flex-col sm:flex-row sm:items-center gap-5">
+          {urls.profilePhoto ? (<button type="button" onClick={() => openDocument(sub.profilePhotoKey, urls.profilePhoto, "Passport Size Photo")} title="Click to view full passport photo" className="w-24 h-32 rounded-2xl border-2 border-slate-200 dark:border-slate-700 shadow-sm overflow-hidden shrink-0 bg-slate-100 dark:bg-slate-900 cursor-pointer hover:ring-2 hover:ring-sky-500 transition-all">
+              <img src={urls.profilePhoto} alt={sub.personal.fullName || "Candidate"} className="w-full h-full object-cover object-top"/>
+            </button>) : (<div className="w-24 h-32 rounded-2xl bg-sky-50 dark:bg-sky-950/60 border-2 border-sky-200 dark:border-sky-800 flex items-center justify-center text-sky-700 dark:text-sky-300 font-bold text-3xl shrink-0">
+              {sub.personal.fullName?.charAt(0)?.toUpperCase() || "C"}
             </div>)}
+          <div className="space-y-1.5 min-w-0">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <h1 className="text-2xl font-bold tracking-tight">{sub.personal.fullName}</h1>
+              <StatusBadge status={sub.status}/>
+            </div>
+            <p className="text-xs font-mono text-slate-500">
+              {sub.referenceNo} · Submitted {new Date(sub.createdAt).toLocaleString()}
+            </p>
+          </div>
         </div>
 
         {sub.remarks && (<div className="mt-4 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 px-4 py-2.5 text-xs text-amber-800 dark:text-amber-200">

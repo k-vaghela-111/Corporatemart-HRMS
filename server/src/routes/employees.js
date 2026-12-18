@@ -234,7 +234,7 @@ router.post("/:id/portal-login", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, r
     await mail_1.mailService.send({
         to: loginEmail,
         subject: `${companyName} Employee Portal Login Credentials (${emp.employeeCode})`,
-        html: `<p>Dear <strong>${emp.personal.fullName}</strong>,</p><p>Your ${companyName} Employee Self-Service Portal login has been issued/reset for team <strong>${emp.employment.department}</strong> (${emp.employment.designation}).</p><p><strong>Portal URL:</strong> <a href="${portalUrl}">${portalUrl}</a><br/><strong>Email:</strong> ${loginEmail}<br/><strong>Temporary Password:</strong> <code>${tempPassword}</code></p><p>Please sign in and change your password from the sidebar.</p>`,
+        html: `<p>Dear <strong>${emp.personal.fullName}</strong>,</p><p>Your ${companyName} Employee Self-Service Portal login has been issued/reset for team <strong>${emp.employment.department}</strong> (${emp.employment.designation}).</p><p><strong>Portal URL:</strong> <a href="${portalUrl}">${portalUrl}</a><br/><strong>Email:</strong> ${loginEmail}<br/><strong>Password:</strong> <code>${tempPassword}</code></p><p>Please sign in and you can change your password anytime from your Profile.</p>`,
     });
     await (0, audit_1.recordAuditLog)({
         actor: req.user,
