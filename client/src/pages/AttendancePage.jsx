@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { CheckSquare, Download, FileSpreadsheet, Lock, Search, Unlock, Upload, Plus, Trash2, RotateCcw } from "lucide-react";
-import { BrandedLoader, Button, Card, ConfirmModal, Input, Label, Modal, Select, StatusBadge, } from "../components/ui/primitives";
+import { CheckSquare, FileSpreadsheet, Lock, Search, Unlock, Upload, RotateCcw } from "lucide-react";
+import { BrandedLoader, Button, Card, ConfirmModal, Input, Label, Modal, Select } from "../components/ui/primitives";
 import { useToast } from "../components/providers";
 import { getCurrentMonth, getDaysInMonth, getTodayDate } from "../lib/utils";
 import { exportToExcel } from "../lib/export-excel";
@@ -46,22 +46,9 @@ export default function AttendancePage() {
     const [unlockOpen, setUnlockOpen] = useState(false);
     const [unlockTargetEmp, setUnlockTargetEmp] = useState(null);
     const [unlockReason, setUnlockReason] = useState("");
-    const [leaveEmpId, setLeaveEmpId] = useState("");
-    const [leaveType, setLeaveType] = useState("CASUAL");
-    const [fromDate, setFromDate] = useState(getTodayDate());
-    const [toDate, setToDate] = useState(getTodayDate());
-    const [leaveDays, setLeaveDays] = useState(1);
-    const [leaveReason, setLeaveReason] = useState("");
-    const [holDate, setHolDate] = useState("");
-    const [holName, setHolName] = useState("");
     const [empSearch, setEmpSearch] = useState("");
     const [deptFilter, setDeptFilter] = useState("ALL");
     const [statusFilter, setStatusFilter] = useState("ALL");
-    const [leaveSearch, setLeaveSearch] = useState("");
-    const [leaveStatusFilter, setLeaveStatusFilter] = useState("ALL");
-    const [leaveTypeFilter, setLeaveTypeFilter] = useState("ALL");
-    const [holYear, setHolYear] = useState(getTodayDate().slice(0, 4));
-    const [holSearch, setHolSearch] = useState("");
     const [confirmAction, setConfirmAction] = useState(null);
     const { data: meData } = useQuery({
         queryKey: ["auth-me"],
@@ -77,16 +64,6 @@ export default function AttendancePage() {
         queryFn: () => fetch(tab === "daily"
             ? `/api/attendance?date=${date}`
             : `/api/attendance?month=${activeMonth}`, { credentials: "include" }).then((r) => r.json()),
-    });
-    const { data: leavesData, isLoading: leavesLoading } = useQuery({
-        queryKey: ["leaves"],
-        queryFn: () => fetch("/api/leaves", { credentials: "include" }).then((r) => r.json()),
-        enabled: tab === "leaves",
-    });
-    const { data: holidaysData, isLoading: holidaysLoading } = useQuery({
-        queryKey: ["holidays", holYear],
-        queryFn: () => fetch(`/api/holidays?year=${holYear}`, { credentials: "include" }).then((r) => r.json()),
-        enabled: tab === "holidays",
     });
     const employees = attData?.employees || [];
     const records = attData?.records || [];
@@ -117,19 +94,6 @@ export default function AttendancePage() {
         }
         return true;
     }), [employees, deptFilter, tab, statusFilter, recMap, empSearch]);
-    const allLeaves = leavesData?.leaves || [];
-    const filteredLeaves = allLeaves.filter((l) => {
-        if (leaveStatusFilter !== "ALL" && l.status !== leaveStatusFilter)
-            return false;
-        if (leaveTypeFilter !== "ALL" && l.leaveType !== leaveTypeFilter)
-            return false;
-        if (leaveSearch.trim()) {
-            const q = leaveSearch.trim().toLowerCase();
-            if (!`${l.employeeId?.employeeCode || ""} ${l.employeeId?.personal?.fullName || ""} ${l.reason || ""}`.toLowerCase().includes(q))
-                return false;
-        }
-        return true;
-    });
     function exportAttendanceExcel() {
         if (tab === "daily") {
             exportToExcel(`attendance-${date}.xlsx`, `Attendance ${date}`, [
@@ -155,19 +119,6 @@ export default function AttendancePage() {
             { header: "Department", value: (e) => e.employment?.department || "" },
             ...dayCols,
         ], filteredEmployees);
-    }
-    function exportLeavesExcel() {
-        exportToExcel(`leaves-${activeMonth}.xlsx`, "Leaves", [
-            { header: "Emp ID", value: (l) => l.employeeId?.employeeCode || "" },
-            { header: "Employee Name", value: (l) => l.employeeId?.personal?.fullName || "" },
-            { header: "Department", value: (l) => l.employeeId?.employment?.department || "" },
-            { header: "Leave Type", key: "leaveType" },
-            { header: "From Date", key: "fromDate" },
-            { header: "To Date", key: "toDate" },
-            { header: "Days", key: "days" },
-            { header: "Reason", key: "reason" },
-            { header: "Status", key: "status" },
-        ], filteredLeaves);
     }
     async function markSingle(employeeId, payload) {
         const key = ["attendance", date, "daily"];
@@ -279,78 +230,24 @@ export default function AttendancePage() {
         setCsvText("");
         qc.invalidateQueries({ queryKey: ["attendance"] });
     }
-    async function applyLeave(e) {
-        e.preventDefault();
-        const res = await fetch("/api/leaves", {
-            method: "POST",
-            credentials: "include",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-                employeeId: leaveEmpId,
-                leaveType,
-                fromDate,
-                toDate,
-                days: Number(leaveDays),
-                reason: leaveReason,
-            }),
-        });
-        const d = await res.json();
-        if (!res.ok) {
-            toast(d.error || "Failed", "error");
-            return;
-        }
-        toast("Leave applied", "success");
-        setLeaveReason("");
-        qc.invalidateQueries({ queryKey: ["leaves"] });
-    }
-    async function reviewLeave(id, status) {
-        const res = await fetch(`/api/leaves/${id}`, {
-            method: "PATCH",
-            credentials: "include",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ status }),
-        });
-        if (res.ok) {
-            toast(`Leave ${status.toLowerCase()}`, "success");
-            qc.invalidateQueries({ queryKey: ["leaves"] });
-            qc.invalidateQueries({ queryKey: ["attendance"] });
-        }
-    }
-    async function addHoliday(e) {
-        e.preventDefault();
-        const res = await fetch("/api/holidays", {
-            method: "POST",
-            credentials: "include",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ date: holDate, name: holName }),
-        });
-        if (res.ok) {
-            toast("Holiday added", "success");
-            setHolDate("");
-            setHolName("");
-            qc.invalidateQueries({ queryKey: ["holidays"] });
-        }
-    }
     const daysCount = getDaysInMonth(activeMonth);
     return (<div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <div className="flex items-center gap-2">
-            <h1 className="text-2xl font-bold tracking-tight">Attendance & Leaves</h1>
+            <h1 className="text-2xl font-bold tracking-tight">Attendance</h1>
             {isLocked && (<span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300">
                 <Lock className="w-3 h-3"/> {activeMonth} Locked
               </span>)}
           </div>
           <p className="text-sm text-slate-500 dark:text-slate-400">
-            Fixed shift 09:30–18:30 · Daily attendance, monthly grid, leaves & holidays.
+            Fixed shift 09:30–18:30 · Daily attendance sheet &amp; monthly grid.
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
-          {tab === "leaves" ? (<Button variant="outline" size="sm" disabled={!filteredLeaves.length} onClick={exportLeavesExcel}>
-              <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600"/> Export Excel
-            </Button>) : (tab === "daily" || tab === "grid") && (<Button variant="outline" size="sm" disabled={!filteredEmployees.length} onClick={exportAttendanceExcel}>
-              <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600"/> Export Excel
-            </Button>)}
+          <Button variant="outline" size="sm" disabled={!filteredEmployees.length} onClick={exportAttendanceExcel}>
+            <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600"/> Export Excel
+          </Button>
           <Button variant="outline" size="sm" onClick={() => setImportOpen(true)}>
             <Upload className="w-3.5 h-3.5"/> Import CSV
           </Button>
@@ -366,8 +263,6 @@ export default function AttendancePage() {
         {[
             { id: "daily", label: "Daily Sheet" },
             { id: "grid", label: "Monthly Grid" },
-            { id: "leaves", label: "Leaves" },
-            { id: "holidays", label: "Holidays" },
         ].map((t) => (<button key={t.id} onClick={() => setTab(t.id)} className={`px-4 py-2 rounded-xl text-sm font-semibold transition-colors cursor-pointer ${tab === t.id
                 ? "bg-sky-600 text-white shadow-sm shadow-sky-600/20"
                 : "text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800/80"}`}>
@@ -378,9 +273,9 @@ export default function AttendancePage() {
       {tab === "daily" && (<div className="space-y-4">
           <Card className="p-4 space-y-3">
             <div className="flex flex-col xl:flex-row xl:items-center gap-3">
-              <div className="flex items-center gap-2.5 shrink-0">
+              <div className="flex items-center gap-2.5 shrink-0 w-full sm:w-auto">
                 <Label className="mb-0 whitespace-nowrap">Date</Label>
-                <Input type="date" value={date} onChange={(e) => setDate(e.target.value)} className="w-44 shrink-0" title="Attendance date"/>
+                <Input type="date" value={date} onChange={(e) => setDate(e.target.value)} className="flex-1 sm:w-44 shrink-0" title="Attendance date"/>
               </div>
               <div className="relative flex-1 min-w-0">
                 <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3 pointer-events-none"/>
@@ -506,11 +401,11 @@ export default function AttendancePage() {
 
       {tab === "grid" && (<div className="space-y-4">
           <Card className="p-4 flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-3">
+            <div className="flex flex-wrap items-center gap-3 w-full sm:w-auto">
               <Label className="mb-0">Month</Label>
-              <Input type="month" value={month} onChange={(e) => setMonth(e.target.value)} className="w-48 shrink-0"/>
-              <Input placeholder="Search Emp ID / Name..." value={empSearch} onChange={(e) => setEmpSearch(e.target.value)} className="w-52"/>
-              <Select value={deptFilter} onChange={(e) => setDeptFilter(e.target.value)} className="w-44">
+              <Input type="month" value={month} onChange={(e) => setMonth(e.target.value)} className="w-full sm:w-48 shrink-0"/>
+              <Input placeholder="Search Emp ID / Name..." value={empSearch} onChange={(e) => setEmpSearch(e.target.value)} className="w-full sm:w-52"/>
+              <Select value={deptFilter} onChange={(e) => setDeptFilter(e.target.value)} className="w-full sm:w-44">
                 <option value="ALL">All Departments</option>
                 {attDepartments.map((d) => (<option key={d} value={d}>{d}</option>))}
               </Select>
@@ -560,164 +455,6 @@ export default function AttendancePage() {
           </Card>
         </div>)}
 
-      {tab === "leaves" && (<div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
-          <Card className="p-6 space-y-4">
-            <div className="border-b border-slate-100 dark:border-slate-800 pb-3">
-              <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500">Apply Leave (HR)</h2>
-            </div>
-            <form onSubmit={applyLeave} className="space-y-3.5">
-              <div>
-                <Label required>Employee</Label>
-                <Select value={leaveEmpId} onChange={(e) => setLeaveEmpId(e.target.value)} required>
-                  <option value="">Select employee...</option>
-                  {employees.map((e) => (<option key={e._id} value={e._id}>{e.employeeCode} - {e.personal.fullName}</option>))}
-                </Select>
-              </div>
-              <div>
-                <Label required>Leave Type</Label>
-                <Select value={leaveType} onChange={(e) => setLeaveType(e.target.value)}>
-                  <option value="CASUAL">Casual Leave</option>
-                  <option value="SICK">Sick Leave</option>
-                  <option value="EARNED">Earned Leave</option>
-                  <option value="UNPAID">Unpaid Leave</option>
-                </Select>
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <Label required>From</Label>
-                  <Input type="date" value={fromDate} onChange={(e) => setFromDate(e.target.value)} required/>
-                </div>
-                <div>
-                  <Label required>To</Label>
-                  <Input type="date" value={toDate} onChange={(e) => setToDate(e.target.value)} required/>
-                </div>
-              </div>
-              <div>
-                <Label required>Days</Label>
-                <Input type="number" step={0.5} min={0.5} value={leaveDays} onChange={(e) => setLeaveDays(Number(e.target.value))} required/>
-              </div>
-              <div>
-                <Label required>Reason</Label>
-                <Input value={leaveReason} onChange={(e) => setLeaveReason(e.target.value)} placeholder="e.g. Medical checkup" required/>
-              </div>
-              <Button type="submit" className="w-full">Submit Leave</Button>
-            </form>
-          </Card>
-
-          <Card className="lg:col-span-2 overflow-hidden">
-            <div className="px-5 py-3.5 border-b border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
-              <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                Leave Applications ({filteredLeaves.length})
-              </h2>
-              <div className="flex flex-wrap items-center gap-2">
-                <Input placeholder="Search name/reason..." value={leaveSearch} onChange={(e) => setLeaveSearch(e.target.value)} className="w-40 h-8 py-1 text-xs"/>
-                <Select value={leaveTypeFilter} onChange={(e) => setLeaveTypeFilter(e.target.value)} className="w-32 h-8 py-1 text-xs">
-                  <option value="ALL">All Types</option>
-                  <option value="CASUAL">Casual</option>
-                  <option value="SICK">Sick</option>
-                  <option value="EARNED">Earned</option>
-                  <option value="UNPAID">Unpaid</option>
-                </Select>
-                <Select value={leaveStatusFilter} onChange={(e) => setLeaveStatusFilter(e.target.value)} className="w-32 h-8 py-1 text-xs">
-                  <option value="ALL">All Status</option>
-                  <option value="PENDING">Pending</option>
-                  <option value="APPROVED">Approved</option>
-                  <option value="REJECTED">Rejected</option>
-                </Select>
-              </div>
-            </div>
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm text-left">
-                <thead className="bg-slate-50 dark:bg-slate-800/80 text-xs uppercase text-slate-500 dark:text-slate-300 border-b border-slate-200 dark:border-slate-800">
-                  <tr>
-                    <th className="px-4 py-3">Employee</th>
-                    <th className="px-4 py-3">Type &amp; Reason</th>
-                    <th className="px-4 py-3">Dates</th>
-                    <th className="px-4 py-3">Days</th>
-                    <th className="px-4 py-3">Status</th>
-                    <th className="px-4 py-3 text-right">Action</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                  {leavesLoading ? (<tr>
-                      <td colSpan={6}><BrandedLoader label="Loading leaves..."/></td>
-                    </tr>) : filteredLeaves.length === 0 ? (<tr>
-                      <td colSpan={6} className="px-4 py-10 text-center text-slate-500">No leave applications match your filter.</td>
-                    </tr>) : (filteredLeaves.map((l) => (<tr key={l._id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/35 transition-colors">
-                        <td className="px-4 py-3.5">
-                          <div className="font-semibold text-slate-800 dark:text-slate-100">
-                            {l.employeeId?.personal?.fullName || "-"}
-                          </div>
-                          <div className="text-xs font-mono text-slate-400">
-                            {l.employeeId?.employeeCode}
-                            {l.employeeId?.employment?.department ? ` · ${l.employeeId.employment.department}` : ""}
-                          </div>
-                        </td>
-                        <td className="px-4 py-3.5">
-                          <span className="inline-block px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-[11px] font-bold text-slate-700 dark:text-slate-300">
-                            {l.leaveType}
-                          </span>
-                          {l.reason && (<p className="text-xs text-slate-500 mt-1 max-w-xs">{l.reason}</p>)}
-                        </td>
-                        <td className="px-4 py-3.5 text-xs font-mono tabular-nums whitespace-nowrap text-slate-600 dark:text-slate-300">
-                          {l.fromDate === l.toDate ? l.fromDate : `${l.fromDate} → ${l.toDate}`}
-                        </td>
-                        <td className="px-4 py-3.5 font-semibold tabular-nums">{l.days}</td>
-                        <td className="px-4 py-3.5"><StatusBadge status={l.status}/></td>
-                        <td className="px-4 py-3.5 text-right space-x-1.5 whitespace-nowrap">
-                          {l.status === "PENDING" ? (<>
-                              <Button size="sm" onClick={() => setConfirmAction({ type: "REVIEW_LEAVE", leave: l, status: "APPROVED" })}>Approve</Button>
-                              <Button size="sm" variant="danger" onClick={() => setConfirmAction({ type: "REVIEW_LEAVE", leave: l, status: "REJECTED" })}>Reject</Button>
-                            </>) : (<span className="text-xs text-slate-400">Reviewed</span>)}
-                        </td>
-                      </tr>)))}
-                </tbody>
-              </table>
-            </div>
-          </Card>
-        </div>)}
-
-      {tab === "holidays" && (<div className="grid grid-cols-1 md:grid-cols-3 gap-6 items-start">
-          <Card className="p-6 space-y-4">
-            <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500 border-b border-slate-100 dark:border-slate-800 pb-3">Add Holiday</h2>
-            <form onSubmit={addHoliday} className="space-y-3.5">
-              <div>
-                <Label required>Date</Label>
-                <Input type="date" value={holDate} onChange={(e) => setHolDate(e.target.value)} required/>
-              </div>
-              <div>
-                <Label required>Name</Label>
-                <Input value={holName} onChange={(e) => setHolName(e.target.value)} placeholder="e.g. Republic Day" required/>
-              </div>
-              <Button type="submit" className="w-full"><Plus className="w-4 h-4"/> Add Holiday</Button>
-            </form>
-          </Card>
-          <Card className="md:col-span-2 p-6">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-3 mb-2">
-              <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                Company Holidays ({(holidaysData?.holidays || []).filter((h) => !holSearch.trim() || `${h.name} ${h.date}`.toLowerCase().includes(holSearch.trim().toLowerCase())).length})
-              </h2>
-              <div className="flex items-center gap-2">
-                <Input placeholder="Search holiday..." value={holSearch} onChange={(e) => setHolSearch(e.target.value)} className="w-40 h-8 py-1 text-xs"/>
-                <Select value={holYear} onChange={(e) => setHolYear(e.target.value)} className="w-28 h-8 py-1 text-xs">
-                  {["2025", "2026", "2027"].map((y) => (<option key={y} value={y}>{y}</option>))}
-                </Select>
-              </div>
-            </div>
-            {holidaysLoading ? (<BrandedLoader label="Loading holidays..."/>) : (holidaysData?.holidays || []).filter((h) => !holSearch.trim() || `${h.name} ${h.date}`.toLowerCase().includes(holSearch.trim().toLowerCase())).length === 0 ? (<p className="py-8 text-center text-sm text-slate-500">No holidays found for {holYear}.</p>) : (<div className="divide-y divide-slate-100 dark:divide-slate-800">
-                {(holidaysData?.holidays || []).filter((h) => !holSearch.trim() || `${h.name} ${h.date}`.toLowerCase().includes(holSearch.trim().toLowerCase())).map((h) => (<div key={h._id} className="py-3 flex items-center justify-between">
-                    <div>
-                      <p className="font-semibold text-sm">{h.name}</p>
-                      <p className="text-xs font-mono text-slate-500 tabular-nums">{h.date}</p>
-                    </div>
-                    <Button size="sm" variant="ghost" onClick={() => setConfirmAction({ type: "DELETE_HOLIDAY", holiday: h })}>
-                      <Trash2 className="w-4 h-4 text-rose-500"/>
-                    </Button>
-                  </div>))}
-              </div>)}
-          </Card>
-        </div>)}
-
       <Modal open={importOpen} onClose={() => setImportOpen(false)} title="Import Attendance CSV">
         <form onSubmit={handleCsvImport} className="space-y-4">
           <textarea rows={6} value={csvText} onChange={(e) => setCsvText(e.target.value)} className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 p-3 text-xs font-mono" placeholder={"EmployeeCode,Date,Status\nEMP-0001,2026-12-10,PRESENT"} required/>
@@ -744,26 +481,12 @@ export default function AttendancePage() {
       <ConfirmModal
         open={Boolean(confirmAction)}
         onClose={() => setConfirmAction(null)}
-        title={confirmAction?.type === "MARK_ALL_PRESENT"
-            ? "Mark All Employees Present"
-            : confirmAction?.type === "LOCK_MONTH"
-                ? `Lock Attendance (${activeMonth})`
-                : confirmAction?.type === "REVIEW_LEAVE"
-                    ? `${confirmAction?.status === "APPROVED" ? "Approve" : "Reject"} Leave Request`
-                    : "Delete Holiday"}
+        title={confirmAction?.type === "MARK_ALL_PRESENT" ? "Mark All Employees Present" : `Lock Attendance (${activeMonth})`}
         message={confirmAction?.type === "MARK_ALL_PRESENT"
             ? `Mark all eligible active employees as Present for ${date}? Locked employees will be skipped.`
-            : confirmAction?.type === "LOCK_MONTH"
-                ? `Lock all attendance edits for ${activeMonth}? HR will not be able to modify ${activeMonth} attendance until unlocked by Admin.`
-                : confirmAction?.type === "REVIEW_LEAVE"
-                    ? `${confirmAction?.status === "APPROVED" ? "Approve" : "Reject"} ${confirmAction?.leave?.leaveType} leave (${confirmAction?.leave?.days} day(s)) for ${confirmAction?.leave?.employeeId?.personal?.fullName || "employee"}?`
-                    : `Remove company holiday "${confirmAction?.holiday?.name}" (${confirmAction?.holiday?.date})?`}
-        confirmLabel={confirmAction?.type === "DELETE_HOLIDAY"
-            ? "Delete Holiday"
-            : confirmAction?.type === "REVIEW_LEAVE" && confirmAction?.status === "REJECTED"
-                ? "Reject Leave"
-                : "Confirm"}
-        variant={confirmAction?.type === "DELETE_HOLIDAY" || (confirmAction?.type === "REVIEW_LEAVE" && confirmAction?.status === "REJECTED") ? "danger" : "primary"}
+            : `Lock all attendance edits for ${activeMonth}? HR will not be able to modify ${activeMonth} attendance until unlocked by Admin.`}
+        confirmLabel="Confirm"
+        variant="primary"
         onConfirm={async () => {
             const act = confirmAction;
             setConfirmAction(null);
@@ -772,14 +495,6 @@ export default function AttendancePage() {
             }
             else if (act?.type === "LOCK_MONTH") {
                 await toggleLock(true);
-            }
-            else if (act?.type === "REVIEW_LEAVE" && act.leave) {
-                await reviewLeave(act.leave._id, act.status);
-            }
-            else if (act?.type === "DELETE_HOLIDAY" && act.holiday) {
-                await fetch(`/api/holidays/${act.holiday._id}`, { method: "DELETE", credentials: "include" });
-                toast("Holiday removed", "info");
-                qc.invalidateQueries({ queryKey: ["holidays"] });
             }
         }}
       />

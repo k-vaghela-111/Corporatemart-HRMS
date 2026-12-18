@@ -9,7 +9,6 @@ export default function PayrollPage() {
     const qc = useQueryClient();
     const { toast } = useToast();
     const [month, setMonth] = useState(getCurrentMonth());
-    const [selectedRunId, setSelectedRunId] = useState("");
     const [calculating, setCalculating] = useState(false);
     const [sending, setSending] = useState(false);
     const [confirmSend, setConfirmSend] = useState(false);
@@ -33,9 +32,7 @@ export default function PayrollPage() {
         queryFn: () => fetch("/api/payroll", { credentials: "include" }).then((r) => r.json()),
     });
     const monthRuns = (runsData?.runs || []).filter((r) => r.month === month);
-    const activeRunMeta = (selectedRunId && monthRuns.find((r) => r._id === selectedRunId))
-        || monthRuns.find((r) => r.status === "HR_DRAFT")
-        || monthRuns[0];
+    const activeRunMeta = monthRuns.find((r) => r.status === "HR_DRAFT") || monthRuns[0];
     const { data: runDetail, isLoading: detailLoading } = useQuery({
         queryKey: ["payroll-run", activeRunMeta?._id],
         queryFn: () => fetch(`/api/payroll/${activeRunMeta._id}`, { credentials: "include" }).then((r) => r.json()),
@@ -279,24 +276,17 @@ export default function PayrollPage() {
         </div>
         <div className="flex flex-wrap items-center gap-2 shrink-0">
           <Input type="month" value={month} onChange={(e) => {
-                setMonth(e.target.value);
-                setSelectedRunId("");
-                clearFilters();
-            }} className="w-44 shrink-0"/>
-          {monthRuns.length > 1 && (<Select value={activeRunMeta?._id || ""} onChange={(e) => {
-                setSelectedRunId(e.target.value);
-                clearFilters();
-            }} className="w-52 shrink-0">
-              {monthRuns.map((r, idx) => (<option key={r._id} value={r._id}>
-                  Batch #{monthRuns.length - idx} · {r.status.replace(/_/g, " ")} ({r.employeeCount})
-                </option>))}
-            </Select>)}
+                if (e.target.value) {
+                    setMonth(e.target.value);
+                    clearFilters();
+                }
+            }} className="w-full sm:w-44 shrink-0"/>
           {filteredItems.length > 0 && (<Button variant="outline" onClick={exportPayrollExcel} className="whitespace-nowrap">
               <FileSpreadsheet className="w-4 h-4 text-emerald-600"/> Export Excel
             </Button>)}
-          {(isDraft || !monthRuns.some((r) => r.status === "HR_DRAFT")) && (<Button onClick={() => isDraft && run ? setConfirmAction({ type: "RECALCULATE" }) : handleCalculate()} disabled={calculating} className="whitespace-nowrap">
+          {isDraft && (<Button onClick={() => run ? setConfirmAction({ type: "RECALCULATE" }) : handleCalculate()} disabled={calculating} className="whitespace-nowrap">
               <Calculator className="w-4 h-4"/>
-              {calculating ? "Calculating..." : !run ? "Calculate Payroll" : isDraft ? "Calculate Payroll" : "Calculate New Joiners"}
+              {calculating ? "Calculating..." : "Calculate Payroll"}
             </Button>)}
           {run && run.status === "HR_DRAFT" && items.length > 0 && (<Button className="bg-emerald-600 hover:bg-emerald-700 whitespace-nowrap shadow-sm shadow-emerald-600/20" onClick={() => setConfirmSend(true)}>
               <Send className="w-4 h-4"/> Send to Accounts

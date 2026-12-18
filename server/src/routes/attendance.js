@@ -637,10 +637,13 @@ exports.leavesRouter.get("/", (0, auth_1.requireRole)(["ADMIN", "HR", "EMPLOYEE"
     }
     res.json({ leaves, leaveBalances });
 });
-exports.leavesRouter.post("/", (0, auth_1.requireRole)(["ADMIN", "HR", "EMPLOYEE"]), async (req, res) => {
+exports.leavesRouter.post("/", (0, auth_1.requireRole)(["EMPLOYEE"]), async (req, res) => {
+    if (!req.user.employeeId) {
+        res.status(400).json({ error: "Employee profile not linked" });
+        return;
+    }
     const parsed = zod_1.z
         .object({
-        employeeId: zod_1.z.string().optional(),
         leaveType: zod_1.z.enum(["CASUAL", "SICK", "EARNED", "UNPAID"]),
         fromDate: zod_1.z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
         toDate: zod_1.z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
@@ -656,45 +659,33 @@ exports.leavesRouter.post("/", (0, auth_1.requireRole)(["ADMIN", "HR", "EMPLOYEE
         res.status(400).json({ error: "To date cannot be before From date" });
         return;
     }
-    const targetEmpId = req.user.role === "EMPLOYEE"
-        ? req.user.employeeId
-        : parsed.data.employeeId;
-    if (!targetEmpId) {
-        res.status(400).json({ error: "Employee is required" });
-        return;
-    }
     await (0, db_1.connectDB)();
     const created = await Leave_1.Leave.create({
-        employeeId: targetEmpId,
+        employeeId: req.user.employeeId,
         leaveType: parsed.data.leaveType,
         fromDate: parsed.data.fromDate,
         toDate: parsed.data.toDate,
         days: parsed.data.days,
         reason: parsed.data.reason,
         status: "PENDING",
+        hrApproval: { approved: false },
+        adminApproval: { approved: false },
+        approvedMarkAs: parsed.data.leaveType === "UNPAID" ? "UNPAID_LEAVE" : "PAID_LEAVE",
     });
-    if (req.user.role === "EMPLOYEE") {
-        await (0, notify_1.createNotification)({
-            targetRole: "HR",
-            title: "Advance Leave Request",
-            message: `${req.user.name} requested ${parsed.data.leaveType} leave (${parsed.data.fromDate} to ${parsed.data.toDate}, ${parsed.data.days} day(s)).`,
-            type: "INFO",
-            link: "/attendance",
-        });
-        await (0, notify_1.createNotification)({
-            targetRole: "ADMIN",
-            title: "Advance Leave Request",
-            message: `${req.user.name} requested ${parsed.data.leaveType} leave (${parsed.data.fromDate} to ${parsed.data.toDate}, ${parsed.data.days} day(s)).`,
-            type: "INFO",
-            link: "/attendance",
-        });
-    }
+    await (0, notify_1.createNotification)({
+        targetRole: "HR",
+        title: "New Leave Request",
+        message: `${req.user.name} requested ${parsed.data.leaveType} leave (${parsed.data.fromDate} to ${parsed.data.toDate}, ${parsed.data.days} day(s)).`,
+        type: "INFO",
+        link: "/leave-requests",
+    });
     res.status(201).json({ leave: created });
 });
 exports.leavesRouter.patch("/:id", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req, res) => {
     const parsed = zod_1.z
         .object({
         status: zod_1.z.enum(["APPROVED", "REJECTED"]),
+        markAs: zod_1.z.enum(["PAID_LEAVE", "UNPAID_LEAVE"]).optional(),
         remarks: zod_1.z.string().optional(),
     })
         .safeParse(req.body);
@@ -708,47 +699,88 @@ exports.leavesRouter.patch("/:id", (0, auth_1.requireRole)(["ADMIN", "HR"]), asy
         res.status(400).json({ error: "Leave not found or already processed" });
         return;
     }
-    leave.status = parsed.data.status;
-    leave.remarks = parsed.data.remarks || "";
+    const targetEmp = await Employee_1.Employee.findById(leave.employeeId).select("personal.fullName personal.email").lean();
+    const empName = targetEmp?.personal?.fullName || "Employee";
+    if (parsed.data.status === "REJECTED") {
+        leave.status = "REJECTED";
+        leave.remarks = parsed.data.remarks || "";
+        leave.reviewedBy = req.user.userId;
+        leave.reviewedAt = new Date();
+        await leave.save();
+        await (0, audit_1.recordAuditLog)({
+            actor: req.user,
+            action: "LEAVE_REJECTED",
+            entityType: "Leave",
+            entityId: String(leave._id),
+            details: { employeeName: empName, role: req.user.role, remarks: leave.remarks },
+        });
+        if (targetEmp?.personal?.email) {
+            await mail_1.mailService.send({
+                to: targetEmp.personal.email,
+                subject: `Leave Request Rejected: ${leave.fromDate} to ${leave.toDate}`,
+                html: `<p>Dear <strong>${empName}</strong>,</p><p>Your <strong>${leave.leaveType}</strong> leave request (${leave.fromDate} to ${leave.toDate}, ${leave.days} day(s)) was <strong>REJECTED</strong> by ${req.user.role}.</p>${leave.remarks ? `<p><strong>Remarks:</strong> ${leave.remarks}</p>` : ""}`,
+            }).catch(() => null);
+        }
+        res.json({ leave });
+        return;
+    }
+    const selectedMarkAs = parsed.data.markAs || leave.approvedMarkAs || (leave.leaveType === "UNPAID" ? "UNPAID_LEAVE" : "PAID_LEAVE");
+    leave.hrApproval = {
+        approved: true,
+        by: req.user.userId,
+        byName: req.user.name || req.user.role,
+        at: new Date(),
+        markAs: selectedMarkAs,
+        remarks: parsed.data.remarks || "",
+    };
+    leave.approvedMarkAs = selectedMarkAs;
+    leave.status = "APPROVED";
     leave.reviewedBy = req.user.userId;
     leave.reviewedAt = new Date();
+    if (parsed.data.remarks) {
+        leave.remarks = parsed.data.remarks;
+    }
     await leave.save();
-    if (parsed.data.status === "APPROVED") {
-        const emp = await Employee_1.Employee.findById(leave.employeeId);
-        if (emp && leave.leaveType !== "UNPAID") {
-            const key = leave.leaveType === "CASUAL"
-                ? "casual"
-                : leave.leaveType === "SICK"
-                    ? "sick"
-                    : "earned";
-            emp.leaveBalances[key] = Math.max(0, (emp.leaveBalances[key] || 0) - leave.days);
-            await emp.save();
-        }
-        const attStatus = leave.leaveType === "UNPAID" ? "UNPAID_LEAVE" : "PAID_LEAVE";
-        const start = new Date(leave.fromDate + "T00:00:00Z");
-        const end = new Date(leave.toDate + "T00:00:00Z");
-        for (let d = new Date(start); d <= end; d.setUTCDate(d.getUTCDate() + 1)) {
-            const dateStr = d.toISOString().slice(0, 10);
-            const month = dateStr.slice(0, 7);
-            const locked = await Attendance_1.AttendanceLock.findOne({ month, isLocked: true }).lean();
-            if (!locked) {
-                await Attendance_1.Attendance.findOneAndUpdate({ employeeId: leave.employeeId, date: dateStr }, {
-                    $set: {
-                        month,
-                        status: leave.days === 0.5 ? "HALF_DAY" : attStatus,
-                        remarks: `Leave (${leave.leaveType})`,
-                        updatedBy: req.user.userId,
-                    },
-                }, { upsert: true });
-            }
+    const emp = await Employee_1.Employee.findById(leave.employeeId);
+    if (emp && selectedMarkAs === "PAID_LEAVE" && leave.leaveType !== "UNPAID") {
+        const key = leave.leaveType === "CASUAL"
+            ? "casual"
+            : leave.leaveType === "SICK"
+                ? "sick"
+                : "earned";
+        emp.leaveBalances[key] = Math.max(0, (emp.leaveBalances[key] || 0) - leave.days);
+        await emp.save();
+    }
+    const attStatus = leave.days === 0.5 ? "HALF_DAY" : selectedMarkAs;
+    const start = new Date(leave.fromDate + "T00:00:00Z");
+    const end = new Date(leave.toDate + "T00:00:00Z");
+    for (let d = new Date(start); d <= end; d.setUTCDate(d.getUTCDate() + 1)) {
+        const dateStr = d.toISOString().slice(0, 10);
+        const month = dateStr.slice(0, 7);
+        const locked = await Attendance_1.AttendanceLock.findOne({ month, isLocked: true }).lean();
+        if (!locked) {
+            await Attendance_1.Attendance.findOneAndUpdate({ employeeId: leave.employeeId, date: dateStr }, {
+                $set: {
+                    month,
+                    status: attStatus,
+                    remarks: `Leave (${leave.leaveType} · Approved)`,
+                    updatedBy: req.user.userId,
+                },
+            }, { upsert: true });
         }
     }
-    const targetEmp = await Employee_1.Employee.findById(leave.employeeId).select("personal.fullName personal.email").lean();
+    await (0, audit_1.recordAuditLog)({
+        actor: req.user,
+        action: "LEAVE_APPROVED",
+        entityType: "Leave",
+        entityId: String(leave._id),
+        details: { employeeName: empName, markAs: attStatus, fromDate: leave.fromDate, toDate: leave.toDate },
+    });
     if (targetEmp?.personal?.email) {
         await mail_1.mailService.send({
             to: targetEmp.personal.email,
-            subject: `Leave Request ${parsed.data.status}: ${leave.fromDate} to ${leave.toDate}`,
-            html: `<p>Dear <strong>${targetEmp.personal.fullName}</strong>,</p><p>Your <strong>${leave.leaveType}</strong> leave request (${leave.fromDate} to ${leave.toDate}, ${leave.days} day(s)) has been <strong>${parsed.data.status}</strong> by HR.</p>`,
+            subject: `Leave Request Approved: ${leave.fromDate} to ${leave.toDate}`,
+            html: `<p>Dear <strong>${empName}</strong>,</p><p>Your <strong>${leave.leaveType}</strong> leave request (${leave.fromDate} to ${leave.toDate}, ${leave.days} day(s)) has been <strong>APPROVED</strong> by HR and marked as <strong>${attStatus === "PAID_LEAVE" ? "Paid Leave" : attStatus === "HALF_DAY" ? "Half Day" : "Leave (Unpaid)"}</strong>.</p>`,
         }).catch(() => null);
     }
     res.json({ leave });

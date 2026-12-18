@@ -2,7 +2,7 @@ import React, { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Lock, Mail, ArrowRight } from "lucide-react";
-import { Button, Card, Input, Label, Modal } from "../components/ui/primitives";
+import { Button, Card, Input, Label, Modal, PasswordInput } from "../components/ui/primitives";
 import { useToast } from "../components/providers";
 const DEMO_LOGINS = [
     { label: "Admin", email: "admin@demo.com", pass: "Admin@123" },
@@ -124,8 +124,8 @@ export default function LoginPage() {
                 </button>
               </div>
               <div className="relative">
-                <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-2.5"/>
-                <Input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="••••••••" className="pl-9" required/>
+                <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-3 z-10 pointer-events-none"/>
+                <PasswordInput value={password} onChange={(e) => setPassword(e.target.value)} placeholder="••••••••" className="pl-9" required/>
               </div>
             </div>
 

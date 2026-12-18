@@ -23,6 +23,11 @@ const BdmAttendanceReportPage = lazy(() => import("./pages/BdmAttendanceReportPa
 const EmployeeLeavesPage = lazy(() => import("./pages/EmployeeLeavesPage"));
 const EmployeeHolidaysPage = lazy(() => import("./pages/EmployeeHolidaysPage"));
 const EmployeeSlipsPage = lazy(() => import("./pages/EmployeeSlipsPage"));
+const AnnouncementsPage = lazy(() => import("./pages/AnnouncementsPage"));
+const LeadsPage = lazy(() => import("./pages/LeadsPage"));
+const LeaveRequestsPage = lazy(() => import("./pages/LeaveRequestsPage"));
+const HolidaysPage = lazy(() => import("./pages/HolidaysPage"));
+const ProfilePage = lazy(() => import("./pages/ProfilePage"));
 
 const ALL_ROLES = ["ADMIN", "HR", "ACCOUNTS", "EMPLOYEE"];
 function defaultHomeForRole(role) {
@@ -87,6 +92,9 @@ export default function App() {
               <Route path="/onboarding" element={<ProtectedRoute allowedRoles={["ADMIN", "HR"]}>
                     <OnboardingQueuePage />
                   </ProtectedRoute>}/>
+              <Route path="/leads" element={<ProtectedRoute allowedRoles={["ADMIN", "HR"]}>
+                    <LeadsPage />
+                  </ProtectedRoute>}/>
               <Route path="/onboarding/:id" element={<ProtectedRoute allowedRoles={["ADMIN", "HR"]}>
                     <OnboardingDetailPage />
                   </ProtectedRoute>}/>
@@ -98,6 +106,12 @@ export default function App() {
                   </ProtectedRoute>}/>
               <Route path="/attendance" element={<ProtectedRoute allowedRoles={["ADMIN", "HR"]}>
                     <AttendancePage />
+                  </ProtectedRoute>}/>
+              <Route path="/leave-requests" element={<ProtectedRoute allowedRoles={["HR"]}>
+                    <LeaveRequestsPage />
+                  </ProtectedRoute>}/>
+              <Route path="/holidays" element={<ProtectedRoute allowedRoles={["ADMIN", "HR"]}>
+                    <HolidaysPage />
                   </ProtectedRoute>}/>
               <Route path="/bdm-report" element={<ProtectedRoute allowedRoles={["ADMIN"]}>
                     <BdmAttendanceReportPage />
@@ -128,6 +142,12 @@ export default function App() {
                   </ProtectedRoute>}/>
               <Route path="/settings" element={<ProtectedRoute allowedRoles={["ADMIN"]}>
                     <SettingsPage />
+                  </ProtectedRoute>}/>
+              <Route path="/announcements" element={<ProtectedRoute allowedRoles={ALL_ROLES}>
+                    <AnnouncementsPage />
+                  </ProtectedRoute>}/>
+              <Route path="/profile" element={<ProtectedRoute allowedRoles={ALL_ROLES}>
+                    <ProfilePage />
                   </ProtectedRoute>}/>
             </Route>
           </Routes>

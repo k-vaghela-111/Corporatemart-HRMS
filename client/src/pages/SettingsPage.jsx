@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Save, UserPlus, Building2, Users } from "lucide-react";
 import { BrandedLoader, Button, Card, ConfirmModal, Input, Label, Modal, Select, StatusBadge, } from "../components/ui/primitives";
+import { Pagination } from "../components/ui/pagination";
 import { FileUpload } from "../components/ui/file-upload";
 import { useToast } from "../components/providers";
 
@@ -36,6 +37,28 @@ export default function SettingsPage() {
     const [userSearch, setUserSearch] = useState("");
     const [userRoleFilter, setUserRoleFilter] = useState("ALL");
     const [userStatusFilter, setUserStatusFilter] = useState("ALL");
+    const [userPage, setUserPage] = useState(1);
+    const USER_PAGE_SIZE = 5;
+    useEffect(() => {
+        setUserPage(1);
+    }, [userSearch, userRoleFilter, userStatusFilter]);
+    const filteredUsers = (usersData?.users || []).filter((u) => {
+        if (userRoleFilter !== "ALL" && u.role !== userRoleFilter)
+            return false;
+        if (userStatusFilter === "ACTIVE" && !u.isActive)
+            return false;
+        if (userStatusFilter === "INACTIVE" && u.isActive)
+            return false;
+        if (userSearch.trim()) {
+            const q = userSearch.trim().toLowerCase();
+            if (!`${u.name} ${u.email}`.toLowerCase().includes(q))
+                return false;
+        }
+        return true;
+    });
+    const userTotalPages = Math.max(1, Math.ceil(filteredUsers.length / USER_PAGE_SIZE));
+    const safeUserPage = Math.min(userPage, userTotalPages);
+    const paginatedUsers = filteredUsers.slice((safeUserPage - 1) * USER_PAGE_SIZE, safeUserPage * USER_PAGE_SIZE);
     const [confirmAction, setConfirmAction] = useState(null);
 
     useEffect(() => {
@@ -110,17 +133,20 @@ export default function SettingsPage() {
         }
     }
 
-    async function toggleUser(id, isActive) {
+    async function removeUser(id) {
         const res = await fetch(`/api/users/${id}`, {
-            method: "PATCH",
+            method: "DELETE",
             credentials: "include",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ isActive }),
         });
-        if (res.ok) {
-            toast(`User ${isActive ? "enabled" : "disabled"}`, "success");
-            qc.invalidateQueries({ queryKey: ["users"] });
+        const d = await res.json().catch(() => ({}));
+        if (!res.ok) {
+            toast(d.error || "Failed to remove user", "error");
+            return;
         }
+        toast("Removed from company successfully", "success");
+        qc.invalidateQueries({ queryKey: ["users"] });
+        qc.invalidateQueries({ queryKey: ["employees"] });
+        qc.invalidateQueries({ queryKey: ["dashboard"] });
     }
 
     async function saveUserEdit(e) {
@@ -212,14 +238,14 @@ export default function SettingsPage() {
             </div>
 
             <div className="flex flex-wrap gap-2">
-              <Input placeholder="Search name or email..." value={userSearch} onChange={(e) => setUserSearch(e.target.value)} className="flex-1 min-w-44 py-1.5 text-xs"/>
-              <Select value={userRoleFilter} onChange={(e) => setUserRoleFilter(e.target.value)} className="w-36 py-1.5 text-xs">
+              <Input placeholder="Search name or email..." value={userSearch} onChange={(e) => setUserSearch(e.target.value)} className="flex-1 min-w-0 w-full sm:min-w-44 py-1.5 text-xs"/>
+              <Select value={userRoleFilter} onChange={(e) => setUserRoleFilter(e.target.value)} className="w-full sm:w-36 py-1.5 text-xs">
                 <option value="ALL">All Roles</option>
                 <option value="ADMIN">Admin</option>
                 <option value="HR">HR</option>
                 <option value="ACCOUNTS">Accounts</option>
               </Select>
-              <Select value={userStatusFilter} onChange={(e) => setUserStatusFilter(e.target.value)} className="w-36 py-1.5 text-xs">
+              <Select value={userStatusFilter} onChange={(e) => setUserStatusFilter(e.target.value)} className="w-full sm:w-36 py-1.5 text-xs">
                 <option value="ALL">All Status</option>
                 <option value="ACTIVE">Active</option>
                 <option value="INACTIVE">Disabled</option>
@@ -238,20 +264,7 @@ export default function SettingsPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                  {(usersData?.users || []).filter((u) => {
-                    if (userRoleFilter !== "ALL" && u.role !== userRoleFilter)
-                        return false;
-                    if (userStatusFilter === "ACTIVE" && !u.isActive)
-                        return false;
-                    if (userStatusFilter === "INACTIVE" && u.isActive)
-                        return false;
-                    if (userSearch.trim()) {
-                        const q = userSearch.trim().toLowerCase();
-                        if (!`${u.name} ${u.email}`.toLowerCase().includes(q))
-                            return false;
-                    }
-                    return true;
-                }).map((u) => (
+                  {paginatedUsers.map((u) => (
                     <tr key={u._id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/35 transition-colors">
                       <td className="py-3 pr-3 font-medium">
                         <div>{u.name}</div>
@@ -272,8 +285,8 @@ export default function SettingsPage() {
                     }}>
                           DOB / Phone
                         </Button>
-                        <Button size="sm" variant="outline" onClick={() => setConfirmAction({ type: "TOGGLE_USER", user: u })}>
-                          {u.isActive ? "Disable" : "Enable"}
+                        <Button size="sm" variant="danger" onClick={() => setConfirmAction({ type: "REMOVE_USER", user: u })}>
+                          Remove
                         </Button>
                       </td>
                     </tr>
@@ -281,6 +294,7 @@ export default function SettingsPage() {
                 </tbody>
               </table>
             </div>
+            <Pagination page={safeUserPage} totalItems={filteredUsers.length} pageSize={USER_PAGE_SIZE} onPageChange={setUserPage}/>
           </Card>
         </div>
 
@@ -349,21 +363,21 @@ export default function SettingsPage() {
           onClose={() => setConfirmAction(null)}
           title={confirmAction?.type === "SAVE_SETTINGS"
               ? "Save Company Settings"
-              : `${confirmAction?.user?.isActive ? "Disable" : "Enable"} Staff User`}
+              : "Remove from Company"}
           message={confirmAction?.type === "SAVE_SETTINGS"
               ? "Update company name, address, HR email, and logo across the portal and generated salary slips?"
-              : `Are you sure you want to ${confirmAction?.user?.isActive ? "disable" : "enable"} portal access for ${confirmAction?.user?.name} (${confirmAction?.user?.role})?`}
-          confirmLabel={confirmAction?.type === "SAVE_SETTINGS" ? "Save Settings" : (confirmAction?.user?.isActive ? "Disable User" : "Enable User")}
-          variant={confirmAction?.type === "TOGGLE_USER" && confirmAction?.user?.isActive ? "danger" : "primary"}
+              : `Are you sure you want to remove ${confirmAction?.user?.name} (${confirmAction?.user?.role}) from the company? Their portal access will be revoked and any linked employee record will be removed from the active directory.`}
+          confirmLabel={confirmAction?.type === "SAVE_SETTINGS" ? "Save Settings" : "Remove"}
+          variant={confirmAction?.type === "REMOVE_USER" ? "danger" : "primary"}
           loading={saving}
           onConfirm={async () => {
               if (confirmAction?.type === "SAVE_SETTINGS") {
                   await executeSaveSettings();
               }
-              else if (confirmAction?.type === "TOGGLE_USER" && confirmAction.user) {
+              else if (confirmAction?.type === "REMOVE_USER" && confirmAction.user) {
                   const target = confirmAction.user;
                   setConfirmAction(null);
-                  await toggleUser(target._id, !target.isActive);
+                  await removeUser(target._id);
               }
           }}
         />

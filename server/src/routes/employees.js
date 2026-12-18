@@ -180,6 +180,7 @@ router.post("/:id/portal-login", (0, auth_1.requireRole)(["ADMIN", "HR"]), async
             $set: {
                 email: loginEmail,
                 passwordHash,
+                passwordEnc: (0, crypto_2.encryptField)(tempPassword),
                 name: emp.personal.fullName,
                 role: "EMPLOYEE",
                 employeeId: emp._id,

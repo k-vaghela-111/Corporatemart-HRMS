@@ -58,16 +58,36 @@ async function sendBirthdayWishToRecipient({ fullName, email, phone, userId, sub
     }
 }
 
+async function sendTeamBirthdayAnnouncement(birthdayPerson, otherEmails, companyName = "CorporateMart") {
+    if (!otherEmails.length)
+        return;
+    const subject = `Today is ${birthdayPerson.fullName}'s Birthday! - ${companyName}`;
+    const html = `
+      <div style="font-family:Segoe UI,Arial,sans-serif;max-width:560px;margin:0 auto;color:#0f172a;line-height:1.6;">
+        <div style="background:linear-gradient(135deg,#0284c7,#6366f1,#ec4899);color:#ffffff;padding:22px;border-radius:14px 14px 0 0;text-align:center;">
+          <h2 style="margin:0;font-size:21px;">Team Birthday Celebration!</h2>
+          <p style="margin:6px 0 0 0;font-size:13px;opacity:0.95;">${companyName}</p>
+        </div>
+        <div style="background:#ffffff;border:1px solid #e2e8f0;border-top:none;padding:22px;border-radius:0 0 14px 14px;">
+          <p>Hello Team,</p>
+          <p>Today is <strong>${birthdayPerson.fullName}</strong>${birthdayPerson.subtitle ? ` (${birthdayPerson.subtitle})` : ""}&apos;s birthday!</p>
+          <p>Please join us in wishing <strong>${birthdayPerson.fullName}</strong> a very Happy Birthday and a wonderful year ahead.</p>
+          <p style="margin-top:16px;font-size:12px;color:#64748b;">Warm regards,<br/><strong>Team ${companyName}</strong></p>
+        </div>
+      </div>`;
+    await Promise.allSettled(
+        otherEmails.map((to) => mail_1.mailService.send({ to, subject, html }).catch(() => null))
+    );
+}
+
 /**
- * Runs at/after 9:00 AM IST daily to wish any Employee, Admin, HR, or Accounts user
- * whose DOB matches today's IST MM-DD (once per year, directly to the birthday person only).
+ * Runs on the birthday date (IST MM-DD) once per year to:
+ * 1) Send a personal birthday wish Email + WhatsApp to the birthday person (Employee/Admin/HR/Accounts).
+ * 2) Email all other active employees so everyone knows today is this person's birthday.
  */
 async function processBirthdayWishes(options = {}) {
     const ist = options.now ? (0, utils_1.getISTDateTime)(options.now) : (0, utils_1.getISTDateTime)();
     const targetDate = options.forceDate || ist.dateStr;
-    if (!options.ignoreTime && ist.hour < 9) {
-        return { triggered: false, reason: "Before 09:00 AM IST", date: targetDate };
-    }
     const nowMs = Date.now();
     if (!options.force && lastBirthdayCheckDate === targetDate && nowMs - lastBirthdayCheckAt < 300_000) {
         return { triggered: false, reason: "Recently checked", date: targetDate };
@@ -77,7 +97,7 @@ async function processBirthdayWishes(options = {}) {
     const currentYear = Number(targetDate.slice(0, 4));
     const mmdd = targetDate.slice(5, 10);
 
-    const [settings, birthdayEmps, birthdayStaff] = await Promise.all([
+    const [settings, birthdayEmps, birthdayStaff, allActiveEmployees] = await Promise.all([
         Settings_1.Settings.findOne({ key: "default" }).select("companyName").lean(),
         Employee_1.Employee.find({
             deletedAt: null,
@@ -92,13 +112,31 @@ async function processBirthdayWishes(options = {}) {
             dob: { $regex: `-${mmdd}$` },
             birthdayWishSentYear: { $ne: currentYear },
         }).lean(),
+        Employee_1.Employee.find({
+            deletedAt: null,
+            status: "ACTIVE",
+            "personal.email": { $ne: "" },
+        })
+            .select("personal.email")
+            .lean(),
     ]);
 
     const companyName = settings?.companyName || "CorporateMart";
+    const allEmpEmails = Array.from(
+        new Set(allActiveEmployees.map((e) => String(e.personal?.email || "").toLowerCase().trim()).filter(Boolean))
+    );
     let sentCount = 0;
 
     for (const emp of birthdayEmps) {
         try {
+            const claimed = await Employee_1.Employee.findOneAndUpdate(
+                { _id: emp._id, birthdayWishSentYear: { $ne: currentYear } },
+                { $set: { birthdayWishSentYear: currentYear } },
+                { new: true }
+            ).lean();
+            if (!claimed)
+                continue;
+
             const empUser = await User_1.User.findOne({
                 employeeId: emp._id,
                 role: "EMPLOYEE",
@@ -106,16 +144,23 @@ async function processBirthdayWishes(options = {}) {
                 deletedAt: null,
             }).select("_id").lean();
 
+            const subtitle = [emp.employment?.designation, emp.employment?.department].filter(Boolean).join(" · ") || emp.employeeCode;
             await sendBirthdayWishToRecipient({
                 fullName: emp.personal?.fullName || "Team Member",
                 email: emp.personal?.email,
                 phone: emp.personal?.phone,
                 userId: empUser?._id,
-                subtitle: `${emp.employeeCode} · ${emp.employment?.department || ""}`,
+                subtitle,
                 link: "/employee",
             }, companyName);
 
-            await Employee_1.Employee.updateOne({ _id: emp._id }, { $set: { birthdayWishSentYear: currentYear } });
+            const selfEmail = String(emp.personal?.email || "").toLowerCase().trim();
+            const teamEmails = allEmpEmails.filter((em) => em !== selfEmail);
+            await sendTeamBirthdayAnnouncement({
+                fullName: emp.personal?.fullName || "Team Member",
+                subtitle,
+            }, teamEmails, companyName);
+
             sentCount++;
         }
         catch (err) {
@@ -125,6 +170,14 @@ async function processBirthdayWishes(options = {}) {
 
     for (const staff of birthdayStaff) {
         try {
+            const claimed = await User_1.User.findOneAndUpdate(
+                { _id: staff._id, birthdayWishSentYear: { $ne: currentYear } },
+                { $set: { birthdayWishSentYear: currentYear } },
+                { new: true }
+            ).lean();
+            if (!claimed)
+                continue;
+
             await sendBirthdayWishToRecipient({
                 fullName: staff.name,
                 email: staff.email,
@@ -134,7 +187,13 @@ async function processBirthdayWishes(options = {}) {
                 link: "/dashboard",
             }, companyName);
 
-            await User_1.User.updateOne({ _id: staff._id }, { $set: { birthdayWishSentYear: currentYear } });
+            const selfEmail = String(staff.email || "").toLowerCase().trim();
+            const teamEmails = allEmpEmails.filter((em) => em !== selfEmail);
+            await sendTeamBirthdayAnnouncement({
+                fullName: staff.name,
+                subtitle: staff.role,
+            }, teamEmails, companyName);
+
             sentCount++;
         }
         catch (err) {

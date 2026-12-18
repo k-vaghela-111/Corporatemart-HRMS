@@ -1,0 +1,121 @@
+import React, { useEffect, useMemo, useState } from "react";
+import { Card } from "./ui/primitives";
+import { Pagination } from "./ui/pagination";
+import { getDaysInMonth } from "../lib/utils";
+
+export const ATTENDANCE_STATUS_LABELS = {
+    PRESENT: "Present",
+    WFH: "WFH (Work From Home)",
+    HALF_DAY: "Half Day",
+    PAID_LEAVE: "Paid Leave",
+    UNPAID_LEAVE: "Unpaid Leave",
+    ABSENT: "Absent",
+    WEEKLY_OFF: "Weekly Off",
+    HOLIDAY: "Holiday",
+};
+
+export const ATTENDANCE_SHORT_CODE = {
+    PRESENT: { code: "P", cls: "bg-emerald-100 text-emerald-800 dark:bg-emerald-900/50 dark:text-emerald-300" },
+    WFH: { code: "W", cls: "bg-sky-100 text-sky-800 dark:bg-sky-900/50 dark:text-sky-300" },
+    HALF_DAY: { code: "HD", cls: "bg-amber-100 text-amber-800 dark:bg-amber-900/50 dark:text-amber-300" },
+    PAID_LEAVE: { code: "PL", cls: "bg-indigo-100 text-indigo-800 dark:bg-indigo-900/50 dark:text-indigo-300" },
+    UNPAID_LEAVE: { code: "UL", cls: "bg-orange-100 text-orange-800 dark:bg-orange-900/50 dark:text-orange-300" },
+    ABSENT: { code: "A", cls: "bg-rose-100 text-rose-800 dark:bg-rose-900/50 dark:text-rose-300" },
+    WEEKLY_OFF: { code: "WO", cls: "bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400" },
+    HOLIDAY: { code: "H", cls: "bg-purple-100 text-purple-800 dark:bg-purple-900/50 dark:text-purple-300" },
+};
+
+export function MonthlyAttendanceGrid({ month, employees = [], records = [], title = "Monthly Attendance Grid", emptyText = "No attendance records found for this filter.", pageSize = 10 }) {
+    const [page, setPage] = useState(1);
+    useEffect(() => {
+        setPage(1);
+    }, [month, employees.length]);
+    const daysCount = getDaysInMonth(month);
+    const totalPages = Math.max(1, Math.ceil(employees.length / pageSize));
+    const safePage = Math.min(page, totalPages);
+    const visibleEmployees = pageSize > 0
+        ? employees.slice((safePage - 1) * pageSize, safePage * pageSize)
+        : employees;
+    const recMap = useMemo(() => {
+        const m = new Map();
+        for (const r of records) {
+            m.set(`${String(r.employeeId)}:${r.date}`, r);
+        }
+        return m;
+    }, [records]);
+
+    return (
+      <Card className="overflow-hidden">
+        <div className="p-4 border-b border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-sm font-bold text-slate-800 dark:text-slate-100">{title}</h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400">Day-by-day attendance overview for {month}.</p>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+            {Object.entries(ATTENDANCE_SHORT_CODE).map(([key, meta]) => (
+              <span key={key} className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-semibold ${meta.cls}`}>
+                <span>{meta.code}</span>
+                <span className="opacity-80 font-normal">{ATTENDANCE_STATUS_LABELS[key] || key.replace(/_/g, " ")}</span>
+              </span>
+            ))}
+          </div>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full text-xs">
+            <thead className="bg-slate-50 dark:bg-slate-800/80 text-slate-600 dark:text-slate-300 border-b border-slate-200 dark:border-slate-800">
+              <tr>
+                <th className="px-3.5 py-2.5 text-left sticky left-0 z-10 bg-slate-50 dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800">Employee</th>
+                {Array.from({ length: daysCount }, (_, i) => {
+                    const [yy, mm] = month.split("-").map(Number);
+                    const isSun = new Date(yy, mm - 1, i + 1).getDay() === 0;
+                    return (
+                      <th key={i} className={`px-1.5 py-2.5 text-center min-w-8 ${isSun ? "text-sky-600 dark:text-sky-400 font-bold" : ""}`}>
+                        {i + 1}
+                      </th>
+                    );
+                })}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+              {visibleEmployees.length === 0 ? (
+                <tr>
+                  <td colSpan={daysCount + 1} className="px-4 py-10 text-center text-slate-500 dark:text-slate-400">
+                    {emptyText}
+                  </td>
+                </tr>
+              ) : visibleEmployees.map((emp) => {
+                const empId = String(emp.employeeId || emp._id);
+                const code = emp.employeeCode || "";
+                const name = emp.fullName || emp.personal?.fullName || emp.employeeName || "";
+                return (
+                  <tr key={empId} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/30 transition-colors">
+                    <td className="px-3.5 py-2.5 font-medium whitespace-nowrap sticky left-0 z-10 bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 text-slate-800 dark:text-slate-100">
+                      {code && <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400 mr-1.5">{code}</span>}
+                      {name}
+                    </td>
+                    {Array.from({ length: daysCount }, (_, i) => {
+                        const dStr = `${month}-${String(i + 1).padStart(2, "0")}`;
+                        const rec = recMap.get(`${empId}:${dStr}`);
+                        const meta = rec ? ATTENDANCE_SHORT_CODE[rec.status] : null;
+                        return (
+                          <td key={i} className="p-1 text-center">
+                            {meta ? (
+                              <span className={`inline-block w-6 py-0.5 rounded text-[10px] font-bold ${meta.cls}`}>
+                                {meta.code}
+                              </span>
+                            ) : (
+                              <span className="text-slate-300 dark:text-slate-600">-</span>
+                            )}
+                          </td>
+                        );
+                    })}
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+        {pageSize > 0 && <Pagination page={safePage} totalItems={employees.length} pageSize={pageSize} onPageChange={setPage}/>}
+      </Card>
+    );
+}

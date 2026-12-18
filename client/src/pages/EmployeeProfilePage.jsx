@@ -264,23 +264,12 @@ export default function EmployeeProfilePage() {
     if (!emp)
         return <p className="text-slate-500">Employee not found.</p>;
     return (<div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <Link to="/employees">
-            <Button variant="outline" size="sm">
-              <ArrowLeft className="w-4 h-4"/> Back
-            </Button>
-          </Link>
-          <div>
-            <div className="flex items-center gap-2">
-              <h1 className="text-xl font-bold">{emp.personal.fullName}</h1>
-              <StatusBadge status={emp.status}/>
-            </div>
-            <p className="text-xs text-slate-500">
-              {emp.employeeCode} · {emp.employment.designation} ({emp.employment.department}) · Joined {emp.employment.dateOfJoining}
-            </p>
-          </div>
-        </div>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <Link to="/employees">
+          <Button variant="outline" size="sm">
+            <ArrowLeft className="w-4 h-4"/> Back to Employees
+          </Button>
+        </Link>
 
         {emp.status === "ACTIVE" && (<div className="flex flex-wrap items-center gap-2">
             <Button variant="outline" size="sm" onClick={() => setConfirmAction({ type: "ISSUE_LOGIN" })}>
@@ -291,6 +280,38 @@ export default function EmployeeProfilePage() {
             </Button>
           </div>)}
       </div>
+
+      <Card className="p-5">
+        <div className="flex flex-col sm:flex-row sm:items-center gap-5">
+          {data?.docUrls?.profilePhoto ? (
+            <div className="w-24 h-32 rounded-2xl border-2 border-slate-200 dark:border-slate-700 shadow-sm overflow-hidden shrink-0 bg-slate-100 dark:bg-slate-900">
+              <img
+                src={data.docUrls.profilePhoto}
+                alt={emp.personal.fullName}
+                className="w-full h-full object-cover object-top"
+              />
+            </div>
+          ) : (
+            <div className="w-24 h-32 rounded-2xl bg-sky-500/10 border-2 border-sky-500/20 flex items-center justify-center text-sky-600 dark:text-sky-400 font-bold text-3xl shrink-0">
+              {emp.personal.fullName?.charAt(0)?.toUpperCase() || "E"}
+            </div>
+          )}
+          <div className="space-y-1.5 min-w-0">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <h1 className="text-2xl font-bold tracking-tight">{emp.personal.fullName}</h1>
+              <StatusBadge status={emp.status}/>
+            </div>
+            <p className="text-sm font-medium text-slate-600 dark:text-slate-300">
+              {emp.employment.designation} &middot; {emp.employment.department}
+            </p>
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500">
+              <span>Emp ID: <strong className="font-mono text-slate-700 dark:text-slate-200">{emp.employeeCode}</strong></span>
+              <span>Joined: <strong className="text-slate-700 dark:text-slate-200">{emp.employment.dateOfJoining}</strong></span>
+              <span>Type: <strong className="text-slate-700 dark:text-slate-200">{emp.employment.employmentType?.replace(/_/g, " ") || "-"}</strong></span>
+            </div>
+          </div>
+        </div>
+      </Card>
 
       {issuedCreds && (<div className="rounded-xl border border-sky-200 bg-sky-50 dark:border-sky-800 dark:bg-sky-950/40 px-4 py-3 text-xs flex flex-wrap items-center justify-between gap-2 text-sky-900 dark:text-sky-200">
           <div>
@@ -305,49 +326,156 @@ export default function EmployeeProfilePage() {
         </div>)}
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <Card className="p-5 space-y-3 lg:col-span-2">
-          <h2 className="text-sm font-bold uppercase text-slate-500">
-            Personal, Identity & Bank
-          </h2>
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-4 text-sm">
-            <div>
-              <p className="text-xs text-slate-400">Email</p>
-              <p className="font-medium">{emp.personal.email}</p>
+        <Card className="p-5 space-y-5 lg:col-span-2">
+          <div>
+            <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-3">
+              Personal &amp; Contact Details
+            </h2>
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-4 text-sm">
+              <div>
+                <p className="text-xs text-slate-400">Full Name</p>
+                <p className="font-medium">{emp.personal.fullName || "-"}</p>
+              </div>
+              <div>
+                <p className="text-xs text-slate-400">Email</p>
+                <p className="font-medium break-all">{emp.personal.email || "-"}</p>
+              </div>
+              <div>
+                <p className="text-xs text-slate-400">Phone</p>
+                <p className="font-medium">{emp.personal.phone || "-"}</p>
+              </div>
+              <div>
+                <p className="text-xs text-slate-400">Date of Birth</p>
+                <p className="font-medium">{emp.personal.dob || "-"}</p>
+              </div>
+              <div>
+                <p className="text-xs text-slate-400">Gender</p>
+                <p className="font-medium">{emp.personal.gender || "-"}</p>
+              </div>
+              <div>
+                <p className="text-xs text-slate-400">Emergency Contact</p>
+                <p className="font-medium">
+                  {emp.personal.emergencyContactName
+                    ? `${emp.personal.emergencyContactName}${emp.personal.emergencyContactRelation ? ` (${emp.personal.emergencyContactRelation})` : ""}`
+                    : "-"}
+                </p>
+                {emp.personal.emergencyContactPhone && (
+                  <p className="text-xs text-slate-500">{emp.personal.emergencyContactPhone}</p>
+                )}
+              </div>
+              <div className="col-span-2 sm:col-span-3 grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
+                <div>
+                  <p className="text-xs text-slate-400">Current Address</p>
+                  <p className="font-medium">{emp.personal.currentAddress || "-"}</p>
+                </div>
+                <div>
+                  <p className="text-xs text-slate-400">Permanent Address</p>
+                  <p className="font-medium">{emp.personal.permanentAddress || "-"}</p>
+                </div>
+              </div>
             </div>
-            <div>
-              <p className="text-xs text-slate-400">Phone</p>
-              <p className="font-medium">{emp.personal.phone}</p>
+          </div>
+
+          <div className="pt-4 border-t border-slate-200 dark:border-slate-800">
+            <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-3">
+              Employment, Family &amp; Education
+            </h2>
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-4 text-sm">
+              <div>
+                <p className="text-xs text-slate-400">Department &amp; Role</p>
+                <p className="font-medium">{emp.employment.department} · {emp.employment.designation}</p>
+              </div>
+              <div>
+                <p className="text-xs text-slate-400">Employment Type</p>
+                <p className="font-medium">{emp.employment.employmentType?.replace(/_/g, " ") || "-"}</p>
+              </div>
+              <div>
+                <p className="text-xs text-slate-400">Reporting Manager</p>
+                <p className="font-medium">{emp.employment.reportingManager || "-"}</p>
+              </div>
+              <div>
+                <p className="text-xs text-slate-400">Father&apos;s Name</p>
+                <p className="font-medium">{emp.family?.fatherName || "-"}</p>
+                {emp.family?.fatherPhone && (
+                  <p className="text-xs text-slate-500">{emp.family.fatherPhone}</p>
+                )}
+              </div>
+              <div>
+                <p className="text-xs text-slate-400">Mother&apos;s Name</p>
+                <p className="font-medium">{emp.family?.motherName || "-"}</p>
+              </div>
+              <div>
+                <p className="text-xs text-slate-400">Spouse Name</p>
+                <p className="font-medium">{emp.family?.spouseName || "-"}</p>
+              </div>
+              <div>
+                <p className="text-xs text-slate-400">Qualification</p>
+                <p className="font-medium">{emp.education?.highestQualification || emp.documents?.highestQualification || "-"}</p>
+                {emp.education?.institution && (
+                  <p className="text-xs text-slate-500">{emp.education.institution}{emp.education.passingYear ? ` (${emp.education.passingYear})` : ""}</p>
+                )}
+              </div>
+              <div>
+                <p className="text-xs text-slate-400">Health Status</p>
+                <p className="font-medium">{emp.health?.status === "HAS_CONCERN" ? "Has Concern" : "Fit"}</p>
+                {emp.health?.description && (
+                  <p className="text-xs text-slate-500">{emp.health.description}</p>
+                )}
+              </div>
+              <div>
+                <p className="text-xs text-slate-400">UAN / Last Salary</p>
+                <p className="font-medium">
+                  {emp.documents?.uan || "-"}
+                  {emp.documents?.lastSalary ? ` · ${emp.documents.lastSalary}` : ""}
+                </p>
+              </div>
             </div>
-            <div>
-              <p className="text-xs text-slate-400">DOB</p>
-              <p className="font-medium">{emp.personal.dob}</p>
-            </div>
-            <div>
-              <p className="text-xs text-slate-400">Aadhaar</p>
-              <p className="font-mono font-medium">
-                {revealed.aadhaar || emp.identity.aadhaarMasked}
-              </p>
-              {!revealed.aadhaar && (<button onClick={() => reveal("aadhaar")} className="text-xs text-indigo-600 hover:underline flex items-center gap-1">
-                  <Eye className="w-3 h-3"/> Reveal
-                </button>)}
-            </div>
-            <div>
-              <p className="text-xs text-slate-400">PAN</p>
-              <p className="font-mono font-medium">
-                {revealed.pan || emp.identity.panMasked}
-              </p>
-              {!revealed.pan && (<button onClick={() => reveal("pan")} className="text-xs text-indigo-600 hover:underline flex items-center gap-1">
-                  <Eye className="w-3 h-3"/> Reveal
-                </button>)}
-            </div>
-            <div>
-              <p className="text-xs text-slate-400">Bank ({emp.bank.bankName})</p>
-              <p className="font-mono font-medium">
-                {revealed.account || emp.bank.accountMasked}
-              </p>
-              {!revealed.account && (<button onClick={() => reveal("account")} className="text-xs text-indigo-600 hover:underline flex items-center gap-1">
-                  <Eye className="w-3 h-3"/> Reveal
-                </button>)}
+          </div>
+
+          <div className="pt-4 border-t border-slate-200 dark:border-slate-800">
+            <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-3">
+              Identity &amp; Bank Details
+            </h2>
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-4 text-sm">
+              <div>
+                <p className="text-xs text-slate-400">Aadhaar</p>
+                <p className="font-mono font-medium">
+                  {revealed.aadhaar || emp.identity.aadhaarMasked || "-"}
+                </p>
+                {!revealed.aadhaar && emp.identity.aadhaarMasked && (<button onClick={() => reveal("aadhaar")} className="text-xs text-indigo-600 hover:underline flex items-center gap-1">
+                    <Eye className="w-3 h-3"/> Reveal
+                  </button>)}
+              </div>
+              <div>
+                <p className="text-xs text-slate-400">PAN</p>
+                <p className="font-mono font-medium">
+                  {revealed.pan || emp.identity.panMasked || "-"}
+                </p>
+                {!revealed.pan && emp.identity.panMasked && (<button onClick={() => reveal("pan")} className="text-xs text-indigo-600 hover:underline flex items-center gap-1">
+                    <Eye className="w-3 h-3"/> Reveal
+                  </button>)}
+              </div>
+              <div>
+                <p className="text-xs text-slate-400">Account Holder</p>
+                <p className="font-medium">{emp.bank?.holderName || "-"}</p>
+              </div>
+              <div>
+                <p className="text-xs text-slate-400">Bank ({emp.bank?.bankName || "-"})</p>
+                <p className="font-mono font-medium">
+                  {revealed.account || emp.bank?.accountMasked || "-"}
+                </p>
+                {!revealed.account && emp.bank?.accountMasked && (<button onClick={() => reveal("account")} className="text-xs text-indigo-600 hover:underline flex items-center gap-1">
+                    <Eye className="w-3 h-3"/> Reveal
+                  </button>)}
+              </div>
+              <div>
+                <p className="text-xs text-slate-400">IFSC Code</p>
+                <p className="font-mono font-medium">{emp.bank?.ifsc || "-"}</p>
+              </div>
+              <div>
+                <p className="text-xs text-slate-400">Branch</p>
+                <p className="font-medium">{emp.bank?.branch || "-"}</p>
+              </div>
             </div>
           </div>
 

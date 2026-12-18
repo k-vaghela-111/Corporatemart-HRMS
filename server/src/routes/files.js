@@ -31,10 +31,18 @@ router.post("/upload", upload.single("file"), async (req, res) => {
             res.status(429).json({ error: "Too many upload requests." });
             return;
         }
-        const folder = req.body.folder === "company" ? "company" : "onboarding";
+        const folder = req.body.folder === "company"
+            ? "company"
+            : req.body.folder === "avatars"
+                ? "avatars"
+                : "onboarding";
         const user = (0, auth_1.getOptionalUser)(req);
         if (folder === "company" && (!user || user.role !== "ADMIN")) {
             res.status(403).json({ error: "Forbidden" });
+            return;
+        }
+        if (folder === "avatars" && !user) {
+            res.status(401).json({ error: "Unauthorized" });
             return;
         }
         if (folder === "onboarding" && !user) {
@@ -81,7 +89,7 @@ router.get("/*", async (req, res) => {
             res.status(401).json({ error: "Unauthorized" });
             return;
         }
-        if (user && user.role === "EMPLOYEE") {
+        if (!hasValidSig && user && user.role === "EMPLOYEE") {
             if (!key.startsWith("company/") &&
                 (!user.employeeId || !key.includes(user.employeeId))) {
                 res.status(403).json({ error: "Forbidden" });

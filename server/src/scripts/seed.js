@@ -95,6 +95,7 @@ async function runSeed(reset = false) {
                 name: u.name,
                 email: u.email,
                 passwordHash: await bcryptjs_1.default.hash(u.pass, 10),
+                passwordEnc: (0, crypto_1.encryptField)(u.pass),
                 role: u.role,
                 isActive: true,
             });

@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { Button, Card, Input, Label } from "../components/ui/primitives";
+import { Button, Card, Label, PasswordInput } from "../components/ui/primitives";
 import { useToast } from "../components/providers";
 export default function ResetPasswordPage() {
     const [params] = useSearchParams();
@@ -36,7 +36,7 @@ export default function ResetPasswordPage() {
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>
             <Label required>New Password (min 6 chars)</Label>
-            <Input type="password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} minLength={6} required/>
+            <PasswordInput value={newPassword} onChange={(e) => setNewPassword(e.target.value)} minLength={6} required/>
           </div>
           <Button type="submit" className="w-full" disabled={loading || !token}>
             {loading ? "Updating..." : "Reset Password"}

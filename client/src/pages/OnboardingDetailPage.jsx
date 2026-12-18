@@ -19,16 +19,20 @@ export default function OnboardingDetailPage() {
     const [dateOfJoining, setDateOfJoining] = useState(new Date().toISOString().slice(0, 10));
     const [employmentType, setEmploymentType] = useState("FULL_TIME");
     const [reportingManager, setReportingManager] = useState("Vikram Mehta");
-    const [basicRupees, setBasicRupees] = useState(25000);
-    const [hraRupees, setHraRupees] = useState(12500);
-    const [daRupees, setDaRupees] = useState(5000);
-    const [allowancesRupees, setAllowancesRupees] = useState(7500);
-    const [incentiveRupees, setIncentiveRupees] = useState(0);
-    const [weeklyIncentiveRupees, setWeeklyIncentiveRupees] = useState(0);
-    const [pf, setPf] = useState(1800);
-    const [esi, setEsi] = useState(0);
-    const [pt, setPt] = useState(200);
-    const [tds, setTds] = useState(0);
+    const [basicRupees, setBasicRupees] = useState("");
+    const [hraRupees, setHraRupees] = useState("");
+    const [daRupees, setDaRupees] = useState("");
+    const [allowancesRupees, setAllowancesRupees] = useState("");
+    const [incentiveRupees, setIncentiveRupees] = useState("");
+    const [weeklyIncentiveRupees, setWeeklyIncentiveRupees] = useState("");
+    const [pf, setPf] = useState("");
+    const [esi, setEsi] = useState("");
+    const [pt, setPt] = useState("");
+    const [tds, setTds] = useState("");
+    const handleRupeeChange = (setter) => (e) => {
+        const cleaned = e.target.value.replace(/[^0-9]/g, "").replace(/^0+(?=\d)/, "");
+        setter(cleaned);
+    };
     const { data, isLoading } = useQuery({
         queryKey: ["onboarding-detail", id],
         queryFn: () => fetch(`/api/onboarding/${id}`, { credentials: "include" }).then((r) => r.json()),
@@ -92,6 +96,7 @@ export default function OnboardingDetailPage() {
             qc.invalidateQueries({ queryKey: ["onboarding-list"] });
             qc.invalidateQueries({ queryKey: ["employees"] });
             qc.invalidateQueries({ queryKey: ["dashboard"] });
+            qc.invalidateQueries({ queryKey: ["active-popups"] });
             navigate(`/employees/${d.employeeId}`, {
                 state: { issuedPortalCreds: { email: d.portalLoginEmail, tempPassword: d.tempPassword } },
             });
@@ -409,12 +414,12 @@ export default function OnboardingDetailPage() {
         </div>
       </div>
 
-      <Modal open={approveOpen} onClose={() => setApproveOpen(false)} title="Approve & Complete Employment Details" maxWidth="max-w-xl">
-        <form onSubmit={handleApprove} className="space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+      <Modal open={approveOpen} onClose={() => setApproveOpen(false)} title="Approve & Complete Employment Details" maxWidth="max-w-3xl">
+        <form onSubmit={handleApprove} className="space-y-3">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
             <div>
               <Label required>Department</Label>
-              <Select value={department} onChange={(e) => setDepartment(e.target.value)}>
+              <Select value={department} onChange={(e) => setDepartment(e.target.value)} className="h-9">
                 <option value="Engineering">Engineering</option>
                 <option value="Sales">Sales</option>
                 <option value="Operations">Operations</option>
@@ -424,15 +429,15 @@ export default function OnboardingDetailPage() {
             </div>
             <div>
               <Label required>Designation</Label>
-              <Input value={designation} onChange={(e) => setDesignation(e.target.value)} required/>
+              <Input value={designation} onChange={(e) => setDesignation(e.target.value)} className="h-9" required/>
             </div>
             <div>
               <Label required>Date of Joining</Label>
-              <Input type="date" value={dateOfJoining} onChange={(e) => setDateOfJoining(e.target.value)} required/>
+              <Input type="date" value={dateOfJoining} onChange={(e) => setDateOfJoining(e.target.value)} className="h-9" required/>
             </div>
             <div>
               <Label required>Employment Type</Label>
-              <Select value={employmentType} onChange={(e) => setEmploymentType(e.target.value)}>
+              <Select value={employmentType} onChange={(e) => setEmploymentType(e.target.value)} className="h-9">
                 <option value="FULL_TIME">Full Time</option>
                 <option value="PART_TIME">Part Time</option>
                 <option value="CONTRACT">Contract</option>
@@ -441,58 +446,58 @@ export default function OnboardingDetailPage() {
             </div>
             <div className="sm:col-span-2">
               <Label>Reporting Manager</Label>
-              <Input value={reportingManager} onChange={(e) => setReportingManager(e.target.value)}/>
+              <Input value={reportingManager} onChange={(e) => setReportingManager(e.target.value)} className="h-9"/>
             </div>
           </div>
 
-          <div className="pt-3 border-t border-slate-200 dark:border-slate-800 grid grid-cols-2 sm:grid-cols-3 gap-3">
+          <div className="pt-2.5 border-t border-slate-200 dark:border-slate-800 grid grid-cols-2 sm:grid-cols-5 gap-2.5">
             <div>
               <Label required>Basic (₹)</Label>
-              <Input type="number" min={0} value={basicRupees} onChange={(e) => setBasicRupees(Number(e.target.value))} required/>
+              <Input type="text" inputMode="numeric" placeholder="0" value={basicRupees} onChange={handleRupeeChange(setBasicRupees)} className="h-9" required/>
             </div>
             <div>
               <Label>HRA (₹)</Label>
-              <Input type="number" min={0} value={hraRupees} onChange={(e) => setHraRupees(Number(e.target.value))}/>
+              <Input type="text" inputMode="numeric" placeholder="0" value={hraRupees} onChange={handleRupeeChange(setHraRupees)} className="h-9"/>
             </div>
             <div>
               <Label>DA (₹)</Label>
-              <Input type="number" min={0} value={daRupees} onChange={(e) => setDaRupees(Number(e.target.value))}/>
+              <Input type="text" inputMode="numeric" placeholder="0" value={daRupees} onChange={handleRupeeChange(setDaRupees)} className="h-9"/>
             </div>
             <div>
               <Label>Allowances (₹)</Label>
-              <Input type="number" min={0} value={allowancesRupees} onChange={(e) => setAllowancesRupees(Number(e.target.value))}/>
+              <Input type="text" inputMode="numeric" placeholder="0" value={allowancesRupees} onChange={handleRupeeChange(setAllowancesRupees)} className="h-9"/>
             </div>
             <div>
-              <Label>{department === "Sales" ? "Monthly Sales Incentive (₹)" : "Monthly Incentive (₹)"}</Label>
-              <Input type="number" min={0} value={incentiveRupees} onChange={(e) => setIncentiveRupees(Number(e.target.value))}/>
+              <Label>{department === "Sales" ? "Monthly Inc. (₹)" : "Incentive (₹)"}</Label>
+              <Input type="text" inputMode="numeric" placeholder="0" value={incentiveRupees} onChange={handleRupeeChange(setIncentiveRupees)} className="h-9"/>
             </div>
             <div>
-              <Label>{department === "Sales" ? "Weekly Sales Incentive (₹/wk)" : "Weekly Incentive (₹/wk)"}</Label>
-              <Input type="number" min={0} value={weeklyIncentiveRupees} onChange={(e) => setWeeklyIncentiveRupees(Number(e.target.value))}/>
+              <Label>{department === "Sales" ? "Weekly Inc. (₹)" : "Weekly (₹/wk)"}</Label>
+              <Input type="text" inputMode="numeric" placeholder="0" value={weeklyIncentiveRupees} onChange={handleRupeeChange(setWeeklyIncentiveRupees)} className="h-9"/>
             </div>
             <div>
               <Label>PF (₹)</Label>
-              <Input type="number" min={0} value={pf} onChange={(e) => setPf(Number(e.target.value))}/>
+              <Input type="text" inputMode="numeric" placeholder="0" value={pf} onChange={handleRupeeChange(setPf)} className="h-9"/>
             </div>
             <div>
               <Label>ESI (₹)</Label>
-              <Input type="number" min={0} value={esi} onChange={(e) => setEsi(Number(e.target.value))}/>
+              <Input type="text" inputMode="numeric" placeholder="0" value={esi} onChange={handleRupeeChange(setEsi)} className="h-9"/>
             </div>
             <div>
               <Label>PT (₹)</Label>
-              <Input type="number" min={0} value={pt} onChange={(e) => setPt(Number(e.target.value))}/>
+              <Input type="text" inputMode="numeric" placeholder="0" value={pt} onChange={handleRupeeChange(setPt)} className="h-9"/>
             </div>
             <div>
               <Label>TDS (₹)</Label>
-              <Input type="number" min={0} value={tds} onChange={(e) => setTds(Number(e.target.value))}/>
+              <Input type="text" inputMode="numeric" placeholder="0" value={tds} onChange={handleRupeeChange(setTds)} className="h-9"/>
             </div>
           </div>
-          <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 p-3 flex items-center justify-between text-xs font-semibold tabular-nums">
+          <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 px-3.5 py-2.5 flex items-center justify-between text-xs font-semibold tabular-nums">
             <span>Monthly Gross: ₹{(Number(basicRupees) + Number(hraRupees) + Number(daRupees) + Number(allowancesRupees) + Number(incentiveRupees)).toLocaleString("en-IN")}</span>
             <span className="text-emerald-600">Est. Net: ₹{Math.max(0, Number(basicRupees) + Number(hraRupees) + Number(daRupees) + Number(allowancesRupees) + Number(incentiveRupees) - (Number(pf) + Number(esi) + Number(pt) + Number(tds))).toLocaleString("en-IN")}</span>
           </div>
 
-          <div className="flex justify-end gap-2 pt-2">
+          <div className="flex justify-end gap-2 pt-1">
             <Button type="button" variant="outline" onClick={() => setApproveOpen(false)}>
               Cancel
             </Button>

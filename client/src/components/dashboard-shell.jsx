@@ -2,25 +2,30 @@ import React, { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { Link, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { LayoutDashboard, UserPlus, Users, CalendarCheck, Calculator, Landmark, BarChart3, ShieldCheck, Settings, Bell, Moon, Sun, LogOut, Mail, KeyRound, Menu, X, CalendarDays, CalendarPlus, FileText, ClipboardList, Cake, Sparkles } from "lucide-react";
+import { LayoutDashboard, UserPlus, Users, CalendarCheck, Calculator, Landmark, BarChart3, ShieldCheck, Settings, Bell, Moon, Sun, LogOut, Mail, Menu, X, CalendarDays, CalendarPlus, FileText, ClipboardList, Cake, Sparkles, UserCircle, Megaphone, Briefcase } from "lucide-react";
 import { useTheme, useToast } from "./providers";
-import { Button, Input, Label, Modal } from "./ui/primitives";
+import { Button, Modal } from "./ui/primitives";
 import { getTodayDate } from "../lib/utils";
 const NAV_ITEMS = [
     { label: "Dashboard", href: "/dashboard", icon: LayoutDashboard, roles: ["ADMIN", "HR", "ACCOUNTS"] },
+    { label: "Leads", href: "/leads", icon: Briefcase, roles: ["HR"] },
     { label: "Onboarding Queue", href: "/onboarding", icon: UserPlus, roles: ["ADMIN", "HR"] },
     { label: "Employees", href: "/employees", icon: Users, roles: ["ADMIN", "HR"] },
-    { label: "Attendance & Leaves", href: "/attendance", icon: CalendarCheck, roles: ["ADMIN", "HR"] },
+    { label: "Attendance", href: "/attendance", icon: CalendarCheck, roles: ["HR"] },
+    { label: "Leave Requests", href: "/leave-requests", icon: CalendarPlus, roles: ["HR"] },
+    { label: "Holidays", href: "/holidays", icon: CalendarDays, roles: ["ADMIN", "HR"] },
     { label: "BDM Attendance Report", href: "/bdm-report", icon: ClipboardList, roles: ["ADMIN"] },
-    { label: "Payroll Run", href: "/payroll", icon: Calculator, roles: ["ADMIN", "HR"] },
-    { label: "Payouts & Bank Info", href: "/accounts", icon: Landmark, roles: ["ADMIN", "ACCOUNTS"] },
+    { label: "Payroll Run", href: "/payroll", icon: Calculator, roles: ["HR"] },
+    { label: "Payouts & Bank Info", href: "/accounts", icon: Landmark, roles: ["ACCOUNTS"] },
     { label: "Reports", href: "/reports", icon: BarChart3, roles: ["ADMIN", "HR", "ACCOUNTS"] },
+    { label: "Announcements", href: "/announcements", icon: Megaphone, roles: ["ADMIN", "HR", "ACCOUNTS", "EMPLOYEE"] },
     { label: "Audit Logs", href: "/audit-logs", icon: ShieldCheck, roles: ["ADMIN"] },
     { label: "Settings", href: "/settings", icon: Settings, roles: ["ADMIN"] },
     { label: "BDM & Attendance", href: "/employee", icon: CalendarCheck, roles: ["EMPLOYEE"] },
     { label: "Advance Leave", href: "/employee/leaves", icon: CalendarPlus, roles: ["EMPLOYEE"] },
     { label: "Holiday Calendar", href: "/employee/holidays", icon: CalendarDays, roles: ["EMPLOYEE"] },
     { label: "Salary Slips", href: "/employee/slips", icon: FileText, roles: ["EMPLOYEE"] },
+    { label: "My Profile", href: "/profile", icon: UserCircle, roles: ["ADMIN", "HR", "ACCOUNTS", "EMPLOYEE"] },
 ];
 export function DashboardShell() {
     const { pathname } = useLocation();
@@ -31,10 +36,7 @@ export function DashboardShell() {
     const [sidebarOpen, setSidebarOpen] = useState(false);
     const [notifOpen, setNotifOpen] = useState(false);
     const [mailOpen, setMailOpen] = useState(false);
-    const [pwdOpen, setPwdOpen] = useState(false);
     const [bdayPopupOpen, setBdayPopupOpen] = useState(false);
-    const [currPwd, setCurrPwd] = useState("");
-    const [newPwd, setNewPwd] = useState("");
     const { data: meData } = useQuery({
         queryKey: ["auth-me"],
         queryFn: async () => {
@@ -93,12 +95,58 @@ export function DashboardShell() {
         },
         enabled: mailOpen,
     });
+    const { data: activePopupsData } = useQuery({
+        queryKey: ["active-popups"],
+        queryFn: async () => {
+            const r = await fetch("/api/popups/active", { credentials: "include" });
+            if (!r.ok)
+                return { announcements: [], teamBirthdays: [] };
+            return r.json();
+        },
+        enabled: Boolean(user),
+        staleTime: 30_000,
+        refetchInterval: 60_000,
+        refetchIntervalInBackground: false,
+    });
+    const [teamBdayClosed, setTeamBdayClosed] = useState(false);
+    const popupDate = activePopupsData?.date || getTodayDate();
+    const teamBirthdays = activePopupsData?.teamBirthdays || [];
+    const activeAnnouncements = activePopupsData?.announcements || [];
+    const showTeamBdayPopup = Boolean(
+        user &&
+        !bdayPopupOpen &&
+        teamBirthdays.length > 0 &&
+        !teamBdayClosed &&
+        typeof window !== "undefined" &&
+        sessionStorage.getItem(`cm_team_bday_${user.userId}_${popupDate}`) !== "1"
+    );
+    const currentAnnouncement = !bdayPopupOpen && !showTeamBdayPopup && activeAnnouncements.length > 0
+        ? activeAnnouncements[0]
+        : null;
+    function closeTeamBirthdayPopup() {
+        setTeamBdayClosed(true);
+        if (user?.userId) {
+            sessionStorage.setItem(`cm_team_bday_${user.userId}_${popupDate}`, "1");
+        }
+    }
+    async function dismissAnnouncement(id) {
+        qc.setQueryData(["active-popups"], (old) => {
+            if (!old)
+                return old;
+            return {
+                ...old,
+                announcements: (old.announcements || []).filter((a) => a._id !== id),
+            };
+        });
+        await fetch(`/api/popups/${id}/dismiss`, { method: "POST", credentials: "include" }).catch(() => null);
+    }
     const visibleNav = NAV_ITEMS.filter((item) => user && item.roles.includes(user.role));
     const currentNav = visibleNav.find((item) => pathname === item.href || pathname.startsWith(item.href + "/"));
     async function handleLogout() {
         document.documentElement.classList.remove("birthday-theme");
         if (user?.userId) {
             sessionStorage.removeItem(`cm_bday_closed_${user.userId}_${getTodayDate()}`);
+            sessionStorage.removeItem(`cm_team_bday_${user.userId}_${popupDate}`);
         }
         await fetch("/api/auth/logout", { method: "POST", credentials: "include" });
         qc.clear();
@@ -107,24 +155,6 @@ export function DashboardShell() {
     async function markNotificationsRead() {
         await fetch("/api/notifications", { method: "PATCH", credentials: "include" });
         qc.invalidateQueries({ queryKey: ["notifications"] });
-    }
-    async function handleChangePassword(e) {
-        e.preventDefault();
-        const res = await fetch("/api/auth/change-password", {
-            method: "POST",
-            credentials: "include",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ currentPassword: currPwd, newPassword: newPwd }),
-        });
-        const data = await res.json();
-        if (!res.ok) {
-            toast(data.error || "Failed to change password", "error");
-            return;
-        }
-        toast("Password updated successfully", "success");
-        setPwdOpen(false);
-        setCurrPwd("");
-        setNewPwd("");
     }
     return (<div className="min-h-screen bg-[#F8FAFC] dark:bg-[#0B1120]">
       {sidebarOpen && (<div className="fixed inset-0 z-40 bg-black/40 lg:hidden" onClick={() => setSidebarOpen(false)}/>)}
@@ -156,34 +186,37 @@ export function DashboardShell() {
         </nav>
 
         {user && (<div className="p-4 border-t border-slate-800">
-            <div className="flex items-center gap-3 mb-3">
-              <div className="w-9 h-9 rounded-full bg-indigo-500/20 border border-indigo-400/30 flex items-center justify-center text-indigo-300 font-bold text-sm">
-                {user.name?.charAt(0) || "U"}
-              </div>
+            <Link to="/profile" onClick={() => setSidebarOpen(false)} className="flex items-center gap-3 mb-3 p-1.5 -mx-1.5 rounded-xl hover:bg-slate-800/70 transition-colors">
+              {user.profilePhotoUrl ? (
+                <img
+                  src={user.profilePhotoUrl}
+                  alt={user.name}
+                  className="w-11 h-11 rounded-xl object-cover object-top border border-slate-700 shrink-0"
+                />
+              ) : (
+                <div className="w-11 h-11 rounded-xl bg-indigo-500/20 border border-indigo-400/30 flex items-center justify-center text-indigo-300 font-bold text-base shrink-0">
+                  {user.name?.charAt(0) || "U"}
+                </div>
+              )}
               <div className="min-w-0">
                 <p className="text-sm font-medium text-white truncate">{user.name}</p>
-                <p className="text-xs text-indigo-300 font-semibold">{user.role}</p>
+                <p className="text-xs text-indigo-300 font-semibold">{user.role} &middot; Profile</p>
               </div>
-            </div>
-            <div className="flex gap-2">
-              <button onClick={() => setPwdOpen(true)} className="flex-1 flex items-center justify-center gap-1.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-300">
-                <KeyRound className="w-3.5 h-3.5"/> Password
-              </button>
-              <button onClick={handleLogout} className="flex-1 flex items-center justify-center gap-1.5 py-1.5 rounded-lg bg-slate-800 hover:bg-rose-600/80 text-xs text-slate-300 hover:text-white transition-colors">
-                <LogOut className="w-3.5 h-3.5"/> Sign Out
-              </button>
-            </div>
+            </Link>
+            <button onClick={handleLogout} className="w-full flex items-center justify-center gap-2 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-xs font-semibold text-white shadow-sm shadow-rose-950/30 transition-colors cursor-pointer">
+              <LogOut className="w-3.5 h-3.5"/> Sign Out
+            </button>
           </div>)}
       </aside>
 
       <div className="flex-1 flex flex-col min-w-0 lg:pl-64 min-h-screen">
         <header className="birthday-topbar sticky top-0 z-30 h-16 bg-white/85 dark:bg-slate-900/85 backdrop-blur-md border-b border-slate-200/80 dark:border-slate-800/80 px-4 lg:px-8 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <button onClick={() => setSidebarOpen(true)} className="lg:hidden p-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <button onClick={() => setSidebarOpen(true)} className="lg:hidden p-2 -ml-1 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0" aria-label="Open menu">
               <Menu className="w-5 h-5"/>
             </button>
-            <div className="hidden sm:flex items-center gap-2">
-              <h1 className="text-sm font-semibold text-slate-800 dark:text-slate-100">
+            <div className="flex items-center gap-2 min-w-0">
+              <h1 className="text-sm sm:text-base font-semibold text-slate-800 dark:text-slate-100 truncate">
                 {currentNav?.label || "CorporateMart"}
               </h1>
             </div>
@@ -217,7 +250,7 @@ export function DashboardShell() {
                 {(notifData?.unreadCount || 0) > 0 && (<span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-rose-500"/>)}
               </button>
 
-              {notifOpen && (<div className="absolute right-0 mt-2 w-80 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-xl p-3 z-50">
+              {notifOpen && (<div className="absolute right-0 mt-2 w-[calc(100vw-2rem)] sm:w-80 max-w-sm rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-xl p-3 z-50">
                   <div className="flex items-center justify-between mb-2">
                     <span className="text-xs font-bold uppercase text-slate-500">
                       Notifications
@@ -245,7 +278,7 @@ export function DashboardShell() {
           </div>
         </header>
 
-        <main className="flex-1 p-4 lg:p-6 max-w-7xl w-full mx-auto">
+        <main className="flex-1 p-3 sm:p-5 lg:p-6 xl:p-8 max-w-[1440px] 2xl:max-w-[1600px] w-full mx-auto">
           <div key={pathname} className="animate-page">
             <Outlet />
           </div>
@@ -274,25 +307,6 @@ export function DashboardShell() {
               No dev emails dispatched yet.
             </p>)}
         </div>
-      </Modal>
-
-      <Modal open={pwdOpen} onClose={() => setPwdOpen(false)} title="Change Password">
-        <form onSubmit={handleChangePassword} className="space-y-4">
-          <div>
-            <Label required>Current Password</Label>
-            <Input type="password" value={currPwd} onChange={(e) => setCurrPwd(e.target.value)} required/>
-          </div>
-          <div>
-            <Label required>New Password (min 6 chars)</Label>
-            <Input type="password" value={newPwd} onChange={(e) => setNewPwd(e.target.value)} minLength={6} required/>
-          </div>
-          <div className="flex justify-end gap-2">
-            <Button type="button" variant="outline" onClick={() => setPwdOpen(false)}>
-              Cancel
-            </Button>
-            <Button type="submit">Update Password</Button>
-          </div>
-        </form>
       </Modal>
 
       {bdayPopupOpen && isBirthdayToday && typeof document !== "undefined" && createPortal(
@@ -343,6 +357,124 @@ export function DashboardShell() {
                 className="w-full h-11 bg-gradient-to-r from-amber-500 via-rose-500 to-indigo-600 hover:opacity-95 text-white border-0 shadow-md shadow-rose-500/20"
               >
                 Thank You &amp; Continue
+              </Button>
+            </div>
+          </div>
+        </div>,
+        document.body
+      )}
+
+      {showTeamBdayPopup && typeof document !== "undefined" && createPortal(
+        <div
+          className="fixed inset-0 z-[115] flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm overflow-y-auto"
+          onClick={(e) => {
+              if (e.target === e.currentTarget)
+                  closeTeamBirthdayPopup();
+          }}
+        >
+          <div className="relative w-full max-w-lg my-auto rounded-3xl overflow-hidden border border-pink-200/80 dark:border-pink-500/30 bg-white dark:bg-slate-900 shadow-2xl">
+            <button
+              type="button"
+              onClick={closeTeamBirthdayPopup}
+              aria-label="Close team birthday alert"
+              title="Close"
+              className="absolute top-4 right-4 z-20 w-9 h-9 rounded-full bg-white/20 hover:bg-white/35 text-white flex items-center justify-center transition-colors cursor-pointer ring-1 ring-white/30"
+            >
+              <X className="w-5 h-5"/>
+            </button>
+            <div className="bg-gradient-to-br from-pink-500 via-rose-500 to-amber-500 px-7 pt-8 pb-6 text-center text-white">
+              <div className="inline-flex items-center justify-center w-12 h-12 rounded-2xl bg-white/20 ring-1 ring-white/30 mb-3">
+                <Cake className="w-6 h-6 text-white"/>
+              </div>
+              <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-amber-100">Team Birthday Today</p>
+              <h2 className="text-2xl font-extrabold mt-1">
+                {teamBirthdays.length === 1 ? `Happy Birthday, ${teamBirthdays[0].name}!` : "Birthday Celebrations Today!"}
+              </h2>
+            </div>
+            <div className="p-6 space-y-4">
+              <div className="space-y-2.5 max-h-60 overflow-y-auto">
+                {teamBirthdays.map((b) => (
+                  <div key={b.id} className="flex items-center gap-3 p-3 rounded-2xl bg-pink-50/70 dark:bg-slate-800/70 border border-pink-200/70 dark:border-slate-700">
+                    <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-pink-500 to-amber-500 text-white font-bold flex items-center justify-center shrink-0">
+                      {b.name?.charAt(0)?.toUpperCase() || "B"}
+                    </div>
+                    <div className="min-w-0">
+                      <p className="font-bold text-sm text-slate-900 dark:text-white truncate">{b.name}</p>
+                      <p className="text-xs text-slate-500 dark:text-slate-400 truncate">{b.subtitle}</p>
+                    </div>
+                  </div>
+                ))}
+              </div>
+              <p className="text-xs text-center text-slate-600 dark:text-slate-300">
+                Today is {teamBirthdays.map((b) => b.name).join(" & ")}&apos;s birthday! Don&apos;t forget to send your warm wishes.
+              </p>
+              <Button type="button" onClick={closeTeamBirthdayPopup} className="w-full h-10 bg-gradient-to-r from-pink-500 to-amber-500 text-white border-0">
+                Got It
+              </Button>
+            </div>
+          </div>
+        </div>,
+        document.body
+      )}
+
+      {currentAnnouncement && typeof document !== "undefined" && createPortal(
+        <div
+          className="fixed inset-0 z-[110] flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm overflow-y-auto"
+          onClick={(e) => {
+              if (e.target === e.currentTarget)
+                  dismissAnnouncement(currentAnnouncement._id);
+          }}
+        >
+          <div className="relative w-full max-w-lg my-auto rounded-3xl overflow-hidden border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl">
+            <button
+              type="button"
+              onClick={() => dismissAnnouncement(currentAnnouncement._id)}
+              aria-label="Close announcement"
+              title="Close"
+              className="absolute top-4 right-4 z-20 w-9 h-9 rounded-full bg-white/20 hover:bg-white/35 text-white flex items-center justify-center transition-colors cursor-pointer ring-1 ring-white/30"
+            >
+              <X className="w-5 h-5"/>
+            </button>
+            <div className={`px-7 pt-8 pb-6 text-center text-white ${
+                currentAnnouncement.category === "NEW_JOINER"
+                    ? "bg-gradient-to-br from-sky-600 via-indigo-600 to-violet-600"
+                    : currentAnnouncement.category === "URGENT"
+                        ? "bg-gradient-to-br from-rose-600 via-red-600 to-orange-500"
+                        : currentAnnouncement.category === "PICNIC"
+                            ? "bg-gradient-to-br from-emerald-600 via-teal-600 to-sky-600"
+                            : "bg-gradient-to-br from-sky-600 via-blue-600 to-indigo-700"
+            }`}>
+              <div className="inline-flex items-center justify-center w-12 h-12 rounded-2xl bg-white/20 ring-1 ring-white/30 mb-3">
+                {currentAnnouncement.category === "NEW_JOINER" ? <UserPlus className="w-6 h-6 text-white"/> : <Megaphone className="w-6 h-6 text-white"/>}
+              </div>
+              <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-sky-100">
+                {currentAnnouncement.category === "NEW_JOINER"
+                    ? "New Team Member"
+                    : currentAnnouncement.category.replace("_", " ")}
+              </p>
+              <h2 className="text-2xl font-extrabold mt-1 leading-tight">{currentAnnouncement.title}</h2>
+              {currentAnnouncement.eventDate && (
+                <p className="text-xs text-white/90 mt-1.5 font-medium">{currentAnnouncement.eventDate}</p>
+              )}
+            </div>
+            <div className="p-6 space-y-4">
+              {currentAnnouncement.category === "NEW_JOINER" && currentAnnouncement.meta?.designation && (
+                <div className="rounded-2xl bg-sky-50 dark:bg-slate-800/70 border border-sky-200/70 dark:border-slate-700 px-4 py-3 text-center">
+                  <p className="text-xs text-slate-500 dark:text-slate-400">Role &amp; Department</p>
+                  <p className="text-sm font-bold text-slate-900 dark:text-white mt-0.5">
+                    {currentAnnouncement.meta.designation} &middot; {currentAnnouncement.meta.department}
+                  </p>
+                </div>
+              )}
+              <p className="text-sm text-slate-700 dark:text-slate-200 leading-relaxed whitespace-pre-line text-center">
+                {currentAnnouncement.message}
+              </p>
+              <Button
+                type="button"
+                onClick={() => dismissAnnouncement(currentAnnouncement._id)}
+                className="w-full h-10"
+              >
+                {currentAnnouncement.category === "NEW_JOINER" ? "Welcome to the Team!" : "Acknowledge & Close"}
               </Button>
             </div>
           </div>

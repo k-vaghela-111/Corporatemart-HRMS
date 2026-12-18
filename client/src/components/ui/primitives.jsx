@@ -1,7 +1,7 @@
-import React, { useEffect } from "react";
+import React, { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { cn } from "../../lib/utils";
-import { X } from "lucide-react";
+import { Eye, EyeOff, X } from "lucide-react";
 
 export function Card({ className, children }) {
     return (
@@ -42,7 +42,7 @@ export function Button({ variant = "primary", size = "md", className, ...props }
     );
 }
 
-export const Input = React.forwardRef(function Input({ className, type, min, max, ...props }, ref) {
+export const Input = React.forwardRef(function Input({ className, type, min, max, onWheel, ...props }, ref) {
     const dateMin = type === "date" ? (min ?? "1900-01-01") : min;
     const dateMax = type === "date" ? (max ?? "2099-12-31") : max;
     return (
@@ -51,12 +51,39 @@ export const Input = React.forwardRef(function Input({ className, type, min, max
         type={type}
         min={dateMin}
         max={dateMax}
+        onWheel={(e) => {
+          if (type === "number") e.currentTarget.blur();
+          onWheel?.(e);
+        }}
         className={cn(
           "w-full h-10 rounded-xl border border-slate-300/80 bg-white px-3.5 py-2 text-sm text-slate-900 shadow-2xs placeholder:text-slate-400 transition-colors hover:border-slate-400/80 focus:border-sky-500 focus:outline-none focus:ring-2 focus:ring-sky-500/20 disabled:bg-slate-100 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:hover:border-slate-600 dark:disabled:bg-slate-800",
           className
         )}
         {...props}
       />
+    );
+});
+
+export const PasswordInput = React.forwardRef(function PasswordInput({ className, ...props }, ref) {
+    const [visible, setVisible] = useState(false);
+    return (
+      <div className="relative">
+        <Input
+          ref={ref}
+          type={visible ? "text" : "password"}
+          className={cn("pr-10", className)}
+          {...props}
+        />
+        <button
+          type="button"
+          onClick={() => setVisible((v) => !v)}
+          aria-label={visible ? "Hide password" : "Show password"}
+          title={visible ? "Hide password" : "Show password"}
+          className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 transition-colors cursor-pointer"
+        >
+          {visible ? <EyeOff className="w-4 h-4"/> : <Eye className="w-4 h-4"/>}
+        </button>
+      </div>
     );
 });
 
@@ -121,6 +148,14 @@ const STATUS_MAP = {
     REJECTED: { badge: "bg-rose-50 text-rose-700 ring-rose-600/20 dark:bg-rose-950/60 dark:text-rose-300 dark:ring-rose-500/30", dot: "bg-rose-500" },
     FAILED: { badge: "bg-rose-50 text-rose-700 ring-rose-600/20 dark:bg-rose-950/60 dark:text-rose-300 dark:ring-rose-500/30", dot: "bg-rose-500" },
     EXITED: { badge: "bg-slate-200 text-slate-700 ring-slate-600/15 dark:bg-slate-800 dark:text-slate-400 dark:ring-slate-700", dot: "bg-slate-500" },
+    PRESENT: { badge: "bg-emerald-50 text-emerald-700 ring-emerald-600/20 dark:bg-emerald-950/60 dark:text-emerald-300 dark:ring-emerald-500/30", dot: "bg-emerald-500" },
+    ABSENT: { badge: "bg-rose-50 text-rose-700 ring-rose-600/20 dark:bg-rose-950/60 dark:text-rose-300 dark:ring-rose-500/30", dot: "bg-rose-500" },
+    UNPAID_LEAVE: { badge: "bg-rose-50 text-rose-700 ring-rose-600/20 dark:bg-rose-950/60 dark:text-rose-300 dark:ring-rose-500/30", dot: "bg-rose-500" },
+    PAID_LEAVE: { badge: "bg-sky-50 text-sky-700 ring-sky-600/20 dark:bg-sky-950/60 dark:text-sky-300 dark:ring-sky-500/30", dot: "bg-sky-500" },
+    HALF_DAY: { badge: "bg-amber-50 text-amber-700 ring-amber-600/20 dark:bg-amber-950/60 dark:text-amber-300 dark:ring-amber-500/30", dot: "bg-amber-500" },
+    WFH: { badge: "bg-indigo-50 text-indigo-700 ring-indigo-600/20 dark:bg-indigo-950/60 dark:text-indigo-300 dark:ring-indigo-500/30", dot: "bg-indigo-500" },
+    EARLY_GOING: { badge: "bg-orange-50 text-orange-700 ring-orange-600/20 dark:bg-orange-950/60 dark:text-orange-300 dark:ring-orange-500/30", dot: "bg-orange-500" },
+    HOLIDAY: { badge: "bg-purple-50 text-purple-700 ring-purple-600/20 dark:bg-purple-950/60 dark:text-purple-300 dark:ring-purple-500/30", dot: "bg-purple-500" },
 };
 
 export function StatusBadge({ status }) {
@@ -153,15 +188,15 @@ export function Modal({ open, onClose, title, children, maxWidth = "max-w-lg" })
 
     return createPortal(
       <div
-        className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm overflow-y-auto"
+        className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/60 p-2 sm:p-4 backdrop-blur-sm overflow-y-auto"
         onClick={(e) => {
             if (e.target === e.currentTarget)
                 onClose?.();
         }}
       >
-        <div className={cn("w-full my-auto rounded-2xl border border-slate-200/80 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900 max-h-[90vh] flex flex-col", maxWidth)}>
-          <div className="flex items-center justify-between gap-3 border-b border-slate-100 px-6 py-4 dark:border-slate-800 shrink-0">
-            <h3 className="text-base font-bold tracking-tight text-slate-900 dark:text-white">{title}</h3>
+        <div className={cn("w-full my-auto rounded-2xl border border-slate-200/80 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900 max-h-[92vh] sm:max-h-[90vh] flex flex-col", maxWidth)}>
+          <div className="flex items-center justify-between gap-3 border-b border-slate-100 px-4 py-3 sm:px-6 sm:py-4 dark:border-slate-800 shrink-0">
+            <h3 className="text-sm sm:text-base font-bold tracking-tight text-slate-900 dark:text-white truncate">{title}</h3>
             <button
               type="button"
               onClick={onClose}
@@ -172,7 +207,7 @@ export function Modal({ open, onClose, title, children, maxWidth = "max-w-lg" })
               <X className="w-5 h-5"/>
             </button>
           </div>
-          <div className="overflow-y-auto p-6">{children}</div>
+          <div className="overflow-y-auto p-4 sm:p-6">{children}</div>
         </div>
       </div>,
       document.body

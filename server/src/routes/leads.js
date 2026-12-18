@@ -1,0 +1,621 @@
+"use strict";
+var __importDefault = (this && this.__importDefault) || function (mod) {
+    return (mod && mod.__esModule) ? mod : { "default": mod };
+};
+Object.defineProperty(exports, "__esModule", { value: true });
+const express_1 = require("express");
+const fs_1 = __importDefault(require("fs"));
+const path_1 = __importDefault(require("path"));
+const zlib_1 = __importDefault(require("zlib"));
+const multer_1 = __importDefault(require("multer"));
+const XLSX = require("xlsx");
+const zod_1 = require("zod");
+const db_1 = require("../lib/db");
+const auth_1 = require("../lib/auth");
+const HiringLead_1 = require("../models/HiringLead");
+const Settings_1 = require("../models/Settings");
+const storage_1 = require("../lib/storage");
+const pdf_1 = require("../lib/pdf");
+const mail_1 = require("../lib/mail");
+const cache_1 = require("../lib/cache");
+const audit_1 = require("../lib/audit");
+const utils_1 = require("../lib/utils");
+
+const router = (0, express_1.Router)();
+
+const memUpload = (0, multer_1.default)({
+    storage: multer_1.default.memoryStorage(),
+    limits: { fileSize: 8 * 1024 * 1024 },
+});
+
+function normKey(k) {
+    return String(k || "")
+        .toLowerCase()
+        .replace(/[^a-z0-9]/g, "");
+}
+
+function pickField(rowMap, candidates) {
+    for (const c of candidates) {
+        if (rowMap[c] !== undefined && String(rowMap[c]).trim() !== "") {
+            return String(rowMap[c]).trim();
+        }
+    }
+    return "";
+}
+
+function extractDocxText(buffer) {
+    try {
+        // Locate word/document.xml inside ZIP local file headers
+        let offset = 0;
+        while (offset + 30 < buffer.length) {
+            if (buffer.readUInt32LE(offset) !== 0x04034b50)
+                break;
+            const compMethod = buffer.readUInt16LE(offset + 8);
+            const compSize = buffer.readUInt32LE(offset + 18);
+            const nameLen = buffer.readUInt16LE(offset + 26);
+            const extraLen = buffer.readUInt16LE(offset + 28);
+            const fileName = buffer.toString("utf8", offset + 30, offset + 30 + nameLen);
+            const dataStart = offset + 30 + nameLen + extraLen;
+            const dataEnd = dataStart + compSize;
+            if (fileName === "word/document.xml" && compSize > 0 && dataEnd <= buffer.length) {
+                const rawComp = buffer.subarray(dataStart, dataEnd);
+                const xmlBuf = compMethod === 8 ? zlib_1.default.inflateRawSync(rawComp) : rawComp;
+                const xml = xmlBuf.toString("utf8");
+                return xml
+                    .replace(/<\/w:p>/g, "\n")
+                    .replace(/<w:br[^>]*\/>/g, "\n")
+                    .replace(/<[^>]+>/g, "")
+                    .replace(/&amp;/g, "&")
+                    .replace(/&lt;/g, "<")
+                    .replace(/&gt;/g, ">")
+                    .replace(/&quot;/g, "\"")
+                    .replace(/&apos;/g, "'")
+                    .replace(/\n{3,}/g, "\n\n")
+                    .trim();
+            }
+            if (compSize === 0)
+                break;
+            offset = dataEnd;
+        }
+    }
+    catch {
+        // Ignore parse failure
+    }
+    return "";
+}
+
+function stripHtmlToText(html) {
+    return String(html || "")
+        .replace(/<style[\s\S]*?<\/style>/gi, "")
+        .replace(/<script[\s\S]*?<\/script>/gi, "")
+        .replace(/<br\s*\/?>/gi, "\n")
+        .replace(/<\/(p|div|li|h1|h2|h3|h4|tr)>/gi, "\n")
+        .replace(/<[^>]+>/g, "")
+        .replace(/&nbsp;/gi, " ")
+        .replace(/&amp;/gi, "&")
+        .replace(/&lt;/gi, "<")
+        .replace(/&gt;/gi, ">")
+        .replace(/\n{3,}/g, "\n\n")
+        .trim();
+}
+
+function getLogoBufferForEmail(settings, companyLogoBuffer) {
+    if (companyLogoBuffer)
+        return companyLogoBuffer;
+    try {
+        return fs_1.default.readFileSync(path_1.default.resolve(__dirname, "../assets/corporate-mart-logo.png"));
+    }
+    catch {
+        return null;
+    }
+}
+
+async function generateAndSendOfferForLead(lead, settings) {
+    if (!lead.email || !lead.email.trim()) {
+        throw new Error("Candidate email is required to send the offer letter");
+    }
+    let companyLogoBuffer = null;
+    if (settings?.companyLogoKey) {
+        try {
+            companyLogoBuffer = await storage_1.storageService.readBuffer(settings.companyLogoKey);
+        }
+        catch {
+            companyLogoBuffer = null;
+        }
+    }
+    const companyName = settings?.companyName || "corporate-mart";
+    const clientUrl = (process.env.CLIENT_URL || "http://localhost:5173").replace(/\/$/, "");
+    const onboardingUrl = `${clientUrl}/join`;
+    const roleLabel = lead.interestedRole || "Team Member";
+
+    const offerPdfBuffer = await (0, pdf_1.generateOfferLetterPdf)({
+        companyName,
+        companyAddress: settings?.companyAddress || "",
+        companyLogoBuffer,
+        candidateName: lead.name,
+        candidateEmail: lead.email,
+        candidatePhone: lead.phone,
+        role: roleLabel,
+        dateOfJoining: lead.dateOfJoining,
+        onboardingUrl,
+        templateText: settings?.offerLetterTemplateText || "",
+    });
+
+    const safeName = lead.name.replace(/[^a-zA-Z0-9_-]/g, "_") || "Candidate";
+    const attachments = [
+        {
+            filename: `Offer-Letter-${safeName}.pdf`,
+            content: offerPdfBuffer,
+            contentType: "application/pdf",
+        },
+    ];
+
+    if (settings?.offerLetterFileKey && settings.offerLetterFileKey.toLowerCase().endsWith(".pdf")) {
+        try {
+            const uploadedPdf = await storage_1.storageService.readBuffer(settings.offerLetterFileKey);
+            if (uploadedPdf && uploadedPdf.length > 100) {
+                attachments.push({
+                    filename: settings.offerLetterFileName || "Company-Offer-Annexure.pdf",
+                    content: uploadedPdf,
+                    contentType: "application/pdf",
+                });
+            }
+        }
+        catch {
+            // Optional annexure fallback
+        }
+    }
+
+    const emailLogoBuf = getLogoBufferForEmail(settings, companyLogoBuffer);
+    if (emailLogoBuf) {
+        attachments.push({
+            filename: "corporate-mart-logo.png",
+            content: emailLogoBuf,
+            contentType: "image/png",
+            cid: "corporatemart-logo",
+        });
+    }
+
+    const html = `
+      <div style="font-family:Segoe UI,Arial,sans-serif;max-width:620px;margin:0 auto;color:#0f172a;line-height:1.6;">
+        <div style="background:#0f172a;padding:24px;border-radius:14px 14px 0 0;text-align:center;">
+          ${emailLogoBuf ? `<img src="cid:corporatemart-logo" alt="${companyName}" style="height:34px;width:auto;margin-bottom:8px;" />` : `<h2 style="margin:0;color:#ffffff;">${companyName}</h2>`}
+          <p style="margin:4px 0 0 0;color:#93c5fd;font-size:12px;letter-spacing:0.12em;text-transform:uppercase;">Offer Letter &amp; Digital Onboarding</p>
+        </div>
+        <div style="background:#ffffff;border:1px solid #e2e8f0;border-top:none;padding:26px;border-radius:0 0 14px 14px;">
+          <p>Dear <strong>${lead.name}</strong>,</p>
+          <p>Congratulations! We are thrilled to welcome you to <strong>${companyName}</strong> as <strong>${roleLabel}</strong>.</p>
+          <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:15px;margin:16px 0;">
+            <p style="margin:4px 0;"><strong>Candidate Name:</strong> ${lead.name}</p>
+            <p style="margin:4px 0;"><strong>Selected Role:</strong> ${roleLabel}</p>
+            <p style="margin:4px 0;"><strong>Date of Joining:</strong> ${lead.dateOfJoining}</p>
+          </div>
+          <p>Your personalized <strong>Offer Letter PDF</strong> is attached to this email. To complete your joining formalities, please fill out our digital onboarding form using the button below:</p>
+          <div style="text-align:center;margin:22px 0;">
+            <a href="${onboardingUrl}" style="display:inline-block;background:#0284c7;color:#ffffff;text-decoration:none;font-weight:700;padding:12px 24px;border-radius:10px;font-size:14px;">Complete Onboarding Form</a>
+          </div>
+          <p style="font-size:12px;color:#64748b;">Or copy this link into your browser: <a href="${onboardingUrl}">${onboardingUrl}</a></p>
+          <p style="margin-top:18px;font-size:13px;color:#475569;">Warm regards,<br/><strong>Human Resources · ${companyName}</strong></p>
+        </div>
+      </div>`;
+
+    return mail_1.mailService.send({
+        to: lead.email.trim(),
+        subject: `Offer Letter & Onboarding Form (${roleLabel}) - ${companyName}`,
+        html,
+        attachments,
+    });
+}
+
+router.get("/", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req, res) => {
+    const callStatus = String(req.query.callStatus || "ALL");
+    const finalStatus = String(req.query.finalStatus || "ALL");
+    const interestedRole = String(req.query.interestedRole || "ALL");
+    const search = String(req.query.search || "").trim();
+
+    await (0, db_1.connectDB)();
+    const filter = { deletedAt: null };
+    if (callStatus && callStatus !== "ALL")
+        filter.callStatus = callStatus;
+    if (finalStatus && finalStatus !== "ALL")
+        filter.finalStatus = finalStatus;
+    if (interestedRole && interestedRole !== "ALL")
+        filter.interestedRole = interestedRole;
+    if (search) {
+        filter.$or = [
+            { name: { $regex: search, $options: "i" } },
+            { phone: { $regex: search, $options: "i" } },
+            { email: { $regex: search, $options: "i" } },
+            { city: { $regex: search, $options: "i" } },
+            { interestedRole: { $regex: search, $options: "i" } },
+        ];
+    }
+
+    const leads = await HiringLead_1.HiringLead.find(filter)
+        .sort({ createdAt: -1 })
+        .limit(500)
+        .lean();
+
+    res.json({ leads });
+});
+
+router.get("/daily-calls", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req, res) => {
+    const today = (0, utils_1.getISTDateTime)().dateStr;
+    const date = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.date || "")) ? String(req.query.date) : today;
+    await (0, db_1.connectDB)();
+    const leads = await HiringLead_1.HiringLead.find({
+        deletedAt: null,
+        "callLogs.date": date,
+    })
+        .select("name phone email city interestedRole callStatus callCount callLogs")
+        .lean();
+
+    const calls = [];
+    const uniqueLeadIds = new Set();
+    const breakdown = { HOT: 0, WARM: 0, NOT_PICKUP: 0, LOST: 0 };
+
+    for (const lead of leads) {
+        const matchingLogs = (lead.callLogs || []).filter((l) => l.date === date);
+        if (matchingLogs.length > 0) {
+            uniqueLeadIds.add(String(lead._id));
+        }
+        for (const log of matchingLogs) {
+            const st = log.status || lead.callStatus || "PENDING";
+            if (breakdown[st] !== undefined)
+                breakdown[st]++;
+            calls.push({
+                _id: String(log._id || `${lead._id}-${log.calledAt}`),
+                leadId: String(lead._id),
+                name: lead.name,
+                phone: lead.phone,
+                email: lead.email,
+                city: lead.city,
+                interestedRole: lead.interestedRole || "",
+                status: st,
+                callCount: lead.callCount || matchingLogs.length,
+                calledAt: log.calledAt,
+                calledByName: log.calledByName || "HR",
+                note: log.note || "",
+            });
+        }
+    }
+    calls.sort((a, b) => new Date(b.calledAt).getTime() - new Date(a.calledAt).getTime());
+
+    res.json({
+        date,
+        totalCalls: calls.length,
+        uniqueLeads: uniqueLeadIds.size,
+        breakdown,
+        calls,
+    });
+});
+
+router.post("/", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req, res) => {
+    const parsed = zod_1.z
+        .object({
+        name: zod_1.z.string().trim().min(2, "Candidate name is required").max(160),
+        phone: zod_1.z.string().trim().max(30).optional().default(""),
+        email: zod_1.z.string().trim().optional().default(""),
+        city: zod_1.z.string().trim().max(120).optional().default(""),
+        experience: zod_1.z.string().trim().max(200).optional().default(""),
+        source: zod_1.z.string().trim().max(120).optional().default(""),
+        remarks: zod_1.z.string().trim().max(1000).optional().default(""),
+    })
+        .safeParse(req.body);
+    if (!parsed.success) {
+        res.status(400).json({ error: parsed.error.issues[0]?.message || "Invalid lead data" });
+        return;
+    }
+    await (0, db_1.connectDB)();
+    const created = await HiringLead_1.HiringLead.create({
+        ...parsed.data,
+        email: parsed.data.email.toLowerCase(),
+        createdBy: req.user.userId,
+        updatedBy: req.user.userId,
+    });
+    res.status(201).json({ lead: created });
+});
+
+router.post("/import", (0, auth_1.requireRole)(["ADMIN", "HR"]), memUpload.single("file"), async (req, res) => {
+    try {
+        if (!req.file) {
+            res.status(400).json({ error: "Please select an Excel (.xlsx/.xls) or CSV (.csv) file" });
+            return;
+        }
+        const workbook = XLSX.read(req.file.buffer, { type: "buffer" });
+        const sheetName = workbook.SheetNames[0];
+        if (!sheetName) {
+            res.status(400).json({ error: "Uploaded spreadsheet has no sheets" });
+            return;
+        }
+        const rawRows = XLSX.utils.sheet_to_json(workbook.Sheets[sheetName], { defval: "" });
+        if (!rawRows.length) {
+            res.status(400).json({ error: "Spreadsheet is empty" });
+            return;
+        }
+
+        const docs = [];
+        let skippedCount = 0;
+
+        for (const raw of rawRows) {
+            const rowMap = {};
+            for (const [k, v] of Object.entries(raw)) {
+                rowMap[normKey(k)] = v;
+            }
+            const name = pickField(rowMap, ["name", "fullname", "candidatename", "leadname", "personname"]);
+            if (!name) {
+                skippedCount++;
+                continue;
+            }
+            const phone = pickField(rowMap, ["phone", "phonenumber", "mobile", "mobilenumber", "contact", "whatsapp"]);
+            const email = pickField(rowMap, ["email", "emailid", "mail", "emailaddress"]).toLowerCase();
+            const city = pickField(rowMap, ["city", "location", "address", "place"]);
+            const experience = pickField(rowMap, ["experience", "exp", "currentrole", "skills", "qualification"]);
+            const source = pickField(rowMap, ["source", "leadsource", "platform", "channel"]);
+            const remarks = pickField(rowMap, ["remarks", "notes", "comment", "comments"]);
+            const interestedRole = pickField(rowMap, ["role", "interestedrole", "position", "designation"]).toUpperCase();
+
+            docs.push({
+                name,
+                phone,
+                email,
+                city,
+                experience,
+                source,
+                remarks,
+                interestedRole,
+                createdBy: req.user.userId,
+                updatedBy: req.user.userId,
+            });
+        }
+
+        if (!docs.length) {
+            res.status(400).json({ error: "No valid rows found. Ensure your Excel/CSV has a 'Name' column." });
+            return;
+        }
+
+        await (0, db_1.connectDB)();
+        const inserted = await HiringLead_1.HiringLead.insertMany(docs);
+        await (0, audit_1.recordAuditLog)({
+            actor: req.user,
+            action: "LEADS_IMPORTED",
+            entityType: "HiringLead",
+            details: { importedCount: inserted.length, skippedCount, fileName: req.file.originalname },
+        });
+        res.status(201).json({ importedCount: inserted.length, skippedCount });
+    }
+    catch (err) {
+        res.status(400).json({ error: err instanceof Error ? err.message : "Failed to parse Excel/CSV file" });
+    }
+});
+
+router.get("/offer-template", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (_req, res) => {
+    const settings = await (0, cache_1.getCachedSettings)();
+    res.json({
+        templateText: settings?.offerLetterTemplateText || pdf_1.DEFAULT_OFFER_TEMPLATE,
+        defaultTemplate: pdf_1.DEFAULT_OFFER_TEMPLATE,
+        fileName: settings?.offerLetterFileName || "",
+        hasUploadedPdf: Boolean(settings?.offerLetterFileKey),
+    });
+});
+
+router.get("/offer-template/preview", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (_req, res) => {
+    const settings = await (0, cache_1.getCachedSettings)();
+    let companyLogoBuffer = null;
+    if (settings?.companyLogoKey) {
+        try {
+            companyLogoBuffer = await storage_1.storageService.readBuffer(settings.companyLogoKey);
+        }
+        catch {
+            companyLogoBuffer = null;
+        }
+    }
+    const clientUrl = (process.env.CLIENT_URL || "http://localhost:5173").replace(/\/$/, "");
+    const buf = await (0, pdf_1.generateOfferLetterPdf)({
+        companyName: settings?.companyName || "corporate-mart",
+        companyAddress: settings?.companyAddress || "",
+        companyLogoBuffer,
+        candidateName: "Aarav Sharma (Sample)",
+        role: "BDM",
+        dateOfJoining: new Date().toISOString().slice(0, 10),
+        onboardingUrl: `${clientUrl}/join`,
+        templateText: settings?.offerLetterTemplateText || "",
+    });
+    res.setHeader("Content-Type", "application/pdf");
+    res.setHeader("Content-Disposition", "inline; filename=\"Offer-Letter-Preview.pdf\"");
+    res.send(buf);
+});
+
+router.post("/offer-template", (0, auth_1.requireRole)(["ADMIN", "HR"]), memUpload.single("file"), async (req, res) => {
+    await (0, db_1.connectDB)();
+    let settings = await Settings_1.Settings.findOne({ key: "default" });
+    if (!settings)
+        settings = new Settings_1.Settings({ key: "default" });
+
+    if (req.file) {
+        const lower = req.file.originalname.toLowerCase();
+        if (lower.endsWith(".pdf")) {
+            const key = `company/offer-letter-${Date.now()}.pdf`;
+            await storage_1.storageService.saveBuffer(key, req.file.buffer, "application/pdf");
+            settings.offerLetterFileKey = key;
+            settings.offerLetterFileName = req.file.originalname;
+        }
+        else if (lower.endsWith(".docx")) {
+            const text = extractDocxText(req.file.buffer);
+            if (!text) {
+                res.status(400).json({ error: "Could not read text from .docx file. Try saving as .txt/.html or edit below." });
+                return;
+            }
+            settings.offerLetterTemplateText = text;
+            settings.offerLetterFileName = req.file.originalname;
+            settings.offerLetterFileKey = "";
+        }
+        else if (lower.endsWith(".txt") || lower.endsWith(".html") || lower.endsWith(".htm")) {
+            const raw = req.file.buffer.toString("utf8");
+            settings.offerLetterTemplateText = lower.endsWith(".txt") ? raw.trim() : stripHtmlToText(raw);
+            settings.offerLetterFileName = req.file.originalname;
+            settings.offerLetterFileKey = "";
+        }
+        else {
+            res.status(400).json({ error: "Supported Offer Letter formats: .pdf, .docx, .txt, .html" });
+            return;
+        }
+    }
+    else {
+        if (typeof req.body.templateText === "string") {
+            settings.offerLetterTemplateText = req.body.templateText;
+        }
+        if (req.body.clearUploadedFile) {
+            settings.offerLetterFileKey = "";
+            settings.offerLetterFileName = "";
+        }
+    }
+
+    await settings.save();
+    (0, cache_1.invalidateSettingsCache)();
+    await (0, audit_1.recordAuditLog)({
+        actor: req.user,
+        action: "OFFER_TEMPLATE_UPDATED",
+        entityType: "Settings",
+        entityId: "default",
+        details: { fileName: settings.offerLetterFileName || "Text Template" },
+    });
+
+    res.json({
+        ok: true,
+        templateText: settings.offerLetterTemplateText || pdf_1.DEFAULT_OFFER_TEMPLATE,
+        fileName: settings.offerLetterFileName || "",
+        hasUploadedPdf: Boolean(settings.offerLetterFileKey),
+    });
+});
+
+router.patch("/:id", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req, res) => {
+    const parsed = zod_1.z
+        .object({
+        name: zod_1.z.string().trim().min(2).max(160).optional(),
+        phone: zod_1.z.string().trim().max(30).optional(),
+        email: zod_1.z.string().trim().optional(),
+        city: zod_1.z.string().trim().max(120).optional(),
+        experience: zod_1.z.string().trim().max(200).optional(),
+        callStatus: zod_1.z.enum(["PENDING", "HOT", "WARM", "LOST", "NOT_PICKUP"]).optional(),
+        interestedRole: zod_1.z.string().trim().max(80).optional(),
+        interviewDate: zod_1.z.string().trim().optional(),
+        interviewTime: zod_1.z.string().trim().optional(),
+        finalStatus: zod_1.z.enum(["PENDING", "SELECTED", "REJECTED", "HOLD", "NOT_INTERESTED"]).optional(),
+        dateOfJoining: zod_1.z.string().trim().optional(),
+        remarks: zod_1.z.string().trim().max(1000).optional(),
+        sendOffer: zod_1.z.boolean().optional(),
+        logCall: zod_1.z.boolean().optional(),
+        callNote: zod_1.z.string().trim().max(300).optional(),
+    })
+        .safeParse(req.body);
+    if (!parsed.success) {
+        res.status(400).json({ error: parsed.error.issues[0]?.message || "Invalid lead update" });
+        return;
+    }
+
+    await (0, db_1.connectDB)();
+    const lead = await HiringLead_1.HiringLead.findOne({ _id: req.params.id, deletedAt: null });
+    if (!lead) {
+        res.status(404).json({ error: "Lead not found" });
+        return;
+    }
+
+    const { sendOffer, logCall, callNote, ...updates } = parsed.data;
+    if (updates.email !== undefined)
+        updates.email = updates.email.toLowerCase();
+    const shouldLogCall = Boolean(logCall) || (updates.callStatus !== undefined && updates.callStatus !== "PENDING");
+    Object.assign(lead, updates);
+    lead.updatedBy = req.user.userId;
+
+    if (shouldLogCall) {
+        const now = new Date();
+        const todayStr = (0, utils_1.getISTDateTime)().dateStr;
+        lead.callCount = (lead.callCount || 0) + 1;
+        lead.lastCalledAt = now;
+        if (!Array.isArray(lead.callLogs)) {
+            lead.callLogs = [];
+        }
+        lead.callLogs.push({
+            calledAt: now,
+            date: todayStr,
+            status: lead.callStatus || "PENDING",
+            note: callNote || "",
+            calledByName: req.user.name || "HR",
+        });
+    }
+
+    let offerEmailSent = false;
+    let offerEmailError = "";
+
+    const shouldSendOffer = Boolean(lead.dateOfJoining) && (sendOffer === true || (sendOffer !== false && lead.offerStatus !== "SENT" && updates.dateOfJoining));
+    if (shouldSendOffer) {
+        try {
+            const settings = await (0, cache_1.getCachedSettings)();
+            await generateAndSendOfferForLead(lead, settings);
+            lead.offerStatus = "SENT";
+            lead.offerSentAt = new Date();
+            lead.offerError = "";
+            offerEmailSent = true;
+            await (0, audit_1.recordAuditLog)({
+                actor: req.user,
+                action: "LEAD_OFFER_SENT",
+                entityType: "HiringLead",
+                entityId: String(lead._id),
+                details: { name: lead.name, email: lead.email, role: lead.interestedRole, dateOfJoining: lead.dateOfJoining },
+            });
+        }
+        catch (err) {
+            offerEmailError = err instanceof Error ? err.message : "Failed to send offer email";
+            lead.offerStatus = "FAILED";
+            lead.offerError = offerEmailError;
+        }
+    }
+
+    await lead.save();
+    res.json({ lead, offerEmailSent, offerEmailError });
+});
+
+router.get("/:id/offer-pdf", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req, res) => {
+    await (0, db_1.connectDB)();
+    const lead = await HiringLead_1.HiringLead.findOne({ _id: req.params.id, deletedAt: null }).lean();
+    if (!lead) {
+        res.status(404).json({ error: "Lead not found" });
+        return;
+    }
+    const settings = await (0, cache_1.getCachedSettings)();
+    let companyLogoBuffer = null;
+    if (settings?.companyLogoKey) {
+        try {
+            companyLogoBuffer = await storage_1.storageService.readBuffer(settings.companyLogoKey);
+        }
+        catch {
+            companyLogoBuffer = null;
+        }
+    }
+    const clientUrl = (process.env.CLIENT_URL || "http://localhost:5173").replace(/\/$/, "");
+    const buf = await (0, pdf_1.generateOfferLetterPdf)({
+        companyName: settings?.companyName || "corporate-mart",
+        companyAddress: settings?.companyAddress || "",
+        companyLogoBuffer,
+        candidateName: lead.name,
+        candidateEmail: lead.email,
+        candidatePhone: lead.phone,
+        role: lead.interestedRole || "Team Member",
+        dateOfJoining: lead.dateOfJoining || "TBD",
+        onboardingUrl: `${clientUrl}/join`,
+        templateText: settings?.offerLetterTemplateText || "",
+    });
+    const safeName = lead.name.replace(/[^a-zA-Z0-9_-]/g, "_") || "Candidate";
+    res.setHeader("Content-Type", "application/pdf");
+    res.setHeader("Content-Disposition", `inline; filename="Offer-Letter-${safeName}.pdf"`);
+    res.send(buf);
+});
+
+router.delete("/:id", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req, res) => {
+    await (0, db_1.connectDB)();
+    await HiringLead_1.HiringLead.updateOne({ _id: req.params.id, deletedAt: null }, { $set: { deletedAt: new Date() } });
+    res.json({ ok: true });
+});
+
+exports.default = router;

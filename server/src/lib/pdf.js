@@ -4,6 +4,8 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
 };
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.generateSalarySlipPdf = generateSalarySlipPdf;
+exports.generateOfferLetterPdf = generateOfferLetterPdf;
+exports.DEFAULT_OFFER_TEMPLATE = void 0;
 const fs_1 = __importDefault(require("fs"));
 const path_1 = __importDefault(require("path"));
 const utils_1 = require("./utils");
@@ -287,6 +289,153 @@ async function generateSalarySlipPdf(data) {
             .fontSize(8)
             .fillColor("#64748b")
             .text("This is a computer-generated salary slip and does not require a physical signature.", 40, 770, { width: pageWidth, align: "center" });
+        doc.end();
+    });
+}
+
+const DEFAULT_OFFER_TEMPLATE = `Dear {{NAME}},
+
+We are delighted to offer you the position of {{ROLE}} at {{COMPANY_NAME}}.
+
+After our interview and evaluation, we believe your skills, energy, and experience will be a great addition to our team.
+
+Key Joining Details:
+- Position / Role: {{ROLE}}
+- Date of Joining: {{DATE_OF_JOINING}}
+- Working Hours: 09:30 AM to 06:30 PM (Monday to Saturday, Sunday Weekly Off)
+- Work Location: {{COMPANY_NAME}}
+
+Before your joining date, please complete your digital onboarding and KYC verification using the onboarding form link shared in your email.
+
+We look forward to welcoming you to the {{COMPANY_NAME}} family!
+
+Warm regards,
+Human Resources Department
+{{COMPANY_NAME}}`;
+
+exports.DEFAULT_OFFER_TEMPLATE = DEFAULT_OFFER_TEMPLATE;
+
+function applyOfferPlaceholders(template, data) {
+    const raw = (template && template.trim()) ? template : DEFAULT_OFFER_TEMPLATE;
+    return raw
+        .replace(/\{\{\s*(?:CANDIDATE_NAME|EMPLOYEE_NAME|NAME)\s*\}\}|\[(?:Candidate Name|Employee Name|Name)\]|\{(?:Candidate Name|Name)\}/gi, data.candidateName || "Candidate")
+        .replace(/\{\{\s*(?:ROLE|DESIGNATION|POSITION)\s*\}\}|\[(?:Role|Designation|Position)\]/gi, data.role || "Team Member")
+        .replace(/\{\{\s*(?:DATE_OF_JOINING|JOINING_DATE|DOJ)\s*\}\}|\[(?:Date of Joining|Joining Date|DOJ)\]/gi, data.dateOfJoining || "TBD")
+        .replace(/\{\{\s*(?:COMPANY_NAME|COMPANY)\s*\}\}|\[Company Name\]/gi, data.companyName || "corporate-mart")
+        .replace(/\{\{\s*EMAIL\s*\}\}|\[Email\]/gi, data.candidateEmail || "")
+        .replace(/\{\{\s*PHONE\s*\}\}|\[Phone\]/gi, data.candidatePhone || "");
+}
+
+/**
+ * Generates a branded CorporateMart Offer Letter PDF with candidate name, role, and joining date swapped in.
+ */
+async function generateOfferLetterPdf(data) {
+    const PDFDocument = await getPdfKit();
+    return new Promise((resolve, reject) => {
+        const doc = new PDFDocument({ size: "A4", margin: 45 });
+        const chunks = [];
+        doc.on("data", (chunk) => chunks.push(chunk));
+        doc.on("end", () => resolve(Buffer.concat(chunks)));
+        doc.on("error", reject);
+
+        const pageWidth = doc.page.width - 90;
+        doc.rect(45, 40, pageWidth, 68).fillColor("#0f172a").fill();
+
+        const defaultLogo = !data.companyLogoBuffer ? getDefaultLogoBuffer() : null;
+        const activeLogo = data.companyLogoBuffer || defaultLogo;
+        let drewWordmark = false;
+        if (activeLogo) {
+            try {
+                if (defaultLogo) {
+                    doc.image(activeLogo, 57, 48, { height: 28 });
+                    drewWordmark = true;
+                }
+                else {
+                    doc.image(activeLogo, 57, 50, { height: 46 });
+                }
+            }
+            catch {
+                drewWordmark = false;
+            }
+        }
+        if (drewWordmark) {
+            doc
+                .font("Helvetica")
+                .fontSize(8.5)
+                .fillColor("#cbd5e1")
+                .text(data.companyAddress || "", 57, 83, { width: 340 });
+        }
+        else {
+            const textStartX = data.companyLogoBuffer ? 120 : 60;
+            doc
+                .fillColor("#ffffff")
+                .font("Helvetica-Bold")
+                .fontSize(16)
+                .text(data.companyName || "corporate-mart", textStartX, 50, { width: 310 });
+            doc
+                .font("Helvetica")
+                .fontSize(9)
+                .fillColor("#cbd5e1")
+                .text(data.companyAddress || "", textStartX, 71, { width: 310 });
+        }
+
+        doc
+            .font("Helvetica-Bold")
+            .fontSize(11)
+            .fillColor("#ffffff")
+            .text("OFFER LETTER", 45, 52, { width: pageWidth - 15, align: "right" });
+        doc
+            .font("Helvetica")
+            .fontSize(9.5)
+            .fillColor("#93c5fd")
+            .text(`Date: ${data.issueDate || new Date().toISOString().slice(0, 10)}`, 45, 69, {
+            width: pageWidth - 15,
+            align: "right",
+        });
+
+        let y = 128;
+        doc.rect(45, y, pageWidth, 64).fillColor("#f8fafc").fill();
+        doc.rect(45, y, pageWidth, 64).strokeColor("#cbd5e1").lineWidth(1).stroke();
+        doc.font("Helvetica-Bold").fontSize(9).fillColor("#475569").text("CANDIDATE:", 58, y + 12);
+        doc.font("Helvetica-Bold").fontSize(11).fillColor("#0f172a").text(data.candidateName || "Candidate", 130, y + 11);
+        doc.font("Helvetica-Bold").fontSize(9).fillColor("#475569").text("ROLE:", 58, y + 32);
+        doc.font("Helvetica").fontSize(10).fillColor("#0f172a").text(data.role || "Team Member", 130, y + 31);
+        doc.font("Helvetica-Bold").fontSize(9).fillColor("#475569").text("JOINING DATE:", 310, y + 32);
+        doc.font("Helvetica-Bold").fontSize(10).fillColor("#0369a1").text(data.dateOfJoining || "TBD", 395, y + 31);
+
+        y += 84;
+        const resolvedBody = applyOfferPlaceholders(data.templateText, data);
+        doc
+            .font("Helvetica")
+            .fontSize(10.5)
+            .fillColor("#1e293b")
+            .text(resolvedBody, 45, y, {
+            width: pageWidth,
+            lineGap: 4,
+            align: "left",
+        });
+
+        if (data.onboardingUrl) {
+            const boxY = Math.max(doc.y + 20, 620);
+            if (boxY < 710) {
+                doc.rect(45, boxY, pageWidth, 50).fillColor("#eff6ff").fill();
+                doc.rect(45, boxY, pageWidth, 50).strokeColor("#93c5fd").stroke();
+                doc.font("Helvetica-Bold").fontSize(9.5).fillColor("#1d4ed8").text("Digital Onboarding Form Link:", 58, boxY + 10);
+                doc.font("Helvetica").fontSize(9).fillColor("#0f172a").text(data.onboardingUrl, 58, boxY + 26, { width: pageWidth - 26 });
+            }
+        }
+
+        doc
+            .moveTo(45, 760)
+            .lineTo(45 + pageWidth, 760)
+            .strokeColor("#e2e8f0")
+            .stroke();
+        doc
+            .font("Helvetica-Oblique")
+            .fontSize(8)
+            .fillColor("#64748b")
+            .text(`Generated by ${data.companyName || "corporate-mart"} HR Suite`, 45, 770, { width: pageWidth, align: "center" });
+
         doc.end();
     });
 }

@@ -17,7 +17,7 @@ export default function OnboardingQueuePage() {
     const [status, setStatus] = useState("ALL");
     const [search, setSearch] = useState("");
     const deferredSearch = useDeferredValue(search);
-    const [dateFilter, setDateFilter] = useState(getTodayDate());
+    const [dateFilter, setDateFilter] = useState("");
     const [qrDataUrl, setQrDataUrl] = useState("");
     const [qrOpen, setQrOpen] = useState(false);
     const [copied, setCopied] = useState(false);
@@ -97,15 +97,15 @@ export default function OnboardingQueuePage() {
             <option value="APPROVED">Approved</option>
             <option value="REJECTED">Rejected</option>
           </Select>
-          <div className="flex items-center gap-2 shrink-0">
-            <Input type="date" value={dateFilter} onChange={(e) => setDateFilter(e.target.value)} className="w-44 shrink-0" title="Filter by submission date"/>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <Input type="date" value={dateFilter} onChange={(e) => setDateFilter(e.target.value)} className="w-full sm:w-44 shrink-0" title="Filter by submission date"/>
             <Button type="button" size="sm" variant="outline" onClick={() => setDateFilter((prev) => prev ? "" : getTodayDate())} className="h-10 whitespace-nowrap">
               {dateFilter ? "Show All Dates" : "Today Only"}
             </Button>
-            {(search.trim() || status !== "ALL" || dateFilter !== getTodayDate()) && (<Button type="button" size="sm" variant="outline" onClick={() => {
+            {(search.trim() || status !== "ALL" || dateFilter !== "") && (<Button type="button" size="sm" variant="outline" onClick={() => {
                     setSearch("");
                     setStatus("ALL");
-                    setDateFilter(getTodayDate());
+                    setDateFilter("");
                 }} className="h-10 whitespace-nowrap">
                 <RotateCcw className="w-3.5 h-3.5"/> Reset
               </Button>)}

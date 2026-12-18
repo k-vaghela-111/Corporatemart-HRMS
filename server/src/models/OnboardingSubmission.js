@@ -72,7 +72,7 @@ const OnboardingSubmissionSchema = new mongoose_1.Schema({
         institution: { type: String, default: "" },
         passingYear: { type: String, default: "" },
         percentage: { type: String, default: "" },
-        certificateKey: { type: String, required: true },
+        certificateKey: { type: String, default: "" },
     },
     identity: {
         aadhaarEnc: { type: String, required: true },
@@ -89,11 +89,11 @@ const OnboardingSubmissionSchema = new mongoose_1.Schema({
         holderName: { type: String, required: true },
         bankName: { type: String, required: true },
         accountEnc: { type: String, required: true },
-        accountHash: { type: String, required: true },
+        accountHash: { type: String, default: "" },
         accountMasked: { type: String, required: true },
         ifsc: { type: String, required: true, uppercase: true },
         branch: { type: String, required: true },
-        chequeKey: { type: String, required: true },
+        chequeKey: { type: String, default: "" },
     },
     previousEmployment: {
         lastCompany: { type: String, default: "" },

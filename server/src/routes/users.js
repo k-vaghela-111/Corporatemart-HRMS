@@ -9,7 +9,11 @@ const zod_1 = require("zod");
 const db_1 = require("../lib/db");
 const auth_1 = require("../lib/auth");
 const User_1 = require("../models/User");
+const Employee_1 = require("../models/Employee");
+const SalaryStructure_1 = require("../models/SalaryStructure");
 const audit_1 = require("../lib/audit");
+const crypto_1 = require("../lib/crypto");
+const cache_1 = require("../lib/cache");
 const router = (0, express_1.Router)();
 router.use((0, auth_1.requireRole)(["ADMIN"]));
 const createUserSchema = zod_1.z.object({
@@ -24,7 +28,7 @@ const createUserSchema = zod_1.z.object({
 router.get("/", async (_req, res) => {
     await (0, db_1.connectDB)();
     const users = await User_1.User.find({ deletedAt: null })
-        .select("-passwordHash -resetTokenHash -resetTokenExpiry")
+        .select("-passwordHash -passwordEnc -resetTokenHash -resetTokenExpiry")
         .sort({ createdAt: -1 })
         .lean();
     res.json({ users });
@@ -51,6 +55,7 @@ router.post("/", async (req, res) => {
         name: parsed.data.name,
         email: parsed.data.email.toLowerCase(),
         passwordHash,
+        passwordEnc: (0, crypto_1.encryptField)(parsed.data.password),
         role: parsed.data.role,
         phone: parsed.data.phone || "",
         dob: parsed.data.dob || "",
@@ -103,6 +108,7 @@ router.patch("/:id", async (req, res) => {
     }
     if (parsed.data.newPassword) {
         target.passwordHash = await bcryptjs_1.default.hash(parsed.data.newPassword, 10);
+        target.passwordEnc = (0, crypto_1.encryptField)(parsed.data.newPassword);
     }
     if (parsed.data.unlock) {
         target.failedLoginAttempts = 0;
@@ -140,6 +146,44 @@ router.delete("/:id", async (req, res) => {
         action: "USER_DELETED",
         entityType: "User",
         entityId: String(req.params.id),
+    });
+    res.json({ ok: true });
+});
+router.delete("/:id", async (req, res) => {
+    await (0, db_1.connectDB)();
+    const target = await User_1.User.findOne({ _id: req.params.id, deletedAt: null });
+    if (!target) {
+        res.status(404).json({ error: "User not found" });
+        return;
+    }
+    if (String(target._id) === req.user.userId) {
+        res.status(400).json({ error: "Cannot remove your own admin account" });
+        return;
+    }
+    const now = new Date();
+    target.isActive = false;
+    target.deletedAt = now;
+    await target.save();
+    if (target.employeeId) {
+        await Promise.all([
+            Employee_1.Employee.updateOne(
+                { _id: target.employeeId, deletedAt: null },
+                { $set: { deletedAt: now, status: "EXITED" } }
+            ),
+            SalaryStructure_1.SalaryStructure.updateMany(
+                { employeeId: target.employeeId, isActive: true },
+                { $set: { isActive: false } }
+            ),
+        ]);
+    }
+    (0, cache_1.invalidateUserMetaCache)(target._id);
+    (0, cache_1.invalidateDashboardCache)();
+    await (0, audit_1.recordAuditLog)({
+        actor: req.user,
+        action: "USER_REMOVED",
+        entityType: "User",
+        entityId: String(target._id),
+        details: { email: target.email, role: target.role, employeeId: target.employeeId ? String(target.employeeId) : null },
     });
     res.json({ ok: true });
 });

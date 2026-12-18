@@ -30,26 +30,40 @@ function getDevMailDir() {
     }
     return path_1.default.resolve(SERVER_ROOT, "./dev-emails");
 }
+let cachedSmtpTransporter = null;
+let cachedSmtpKey = "";
+function getSmtpTransporter() {
+    const port = Number(process.env.SMTP_PORT || 587);
+    const secure = process.env.SMTP_SECURE
+        ? process.env.SMTP_SECURE === "true"
+        : port === 465;
+    const key = `${process.env.SMTP_HOST}:${port}:${secure}:${process.env.SMTP_USER}`;
+    if (cachedSmtpTransporter && cachedSmtpKey === key) {
+        return cachedSmtpTransporter;
+    }
+    cachedSmtpTransporter = nodemailer_1.default.createTransport({
+        pool: true,
+        maxConnections: 3,
+        maxMessages: 100,
+        host: process.env.SMTP_HOST,
+        port,
+        secure,
+        auth: {
+            user: process.env.SMTP_USER,
+            pass: process.env.SMTP_PASS,
+        },
+        connectionTimeout: 15000,
+        greetingTimeout: 15000,
+        socketTimeout: 20000,
+    });
+    cachedSmtpKey = key;
+    return cachedSmtpTransporter;
+}
 exports.mailService = {
     async send(options) {
         const from = process.env.MAIL_FROM || (process.env.SMTP_USER ? `Corporate Mart <${process.env.SMTP_USER}>` : "HR Payroll <noreply@demo.local>");
         if (getMailDriver() === "smtp") {
-            const port = Number(process.env.SMTP_PORT || 587);
-            const secure = process.env.SMTP_SECURE
-                ? process.env.SMTP_SECURE === "true"
-                : port === 465;
-            const transporter = nodemailer_1.default.createTransport({
-                host: process.env.SMTP_HOST,
-                port,
-                secure,
-                auth: {
-                    user: process.env.SMTP_USER,
-                    pass: process.env.SMTP_PASS,
-                },
-                connectionTimeout: 15000,
-                greetingTimeout: 15000,
-                socketTimeout: 20000,
-            });
+            const transporter = getSmtpTransporter();
             const info = await transporter.sendMail({
                 from,
                 to: options.to,
@@ -60,6 +74,7 @@ exports.mailService = {
                     filename: a.filename,
                     content: a.content,
                     contentType: a.contentType,
+                    ...(a.cid ? { cid: a.cid } : {}),
                 })),
             });
             return { messageId: info.messageId, driver: "smtp" };

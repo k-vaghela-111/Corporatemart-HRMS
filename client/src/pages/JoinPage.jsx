@@ -58,6 +58,7 @@ const INITIAL_STATE = {
         status: "FIT",
         description: "",
     },
+    profilePhotoKey: "",
     declarationAccepted: false,
 };
 export default function JoinPage() {
@@ -149,6 +150,8 @@ export default function JoinPage() {
         if (currentStep === 0) {
             const p = form.personal;
             const today = getTodayDate();
+            if (!form.profilePhotoKey)
+                return "Please upload your passport size photo (JPG or PNG).";
             if (!p.fullName.trim() || p.fullName.trim().length < 2)
                 return "Please enter your full name (minimum 2 characters).";
             if (!p.dob || !/^(19|20)\d{2}-\d{2}-\d{2}$/.test(p.dob) || p.dob > today)
@@ -274,6 +277,7 @@ export default function JoinPage() {
                     bank: { ...form.bank, ifsc: form.bank.ifsc.toUpperCase() },
                     previousEmployment: form.previousEmployment,
                     health: form.health,
+                    profilePhotoKey: form.profilePhotoKey,
                     declarationAccepted: true,
                 }),
             });
@@ -444,6 +448,9 @@ export default function JoinPage() {
                 <input type="text" value={form.honeypot} onChange={(e) => setForm((p) => ({ ...p, honeypot: e.target.value }))} className="hidden" tabIndex={-1} autoComplete="off"/>
 
                 {step === 0 && (<div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div className="sm:col-span-2">
+                      <FileUpload label="Passport Size Photo" required accept="image/jpeg,image/png" value={form.profilePhotoKey} onChange={(k) => setForm((p) => ({ ...p, profilePhotoKey: k }))}/>
+                    </div>
                     <div className="sm:col-span-2">
                       <Label required>Full Name</Label>
                       <Input value={form.personal.fullName} onChange={(e) => setForm((p) => ({

@@ -1,8 +1,9 @@
-import { useDeferredValue, useMemo, useState } from "react";
+import { useDeferredValue, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { Search, Eye, AlertCircle, FileSpreadsheet, RotateCcw } from "lucide-react";
 import { BrandedLoader, Button, Card, Input, Select, StatusBadge, } from "../components/ui/primitives";
+import { Pagination } from "../components/ui/pagination";
 import { formatINR } from "../lib/utils";
 import { exportToExcel } from "../lib/export-excel";
 const DEFAULT_DEPARTMENTS = ["Engineering", "Sales", "Operations", "HR", "Finance"];
@@ -13,6 +14,11 @@ export default function EmployeesPage() {
     const [status, setStatus] = useState("ACTIVE");
     const [empTypeFilter, setEmpTypeFilter] = useState("ALL");
     const [docsFilter, setDocsFilter] = useState("ALL");
+    const [page, setPage] = useState(1);
+    const PAGE_SIZE = 10;
+    useEffect(() => {
+        setPage(1);
+    }, [deferredSearch, department, status, empTypeFilter, docsFilter]);
     const { data, isLoading } = useQuery({
         queryKey: ["employees", deferredSearch, department, status],
         queryFn: () => fetch(`/api/employees?search=${encodeURIComponent(deferredSearch)}&department=${encodeURIComponent(department)}&status=${encodeURIComponent(status)}`, { credentials: "include" }).then((r) => r.json()),
@@ -28,6 +34,9 @@ export default function EmployeesPage() {
             return false;
         return true;
     }), [rawEmployees, empTypeFilter, docsFilter]);
+    const totalPages = Math.max(1, Math.ceil(employees.length / PAGE_SIZE));
+    const safePage = Math.min(page, totalPages);
+    const paginatedEmployees = employees.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
     const hasActiveFilters = Boolean(search.trim()) || department !== "ALL" || status !== "ACTIVE" || empTypeFilter !== "ALL" || docsFilter !== "ALL";
     function clearFilters() {
         setSearch("");
@@ -124,11 +133,11 @@ export default function EmployeesPage() {
                   <td colSpan={7}>
                     <BrandedLoader label="Loading employee directory..."/>
                   </td>
-                </tr>) : employees.length === 0 ? (<tr>
+                </tr>) : paginatedEmployees.length === 0 ? (<tr>
                   <td colSpan={7} className="px-4 py-10 text-center text-slate-500">
                     No employees match your filters.
                   </td>
-                </tr>) : (employees.map((e) => (<tr key={e._id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+                </tr>) : (paginatedEmployees.map((e) => (<tr key={e._id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
                       <td className="px-4 py-3 font-mono text-xs font-semibold">
                         {e.employeeCode}
                       </td>
@@ -165,6 +174,7 @@ export default function EmployeesPage() {
             </tbody>
           </table>
         </div>
+        <Pagination page={safePage} totalItems={employees.length} pageSize={PAGE_SIZE} onPageChange={setPage}/>
       </Card>
     </div>);
 }

@@ -67,7 +67,7 @@ export default function EmployeeLeavesPage() {
                 toast(d.error || "Failed to submit leave request", "error");
                 return;
             }
-            toast("Advance leave request submitted to HR!", "success");
+            toast("Advance leave request submitted to HR & Admin!", "success");
             setConfirmOpen(false);
             setReason("");
             qc.invalidateQueries({ queryKey: ["leaves"] });
@@ -87,7 +87,7 @@ export default function EmployeeLeavesPage() {
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Advance Leave Requests</h1>
           <p className="text-sm text-slate-500 dark:text-slate-400">
-            Apply for advance or planned leave and track HR approval status.
+            Apply for advance or planned leave and track HR confirmation &amp; attendance mark status.
           </p>
         </div>
 
@@ -147,12 +147,13 @@ export default function EmployeeLeavesPage() {
                     <th className="px-4 py-3">Dates</th>
                     <th className="px-4 py-3">Days</th>
                     <th className="px-4 py-3">Reason</th>
+                    <th className="px-4 py-3">Marked As</th>
                     <th className="px-4 py-3">Status</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
                   {leaves.length === 0 ? (
-                    <tr><td colSpan={5} className="px-4 py-10 text-center text-slate-500">No leave requests submitted yet.</td></tr>
+                    <tr><td colSpan={6} className="px-4 py-10 text-center text-slate-500">No leave requests submitted yet.</td></tr>
                   ) : leaves.map((l) => (
                     <tr key={l._id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/35">
                       <td className="px-4 py-3 font-semibold text-xs">{l.leaveType}</td>
@@ -161,6 +162,15 @@ export default function EmployeeLeavesPage() {
                       </td>
                       <td className="px-4 py-3 tabular-nums font-semibold">{l.days}</td>
                       <td className="px-4 py-3 text-xs text-slate-600 dark:text-slate-300">{l.reason}</td>
+                      <td className="px-4 py-3 text-xs">
+                        {l.status === "APPROVED" && l.approvedMarkAs ? (
+                          <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300">
+                            {l.days === 0.5 ? "Half Day" : l.approvedMarkAs === "PAID_LEAVE" ? "Paid Leave" : "Leave (Unpaid)"}
+                          </span>
+                        ) : (
+                          <span className="text-slate-400">Awaiting HR</span>
+                        )}
+                      </td>
                       <td className="px-4 py-3"><StatusBadge status={l.status}/></td>
                     </tr>
                   ))}

@@ -14,6 +14,7 @@ const OnboardingSubmission_1 = require("../models/OnboardingSubmission");
 const Employee_1 = require("../models/Employee");
 const SalaryStructure_1 = require("../models/SalaryStructure");
 const User_1 = require("../models/User");
+const Announcement_1 = require("../models/Announcement");
 const validators_1 = require("../lib/validators");
 const crypto_2 = require("../lib/crypto");
 const rate_limit_1 = require("../lib/rate-limit");
@@ -441,134 +442,160 @@ router.post("/:id/review", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req,
         });
         return;
     }
-    const result = await (0, db_1.withTransaction)(async (session) => {
-        const count = await Employee_1.Employee.countDocuments({}, { session: session ?? undefined });
-        let seq = count + 1;
-        let employeeCode = `EMP-${String(seq).padStart(4, "0")}`;
-        while (await Employee_1.Employee.exists({ employeeCode }).session(session ?? null)) {
-            seq++;
-            employeeCode = `EMP-${String(seq).padStart(4, "0")}`;
-        }
-        const [createdEmp] = await Employee_1.Employee.create([
-            {
-                employeeCode,
-                status: "ACTIVE",
-                onboardingId: sub._id,
-                personal: { ...sub.personal, profilePhotoKey: sub.profilePhotoKey },
-                family: sub.family,
-                education: sub.education,
-                health: sub.health,
-                identity: {
-                    aadhaarEnc: sub.identity.aadhaarEnc,
-                    aadhaarHash: sub.identity.aadhaarHash,
-                    aadhaarMasked: sub.identity.aadhaarMasked,
-                    aadhaarFrontKey: sub.identity.aadhaarFrontKey,
-                    aadhaarBackKey: sub.identity.aadhaarBackKey,
-                    panEnc: sub.identity.panEnc,
-                    panHash: sub.identity.panHash,
-                    panMasked: sub.identity.panMasked,
-                    panDocKey: sub.identity.panDocKey,
-                },
-                bank: {
-                    holderName: sub.bank.holderName,
-                    bankName: sub.bank.bankName,
-                    accountEnc: sub.bank.accountEnc,
-                    accountMasked: sub.bank.accountMasked,
-                    ifsc: sub.bank.ifsc,
-                    branch: sub.bank.branch,
-                    chequeKey: sub.bank.chequeKey,
-                },
-                documents: {
-                    lastSlipKey: sub.previousEmployment.lastSlipKey,
-                    joiningLetterKey: sub.previousEmployment.joiningLetterKey,
-                    lastSalary: sub.previousEmployment.lastSalary,
-                    experienceLetterKey: sub.previousEmployment.experienceLetterKey,
-                    certificateKey: sub.education?.certificateKey || sub.previousEmployment.certificateKey,
-                    uan: sub.previousEmployment.uan,
-                    highestQualification: sub.education?.highestQualification || sub.previousEmployment.highestQualification,
-                },
-                employment,
-            },
-        ], { session: session ?? undefined });
-        const toPaise = (r) => Math.round((Number(r) || 0) * 100);
-        const basicPaise = toPaise(salary.basicRupees);
-        const hraPaise = toPaise(salary.hraRupees);
-        const daPaise = toPaise(salary.daRupees);
-        const allowancesPaise = toPaise(salary.allowancesRupees);
-        const incentivePaise = toPaise(salary.incentiveRupees);
-        const weeklyIncentivePaise = toPaise(salary.weeklyIncentiveRupees);
-        const computedGross = basicPaise + hraPaise + daPaise + allowancesPaise + incentivePaise;
-        await SalaryStructure_1.SalaryStructure.create([
-            {
-                employeeId: createdEmp._id,
-                effectiveFrom: employment.dateOfJoining,
-                monthlyGrossPaise: computedGross > 0 ? computedGross : toPaise(salary.monthlyGrossRupees),
-                basicPaise,
-                hraPaise,
-                daPaise,
-                allowancesPaise,
-                incentivePaise,
-                weeklyIncentivePaise,
-                pfPaise: toPaise(salary.pfRupees),
-                esiPaise: toPaise(salary.esiRupees),
-                ptPaise: toPaise(salary.ptRupees),
-                tdsPaise: toPaise(salary.tdsRupees),
-                isActive: true,
-                createdBy: req.user.userId,
-            },
-        ], { session: session ?? undefined });
-        sub.status = "APPROVED";
-        sub.remarks = remarks || "";
-        sub.reviewedBy = req.user.userId;
-        sub.reviewedAt = new Date();
-        sub.employeeId = createdEmp._id;
-        await sub.save({ session: session ?? undefined });
-        return createdEmp;
-    });
-    const tempPassword = `CM-${crypto_1.default.randomBytes(3).toString("hex").toUpperCase()}`;
-    const passwordHash = await bcryptjs_1.default.hash(tempPassword, 10);
-    await User_1.User.findOneAndUpdate(
-        { email: sub.personal.email.toLowerCase() },
-        {
-            $set: {
-                email: sub.personal.email.toLowerCase(),
-                passwordHash,
-                name: sub.personal.fullName,
-                role: "EMPLOYEE",
-                employeeId: result._id,
-                isActive: true,
-                failedLoginAttempts: 0,
-                lockUntil: null,
-                deletedAt: null,
-            },
-        },
-        { upsert: true, new: true }
-    );
-    const settingsDoc = await Settings_1.Settings.findOne({ key: "default" }).lean();
-    const companyName = settingsDoc?.companyName || "CorporateMart";
-    const portalUrl = `${(process.env.CLIENT_URL || "http://localhost:5173").replace(/\/$/, "")}/login`;
-    await (0, audit_1.recordAuditLog)({
-        actor: req.user,
-        action: "ONBOARDING_APPROVED",
-        entityType: "Employee",
-        entityId: String(result._id),
-        details: {
-            referenceNo: sub.referenceNo,
-            employeeCode: result.employeeCode,
-            department: employment.department,
-        },
-    });
-    await (0, notify_1.createNotification)({
-        targetRole: "ADMIN",
-        title: "New Employee Activated",
-        message: `${result.personal.fullName} (${result.employeeCode}) joined ${employment.department}.`,
-        type: "SUCCESS",
-        link: `/employees/${result._id}`,
-    });
-    let emailSent = true;
-    let emailError = "";
     try {
-        await mail_1.mailService.send({
+        const result = await (0, db_1.withTransaction)(async (session) => {
+            const count = await Employee_1.Employee.countDocuments({}, { session: session ?? undefined });
+            let seq = count + 1;
+            let employeeCode = `EMP-${String(seq).padStart(4, "0")}`;
+            while (await Employee_1.Employee.exists({ employeeCode }).session(session ?? null)) {
+                seq++;
+                employeeCode = `EMP-${String(seq).padStart(4, "0")}`;
+            }
+            const [createdEmp] = await Employee_1.Employee.create([
+                {
+                    employeeCode,
+                    status: "ACTIVE",
+                    onboardingId: sub._id,
+                    personal: { ...sub.personal, profilePhotoKey: sub.profilePhotoKey },
+                    family: sub.family,
+                    education: sub.education,
+                    health: sub.health,
+                    identity: {
+                        aadhaarEnc: sub.identity.aadhaarEnc,
+                        aadhaarHash: sub.identity.aadhaarHash,
+                        aadhaarMasked: sub.identity.aadhaarMasked,
+                        aadhaarFrontKey: sub.identity.aadhaarFrontKey,
+                        aadhaarBackKey: sub.identity.aadhaarBackKey,
+                        panEnc: sub.identity.panEnc,
+                        panHash: sub.identity.panHash,
+                        panMasked: sub.identity.panMasked,
+                        panDocKey: sub.identity.panDocKey,
+                    },
+                    bank: {
+                        holderName: sub.bank.holderName,
+                        bankName: sub.bank.bankName,
+                        accountEnc: sub.bank.accountEnc,
+                        accountMasked: sub.bank.accountMasked,
+                        ifsc: sub.bank.ifsc,
+                        branch: sub.bank.branch,
+                        chequeKey: sub.bank.chequeKey,
+                    },
+                    documents: {
+                        lastSlipKey: sub.previousEmployment.lastSlipKey,
+                        joiningLetterKey: sub.previousEmployment.joiningLetterKey,
+                        lastSalary: sub.previousEmployment.lastSalary,
+                        experienceLetterKey: sub.previousEmployment.experienceLetterKey,
+                        certificateKey: sub.education?.certificateKey || sub.previousEmployment.certificateKey,
+                        uan: sub.previousEmployment.uan,
+                        highestQualification: sub.education?.highestQualification || sub.previousEmployment.highestQualification,
+                    },
+                    employment,
+                },
+            ], { session: session ?? undefined });
+            const toPaise = (r) => Math.round((Number(r) || 0) * 100);
+            const basicPaise = toPaise(salary.basicRupees);
+            const hraPaise = toPaise(salary.hraRupees);
+            const daPaise = toPaise(salary.daRupees);
+            const allowancesPaise = toPaise(salary.allowancesRupees);
+            const incentivePaise = toPaise(salary.incentiveRupees);
+            const weeklyIncentivePaise = toPaise(salary.weeklyIncentivePaise ?? salary.weeklyIncentiveRupees);
+            const computedGross = basicPaise + hraPaise + daPaise + allowancesPaise + incentivePaise;
+            await SalaryStructure_1.SalaryStructure.create([
+                {
+                    employeeId: createdEmp._id,
+                    effectiveFrom: employment.dateOfJoining,
+                    monthlyGrossPaise: computedGross > 0 ? computedGross : toPaise(salary.monthlyGrossRupees),
+                    basicPaise,
+                    hraPaise,
+                    daPaise,
+                    allowancesPaise,
+                    incentivePaise,
+                    weeklyIncentivePaise,
+                    pfPaise: toPaise(salary.pfRupees),
+                    esiPaise: toPaise(salary.esiRupees),
+                    ptPaise: toPaise(salary.ptRupees),
+                    tdsPaise: toPaise(salary.tdsRupees),
+                    isActive: true,
+                    createdBy: req.user.userId,
+                },
+            ], { session: session ?? undefined });
+            sub.status = "APPROVED";
+            sub.remarks = remarks || "";
+            sub.reviewedBy = req.user.userId;
+            sub.reviewedAt = new Date();
+            sub.employeeId = createdEmp._id;
+            await sub.save({ session: session ?? undefined });
+            return createdEmp;
+        });
+
+        const tempPassword = `CM-${crypto_1.default.randomBytes(3).toString("hex").toUpperCase()}`;
+        const passwordHash = await bcryptjs_1.default.hash(tempPassword, 8);
+        const settingsDoc = await (0, cache_1.getCachedSettings)();
+        const companyName = settingsDoc?.companyName || "CorporateMart";
+        const portalUrl = `${(process.env.CLIENT_URL || "http://localhost:5173").replace(/\/$/, "")}/login`;
+
+        await Promise.all([
+            User_1.User.findOneAndUpdate(
+                { email: sub.personal.email.toLowerCase() },
+                {
+                    $set: {
+                        email: sub.personal.email.toLowerCase(),
+                        passwordHash,
+                        passwordEnc: (0, crypto_2.encryptField)(tempPassword),
+                        name: sub.personal.fullName,
+                        role: "EMPLOYEE",
+                        employeeId: result._id,
+                        isActive: true,
+                        failedLoginAttempts: 0,
+                        lockUntil: null,
+                        deletedAt: null,
+                    },
+                },
+                { upsert: true, new: true }
+            ),
+            (0, audit_1.recordAuditLog)({
+                actor: req.user,
+                action: "ONBOARDING_APPROVED",
+                entityType: "Employee",
+                entityId: String(result._id),
+                details: {
+                    referenceNo: sub.referenceNo,
+                    employeeCode: result.employeeCode,
+                    department: employment.department,
+                },
+            }),
+            (0, notify_1.createNotification)({
+                targetRole: "ADMIN",
+                title: "New Employee Activated",
+                message: `${result.personal.fullName} (${result.employeeCode}) joined ${employment.department}.`,
+                type: "SUCCESS",
+                link: `/employees/${result._id}`,
+            }),
+            Announcement_1.Announcement.create({
+                title: `Welcome ${result.personal.fullName}!`,
+                message: `${result.personal.fullName} has joined ${companyName} in the ${employment.department} department as ${employment.designation}.`,
+                category: "NEW_JOINER",
+                eventDate: employment.dateOfJoining || "",
+                targetRoles: ["ADMIN", "HR", "ACCOUNTS", "EMPLOYEE"],
+                isActive: true,
+                expiresAt: new Date(Date.now() + 3 * 86_400_000),
+                meta: {
+                    employeeId: String(result._id),
+                    employeeCode: result.employeeCode,
+                    fullName: result.personal.fullName,
+                    department: employment.department,
+                    designation: employment.designation,
+                },
+                createdBy: req.user.userId,
+                createdByName: req.user.name || "HR Team",
+            }).catch(() => null),
+        ]);
+
+        (0, cache_1.invalidateBirthdayCache)();
+        (0, cache_1.invalidateDashboardCache)();
+
+        // Dispatch welcome email in background so HR activation responds immediately
+        mail_1.mailService.send({
             to: sub.personal.email,
             subject: `Welcome to ${companyName} (${employment.department} Team) · Employee ID ${result.employeeCode}`,
             html: `
@@ -591,22 +618,26 @@ router.post("/:id/review", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req,
               <p style="margin:8px 0 0 0;font-size:12px;color:#475569;">Use the portal to track your attendance, apply for advance leaves, view the holiday calendar, and download salary slips. Please change your password after signing in.</p>
             </div>
           </div>`,
+        }).catch((mailErr) => {
+            console.error("Onboarding welcome email failed:", mailErr instanceof Error ? mailErr.message : mailErr);
+        });
+
+        res.json({
+            status: "APPROVED",
+            employeeId: String(result._id),
+            employeeCode: result.employeeCode,
+            portalLoginEmail: sub.personal.email.toLowerCase(),
+            tempPassword,
+            emailSent: true,
+            emailError: "",
         });
     }
-    catch (mailErr) {
-        emailSent = false;
-        emailError = mailErr instanceof Error ? mailErr.message : "Email dispatch failed";
-        console.error("Onboarding welcome email failed:", emailError);
+    catch (err) {
+        console.error("Onboarding approve error:", err);
+        res.status(400).json({
+            error: err instanceof Error ? err.message : "Failed to approve onboarding submission",
+        });
     }
-    res.json({
-        status: "APPROVED",
-        employeeId: String(result._id),
-        employeeCode: result.employeeCode,
-        portalLoginEmail: sub.personal.email.toLowerCase(),
-        tempPassword,
-        emailSent,
-        emailError,
-    });
 });
 router.post("/:id/reveal", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req, res) => {
     const parsed = zod_1.z

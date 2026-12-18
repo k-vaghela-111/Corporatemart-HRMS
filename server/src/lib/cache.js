@@ -6,6 +6,8 @@ exports.getCachedUserMeta = getCachedUserMeta;
 exports.invalidateUserMetaCache = invalidateUserMetaCache;
 exports.getCachedDashboard = getCachedDashboard;
 exports.invalidateDashboardCache = invalidateDashboardCache;
+exports.getCachedTodayBirthdays = getCachedTodayBirthdays;
+exports.invalidateBirthdayCache = invalidateBirthdayCache;
 
 const db_1 = require("./db");
 const Settings_1 = require("../models/Settings");
@@ -79,4 +81,27 @@ async function getCachedDashboard(cacheKey, loader) {
 
 function invalidateDashboardCache() {
     dashboardCache.clear();
+}
+
+const BIRTHDAY_TTL_MS = 60_000;
+let cachedBirthdays = null;
+let cachedBirthdaysDate = "";
+let cachedBirthdaysAt = 0;
+
+async function getCachedTodayBirthdays(dateStr, loader) {
+    const now = Date.now();
+    if (cachedBirthdays && cachedBirthdaysDate === dateStr && now - cachedBirthdaysAt < BIRTHDAY_TTL_MS) {
+        return cachedBirthdays;
+    }
+    const val = await loader();
+    cachedBirthdays = val;
+    cachedBirthdaysDate = dateStr;
+    cachedBirthdaysAt = now;
+    return val;
+}
+
+function invalidateBirthdayCache() {
+    cachedBirthdays = null;
+    cachedBirthdaysDate = "";
+    cachedBirthdaysAt = 0;
 }

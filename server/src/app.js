@@ -22,6 +22,8 @@ const onboarding_1 = __importDefault(require("./routes/onboarding"));
 const employees_1 = __importDefault(require("./routes/employees"));
 const attendance_1 = require("./routes/attendance");
 const payroll_1 = require("./routes/payroll");
+const popups_1 = __importDefault(require("./routes/popups"));
+const leads_1 = __importDefault(require("./routes/leads"));
 const admin_1 = __importDefault(require("./routes/admin"));
 
 const app = (0, express_1.default)();
@@ -113,6 +115,8 @@ app.use("/api/holidays", attendance_1.holidaysRouter);
 app.use("/api/payroll", payroll_1.payrollRouter);
 app.use("/api/accounts", payroll_1.accountsRouter);
 app.use("/api/slips", payroll_1.slipsRouter);
+app.use("/api/popups", popups_1.default);
+app.use("/api/leads", leads_1.default);
 app.use("/api", admin_1.default);
 
 app.use("/api", (_req, res) => {

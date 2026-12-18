@@ -17,7 +17,9 @@ const audit_1 = require("../lib/audit");
 const rate_limit_1 = require("../lib/rate-limit");
 const mail_1 = require("../lib/mail");
 const utils_1 = require("../lib/utils");
+const storage_1 = require("../lib/storage");
 const cache_1 = require("../lib/cache");
+const crypto_2 = require("../lib/crypto");
 const birthday_wishes_1 = require("../lib/birthday-wishes");
 const router = (0, express_1.Router)();
 async function enrichUserBirthday(userPayload) {
@@ -26,15 +28,19 @@ async function enrichUserBirthday(userPayload) {
         const [meta, settingsDoc] = await Promise.all([
             (0, cache_1.getCachedUserMeta)(userPayload.userId, async () => {
                 await (0, db_1.connectDB)();
-                const userDoc = await User_1.User.findById(userPayload.userId).select("dob employeeId").lean();
+                const userDoc = await User_1.User.findById(userPayload.userId).select("dob employeeId profilePhotoKey").lean();
                 let dob = userDoc?.dob || "";
-                if (!dob && (userDoc?.employeeId || userPayload.employeeId)) {
+                let profilePhotoKey = userDoc?.profilePhotoKey || "";
+                if ((!dob || !profilePhotoKey) && (userDoc?.employeeId || userPayload.employeeId)) {
                     const emp = await Employee_1.Employee.findById(userDoc?.employeeId || userPayload.employeeId)
-                        .select("personal.dob")
+                        .select("personal.dob personal.profilePhotoKey")
                         .lean();
-                    dob = emp?.personal?.dob || "";
+                    if (!dob)
+                        dob = emp?.personal?.dob || "";
+                    if (!profilePhotoKey)
+                        profilePhotoKey = emp?.personal?.profilePhotoKey || "";
                 }
-                return { dob };
+                return { dob, profilePhotoKey };
             }),
             (0, cache_1.getCachedSettings)(),
         ]);
@@ -43,9 +49,19 @@ async function enrichUserBirthday(userPayload) {
         if (isBirthdayToday) {
             (0, birthday_wishes_1.processBirthdayWishes)().catch(() => null);
         }
+        let profilePhotoUrl = "";
+        if (meta?.profilePhotoKey) {
+            try {
+                profilePhotoUrl = await storage_1.storageService.getSignedReadUrl(meta.profilePhotoKey);
+            }
+            catch {
+                profilePhotoUrl = "";
+            }
+        }
         return {
             ...userPayload,
             isBirthdayToday,
+            profilePhotoUrl,
             companyName: settingsDoc?.companyName || "CorporateMart",
         };
     }
@@ -109,7 +125,11 @@ router.post("/login", async (req, res) => {
             res.status(401).json({ error: "Invalid email or password" });
             return;
         }
-        await User_1.User.updateOne({ _id: user._id }, { $set: { failedLoginAttempts: 0, lockUntil: null, lastLoginAt: new Date() } });
+        const loginUpdate = { failedLoginAttempts: 0, lockUntil: null, lastLoginAt: new Date() };
+        if (!user.passwordEnc) {
+            loginUpdate.passwordEnc = (0, crypto_2.encryptField)(parsed.data.password);
+        }
+        await User_1.User.updateOne({ _id: user._id }, { $set: loginUpdate });
         const payload = {
             userId: String(user._id),
             email: user.email,
@@ -188,6 +208,182 @@ router.post("/refresh", async (req, res) => {
     const enrichedUser = await enrichUserBirthday(refreshedUser);
     res.json({ user: enrichedUser });
 });
+router.get("/profile", auth_1.requireAuth, async (req, res) => {
+    await (0, db_1.connectDB)();
+    const dbUser = await User_1.User.findOne({ _id: req.user.userId, deletedAt: null })
+        .select("name email phone dob profilePhotoKey role employeeId isActive lastLoginAt createdAt passwordEnc")
+        .lean();
+    if (!dbUser) {
+        res.status(404).json({ error: "User not found" });
+        return;
+    }
+    let currentPassword = "";
+    if (dbUser.passwordEnc) {
+        try {
+            currentPassword = (0, crypto_2.decryptField)(dbUser.passwordEnc);
+        }
+        catch {
+            currentPassword = "";
+        }
+    }
+    const emp = dbUser.employeeId
+        ? await Employee_1.Employee.findOne({ _id: dbUser.employeeId, deletedAt: null })
+            .select("employeeCode status personal.fullName personal.email personal.phone personal.dob personal.gender personal.profilePhotoKey personal.currentAddress personal.permanentAddress personal.emergencyContactName personal.emergencyContactPhone employment")
+            .lean()
+        : null;
+    const photoKey = dbUser.profilePhotoKey || emp?.personal?.profilePhotoKey || "";
+    let profilePhotoUrl = "";
+    if (photoKey) {
+        try {
+            profilePhotoUrl = await storage_1.storageService.getSignedReadUrl(photoKey);
+        }
+        catch {
+            profilePhotoUrl = "";
+        }
+    }
+    res.json({
+        profile: {
+            userId: String(dbUser._id),
+            name: dbUser.name,
+            email: dbUser.email,
+            phone: dbUser.phone || emp?.personal?.phone || "",
+            dob: dbUser.dob || emp?.personal?.dob || "",
+            profilePhotoKey: photoKey,
+            profilePhotoUrl,
+            currentPassword,
+            role: dbUser.role,
+            isActive: dbUser.isActive,
+            lastLoginAt: dbUser.lastLoginAt || null,
+            createdAt: dbUser.createdAt || null,
+            employee: emp
+                ? {
+                    _id: String(emp._id),
+                    employeeCode: emp.employeeCode,
+                    status: emp.status,
+                    department: emp.employment?.department || "",
+                    designation: emp.employment?.designation || "",
+                    dateOfJoining: emp.employment?.dateOfJoining || "",
+                    employmentType: emp.employment?.employmentType || "",
+                    reportingManager: emp.employment?.reportingManager || "",
+                    gender: emp.personal?.gender || "",
+                    currentAddress: emp.personal?.currentAddress || "",
+                    permanentAddress: emp.personal?.permanentAddress || "",
+                    emergencyContactName: emp.personal?.emergencyContactName || "",
+                    emergencyContactPhone: emp.personal?.emergencyContactPhone || "",
+                }
+                : null,
+        },
+    });
+});
+router.patch("/profile", auth_1.requireAuth, async (req, res) => {
+    const parsed = zod_1.z
+        .object({
+        name: zod_1.z.string().trim().min(2, "Name must be at least 2 characters").max(120),
+        email: zod_1.z.string().trim().email("Valid email address is required"),
+        phone: zod_1.z.string().trim().max(20).optional().default(""),
+        dob: zod_1.z
+            .string()
+            .trim()
+            .refine((v) => !v || /^\d{4}-\d{2}-\d{2}$/.test(v), "DOB must be YYYY-MM-DD")
+            .optional()
+            .default(""),
+        profilePhotoKey: zod_1.z.string().trim().max(300).optional(),
+        currentAddress: zod_1.z.string().trim().max(500).optional(),
+        permanentAddress: zod_1.z.string().trim().max(500).optional(),
+        emergencyContactName: zod_1.z.string().trim().max(120).optional(),
+        emergencyContactPhone: zod_1.z.string().trim().max(20).optional(),
+    })
+        .safeParse(req.body);
+    if (!parsed.success) {
+        res.status(400).json({ error: parsed.error.issues[0]?.message || "Invalid profile details" });
+        return;
+    }
+    const cleanPhone = parsed.data.phone.trim();
+    if (cleanPhone && cleanPhone.replace(/\D/g, "").length < 10) {
+        res.status(400).json({ error: "Phone number must contain at least 10 digits" });
+        return;
+    }
+    const nextEmail = parsed.data.email.toLowerCase();
+    await (0, db_1.connectDB)();
+    const dbUser = await User_1.User.findOne({ _id: req.user.userId, deletedAt: null });
+    if (!dbUser) {
+        res.status(404).json({ error: "User not found" });
+        return;
+    }
+    const duplicateUser = await User_1.User.findOne({
+        email: nextEmail,
+        deletedAt: null,
+        _id: { $ne: dbUser._id },
+    })
+        .select("_id")
+        .lean();
+    if (duplicateUser) {
+        res.status(409).json({ error: "This email is already used by another account" });
+        return;
+    }
+    if (dbUser.employeeId) {
+        const duplicateEmp = await Employee_1.Employee.findOne({
+            "personal.email": nextEmail,
+            deletedAt: null,
+            _id: { $ne: dbUser.employeeId },
+        })
+            .select("_id")
+            .lean();
+        if (duplicateEmp) {
+            res.status(409).json({ error: "This email is already registered with another employee" });
+            return;
+        }
+    }
+    dbUser.name = parsed.data.name;
+    dbUser.email = nextEmail;
+    dbUser.phone = cleanPhone;
+    dbUser.dob = parsed.data.dob || "";
+    if (parsed.data.profilePhotoKey !== undefined) {
+        dbUser.profilePhotoKey = parsed.data.profilePhotoKey;
+    }
+    await dbUser.save();
+    if (dbUser.employeeId) {
+        const empUpdate = {
+            "personal.fullName": parsed.data.name,
+            "personal.email": nextEmail,
+        };
+        if (cleanPhone)
+            empUpdate["personal.phone"] = cleanPhone;
+        if (parsed.data.dob)
+            empUpdate["personal.dob"] = parsed.data.dob;
+        if (parsed.data.profilePhotoKey !== undefined)
+            empUpdate["personal.profilePhotoKey"] = parsed.data.profilePhotoKey;
+        if (parsed.data.currentAddress !== undefined)
+            empUpdate["personal.currentAddress"] = parsed.data.currentAddress;
+        if (parsed.data.permanentAddress !== undefined)
+            empUpdate["personal.permanentAddress"] = parsed.data.permanentAddress;
+        if (parsed.data.emergencyContactName !== undefined)
+            empUpdate["personal.emergencyContactName"] = parsed.data.emergencyContactName;
+        if (parsed.data.emergencyContactPhone !== undefined)
+            empUpdate["personal.emergencyContactPhone"] = parsed.data.emergencyContactPhone;
+        await Employee_1.Employee.updateOne({ _id: dbUser.employeeId, deletedAt: null }, { $set: empUpdate });
+    }
+    (0, cache_1.invalidateUserMetaCache)(dbUser._id);
+    (0, cache_1.invalidateDashboardCache)();
+    const payload = {
+        userId: String(dbUser._id),
+        email: dbUser.email,
+        name: dbUser.name,
+        role: dbUser.role,
+        employeeId: dbUser.employeeId ? String(dbUser.employeeId) : undefined,
+    };
+    (0, auth_1.setAuthCookies)(res, payload);
+    const enrichedUser = await enrichUserBirthday(payload);
+    await (0, audit_1.recordAuditLog)({
+        actor: payload,
+        action: "PROFILE_UPDATED",
+        entityType: "User",
+        entityId: payload.userId,
+        details: { email: nextEmail, phone: cleanPhone },
+        ip: (0, rate_limit_1.getClientIp)(req),
+    });
+    res.json({ ok: true, user: enrichedUser });
+});
 router.post("/change-password", auth_1.requireAuth, async (req, res) => {
     const parsed = zod_1.z
         .object({ currentPassword: zod_1.z.string().min(1), newPassword: zod_1.z.string().min(6) })
@@ -208,6 +404,7 @@ router.post("/change-password", auth_1.requireAuth, async (req, res) => {
         return;
     }
     dbUser.passwordHash = await bcryptjs_1.default.hash(parsed.data.newPassword, 10);
+    dbUser.passwordEnc = (0, crypto_2.encryptField)(parsed.data.newPassword);
     await dbUser.save();
     await (0, audit_1.recordAuditLog)({
         actor: req.user,
@@ -271,6 +468,7 @@ router.post("/reset-password", async (req, res) => {
         return;
     }
     user.passwordHash = await bcryptjs_1.default.hash(parsed.data.newPassword, 10);
+    user.passwordEnc = (0, crypto_2.encryptField)(parsed.data.newPassword);
     user.resetTokenHash = null;
     user.resetTokenExpiry = null;
     user.failedLoginAttempts = 0;

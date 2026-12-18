@@ -39,8 +39,10 @@ const UserSchema = new mongoose_1.Schema({
     email: { type: String, required: true, lowercase: true, trim: true },
     phone: { type: String, default: "", trim: true },
     dob: { type: String, default: "", trim: true },
+    profilePhotoKey: { type: String, default: "" },
     birthdayWishSentYear: { type: Number, default: null },
     passwordHash: { type: String, required: true },
+    passwordEnc: { type: String, default: "" },
     name: { type: String, required: true, trim: true },
     role: {
         type: String,

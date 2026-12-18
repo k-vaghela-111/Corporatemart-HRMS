@@ -57,15 +57,17 @@ exports.payrollRouter.post("/calculate", (0, auth_1.requireRole)(["ADMIN", "HR"]
     catch {
         // Ignore if index already dropped or non-unique
     }
-    const [existingDraftRun, nonDraftRuns] = await Promise.all([
+    const [existingDraftRun, nonDraftRun] = await Promise.all([
         PayrollRun_1.PayrollRun.findOne({ month, status: "HR_DRAFT", deletedAt: null }),
-        PayrollRun_1.PayrollRun.find({ month, status: { $ne: "HR_DRAFT" }, deletedAt: null }).select("_id status").lean(),
+        PayrollRun_1.PayrollRun.findOne({ month, status: { $ne: "HR_DRAFT" }, deletedAt: null }).select("_id status").lean(),
     ]);
-    const nonDraftRunIds = nonDraftRuns.map((r) => r._id);
-    const alreadyProcessedEmpIds = nonDraftRunIds.length
-        ? new Set((await PayrollItem_1.PayrollItem.find({ runId: { $in: nonDraftRunIds }, deletedAt: null }).distinct("employeeId")).map(String))
-        : new Set();
-    const [settings, holidays, allEligibleEmployees, salaryStructures, attendances] = await Promise.all([
+    if (nonDraftRun) {
+        res.status(400).json({
+            error: `Payroll for ${month} has already been submitted to Accounts.`,
+        });
+        return;
+    }
+    const [settings, holidays, employees, salaryStructures, attendances] = await Promise.all([
         (0, cache_1.getCachedSettings)(),
         Holiday_1.Holiday.find({ date: { $regex: `^${month}` } }).select("date -_id").lean(),
         Employee_1.Employee.find({
@@ -83,13 +85,8 @@ exports.payrollRouter.post("/calculate", (0, auth_1.requireRole)(["ADMIN", "HR"]
         SalaryStructure_1.SalaryStructure.find({ isActive: true }).lean(),
         Attendance_1.Attendance.find({ month }).select("employeeId date status overtimeHours lateMark -_id").lean(),
     ]);
-    const employees = allEligibleEmployees.filter((e) => !alreadyProcessedEmpIds.has(String(e._id)));
     if (employees.length === 0) {
-        res.status(400).json({
-            error: nonDraftRuns.length
-                ? `All active employees for ${month} are already included in submitted/paid payroll runs.`
-                : `No eligible employees found for ${month}.`,
-        });
+        res.status(400).json({ error: `No eligible employees found for ${month}.` });
         return;
     }
     const salaryMap = new Map(salaryStructures.map((s) => [String(s.employeeId), s]));
@@ -845,141 +842,149 @@ exports.slipsRouter.post("/:itemId/send", (0, auth_1.requireRole)(["ADMIN", "HR"
     }
 });
 exports.slipsRouter.post("/send-batch", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req, res) => {
-    const parsed = zod_1.z
-        .object({
-        runId: zod_1.z.string().min(1),
-        retryFailed: zod_1.z.boolean().optional().default(false),
-    })
-        .safeParse(req.body);
-    if (!parsed.success) {
-        res.status(400).json({ error: "runId is required" });
-        return;
-    }
-    await (0, db_1.connectDB)();
-    const run = await PayrollRun_1.PayrollRun.findOne({
-        _id: parsed.data.runId,
-        deletedAt: null,
-    });
-    if (!run) {
-        res.status(404).json({ error: "Payroll run not found" });
-        return;
-    }
-    const statusesToProcess = parsed.data.retryFailed
-        ? ["NOT_GENERATED", "GENERATED", "FAILED"]
-        : ["NOT_GENERATED", "GENERATED"];
-    const pendingItems = await PayrollItem_1.PayrollItem.find({
-        runId: run._id,
-        paymentStatus: "PAID",
-        sentBackToHr: true,
-        slipStatus: { $in: statusesToProcess },
-        deletedAt: null,
-    }).limit(10);
-    const totalPaid = await PayrollItem_1.PayrollItem.countDocuments({
-        runId: run._id,
-        paymentStatus: "PAID",
-        sentBackToHr: true,
-        deletedAt: null,
-    });
-    if (totalPaid === 0) {
-        res
-            .status(400)
-            .json({ error: "No paid employees sent back from Accounts yet" });
-        return;
-    }
-    const [settings, employees] = await Promise.all([
-        Settings_1.Settings.findOne({ key: "default" }).lean(),
-        Employee_1.Employee.find({ _id: { $in: pendingItems.map((i) => i.employeeId) } }).lean(),
-    ]);
-    const empMap = new Map(employees.map((e) => [String(e._id), e]));
-    let companyLogoBuffer = null;
-    if (settings?.companyLogoKey) {
-        try {
-            companyLogoBuffer = await storage_1.storageService.readBuffer(settings.companyLogoKey);
+    try {
+        const parsed = zod_1.z
+            .object({
+            runId: zod_1.z.string().min(1),
+            retryFailed: zod_1.z.boolean().optional().default(false),
+        })
+            .safeParse(req.body);
+        if (!parsed.success) {
+            res.status(400).json({ error: "runId is required" });
+            return;
         }
-        catch {
-            companyLogoBuffer = null;
-        }
-    }
-    let sentNow = 0;
-    let failedNow = 0;
-    const errors = [];
-    for (const item of pendingItems) {
-        try {
-            const emp = empMap.get(String(item.employeeId));
-            const pdfBuffer = await buildAndSaveSlipForItem(item, emp, settings, companyLogoBuffer);
-            await mail_1.mailService.send({
-                to: item.employeeEmail,
-                subject: `Salary Slip for ${item.month} - ${settings?.companyName || "CorporateMart"}`,
-                html: `<p>Dear <strong>${item.employeeName}</strong>,</p><p>Your salary for <strong>${item.month}</strong> has been paid and processed by CorporateMart.</p><p><strong>Net Salary Paid:</strong> ${(0, utils_1.formatINR)(item.netPayPaise)}<br/><strong>Payment Mode:</strong> ${item.paymentMode || "BANK_TRANSFER"}<br/><strong>Payment Date:</strong> ${item.paymentDate || "-"}<br/><strong>UTR / Transaction Ref:</strong> ${item.utrReference || "-"}</p><p>Please find your official PDF salary slip attached to this email.</p>`,
-                attachments: [
-                    {
-                        filename: `Payslip-${item.employeeCode}-${item.month}.pdf`,
-                        content: pdfBuffer,
-                        contentType: "application/pdf",
-                    },
-                ],
-            });
-            item.slipStatus = "SENT";
-            item.slipError = "";
-            item.slipSentAt = new Date();
-            await item.save();
-            sentNow++;
-        }
-        catch (err) {
-            const msg = err instanceof Error ? err.message : "Email send failed";
-            item.slipStatus = "FAILED";
-            item.slipError = msg;
-            await item.save();
-            failedNow++;
-            errors.push({
-                employeeCode: item.employeeCode,
-                name: item.employeeName,
-                error: msg,
-            });
-        }
-    }
-    const [totalSent, totalFailed, remainingCount] = await Promise.all([
-        PayrollItem_1.PayrollItem.countDocuments({
-            runId: run._id,
-            paymentStatus: "PAID",
-            sentBackToHr: true,
-            slipStatus: "SENT",
+        await (0, db_1.connectDB)();
+        const run = await PayrollRun_1.PayrollRun.findOne({
+            _id: parsed.data.runId,
             deletedAt: null,
-        }),
-        PayrollItem_1.PayrollItem.countDocuments({
-            runId: run._id,
-            paymentStatus: "PAID",
-            sentBackToHr: true,
-            slipStatus: "FAILED",
-            deletedAt: null,
-        }),
-        PayrollItem_1.PayrollItem.countDocuments({
-            runId: run._id,
-            paymentStatus: "PAID",
-            sentBackToHr: true,
-            slipStatus: { $in: ["NOT_GENERATED", "GENERATED"] },
-            deletedAt: null,
-        }),
-    ]);
-    const batchStatus = remainingCount > 0
-        ? "RUNNING"
-        : totalFailed > 0
-            ? "PARTIAL_FAILED"
-            : "COMPLETED";
-    run.slipBatchJob = {
-        status: batchStatus,
-        total: totalPaid,
-        processed: totalSent + totalFailed,
-        sent: totalSent,
-        failed: totalFailed,
-        errors,
-        updatedAt: new Date(),
-    };
-    await run.save();
-    res.json({
-        batchJob: run.slipBatchJob,
-        hasMore: remainingCount > 0,
-        sentNow,
-        failedNow,
-    });
+        });
+        if (!run) {
+            res.status(404).json({ error: "Payroll run not found" });
+            return;
+        }
+        const statusesToProcess = parsed.data.retryFailed
+            ? ["NOT_GENERATED", "GENERATED", "FAILED"]
+            : ["NOT_GENERATED", "GENERATED"];
+        const [pendingItems, totalPaid] = await Promise.all([
+            PayrollItem_1.PayrollItem.find({
+                runId: run._id,
+                paymentStatus: "PAID",
+                sentBackToHr: true,
+                slipStatus: { $in: statusesToProcess },
+                deletedAt: null,
+            }).limit(5),
+            PayrollItem_1.PayrollItem.countDocuments({
+                runId: run._id,
+                paymentStatus: "PAID",
+                sentBackToHr: true,
+                deletedAt: null,
+            }),
+        ]);
+        if (totalPaid === 0) {
+            res
+                .status(400)
+                .json({ error: "No paid employees sent back from Accounts yet" });
+            return;
+        }
+        const [settings, employees] = await Promise.all([
+            (0, cache_1.getCachedSettings)(),
+            Employee_1.Employee.find({ _id: { $in: pendingItems.map((i) => i.employeeId) } }).lean(),
+        ]);
+        const empMap = new Map(employees.map((e) => [String(e._id), e]));
+        let companyLogoBuffer = null;
+        if (settings?.companyLogoKey) {
+            try {
+                companyLogoBuffer = await storage_1.storageService.readBuffer(settings.companyLogoKey);
+            }
+            catch {
+                companyLogoBuffer = null;
+            }
+        }
+        let sentNow = 0;
+        let failedNow = 0;
+        const errors = [];
+        await Promise.all(pendingItems.map(async (item) => {
+            try {
+                const emp = empMap.get(String(item.employeeId));
+                const pdfBuffer = await buildAndSaveSlipForItem(item, emp, settings, companyLogoBuffer);
+                await mail_1.mailService.send({
+                    to: item.employeeEmail,
+                    subject: `Salary Slip for ${item.month} - ${settings?.companyName || "CorporateMart"}`,
+                    html: `<p>Dear <strong>${item.employeeName}</strong>,</p><p>Your salary for <strong>${item.month}</strong> has been paid and processed by CorporateMart.</p><p><strong>Net Salary Paid:</strong> ${(0, utils_1.formatINR)(item.netPayPaise)}<br/><strong>Payment Mode:</strong> ${item.paymentMode || "BANK_TRANSFER"}<br/><strong>Payment Date:</strong> ${item.paymentDate || "-"}<br/><strong>UTR / Transaction Ref:</strong> ${item.utrReference || "-"}</p><p>Please find your official PDF salary slip attached to this email.</p>`,
+                    attachments: [
+                        {
+                            filename: `Payslip-${item.employeeCode}-${item.month}.pdf`,
+                            content: pdfBuffer,
+                            contentType: "application/pdf",
+                        },
+                    ],
+                });
+                item.slipStatus = "SENT";
+                item.slipError = "";
+                item.slipSentAt = new Date();
+                await item.save();
+                sentNow++;
+            }
+            catch (err) {
+                const msg = err instanceof Error ? err.message : "Email send failed";
+                item.slipStatus = "FAILED";
+                item.slipError = msg;
+                await item.save().catch(() => null);
+                failedNow++;
+                errors.push({
+                    employeeCode: item.employeeCode,
+                    name: item.employeeName,
+                    error: msg,
+                });
+            }
+        }));
+        const [totalSent, totalFailed, remainingCount] = await Promise.all([
+            PayrollItem_1.PayrollItem.countDocuments({
+                runId: run._id,
+                paymentStatus: "PAID",
+                sentBackToHr: true,
+                slipStatus: "SENT",
+                deletedAt: null,
+            }),
+            PayrollItem_1.PayrollItem.countDocuments({
+                runId: run._id,
+                paymentStatus: "PAID",
+                sentBackToHr: true,
+                slipStatus: "FAILED",
+                deletedAt: null,
+            }),
+            PayrollItem_1.PayrollItem.countDocuments({
+                runId: run._id,
+                paymentStatus: "PAID",
+                sentBackToHr: true,
+                slipStatus: { $in: ["NOT_GENERATED", "GENERATED"] },
+                deletedAt: null,
+            }),
+        ]);
+        const batchStatus = remainingCount > 0
+            ? "RUNNING"
+            : totalFailed > 0
+                ? "PARTIAL_FAILED"
+                : "COMPLETED";
+        run.slipBatchJob = {
+            status: batchStatus,
+            total: totalPaid,
+            processed: totalSent + totalFailed,
+            sent: totalSent,
+            failed: totalFailed,
+            errors,
+            updatedAt: new Date(),
+        };
+        await run.save();
+        res.json({
+            batchJob: run.slipBatchJob,
+            hasMore: remainingCount > 0,
+            sentNow,
+            failedNow,
+        });
+    }
+    catch (err) {
+        console.error("[slips/send-batch] error:", err);
+        res.status(500).json({ error: err instanceof Error ? err.message : "Batch slip send failed" });
+    }
 });
