@@ -328,7 +328,7 @@ export default function DashboardPage() {
               {kpis.todayPresent ?? 0}{" "}
               <span className="text-sm font-normal text-slate-400">Present</span>
             </p>
-            <Link to="/attendance" className="text-xs text-indigo-600 hover:underline mt-1 inline-block">
+            <Link to={role === "HR" ? "/attendance" : "/bdm-report"} className="text-xs text-indigo-600 hover:underline mt-1 inline-block">
               {kpis.todayUnmarked > 0
                 ? `${kpis.todayUnmarked} unmarked today →`
                 : `Absent: ${kpis.todayAbsent ?? 0} · Leave: ${kpis.todayLeave ?? 0}`}
@@ -347,7 +347,7 @@ export default function DashboardPage() {
             <p className="text-2xl font-bold mt-1">
               {formatINR(kpis.payrollTotalPaise || 0)}
             </p>
-            <Link to="/payroll" className="text-xs text-indigo-600 hover:underline mt-1 inline-block">
+            <Link to={role === "HR" ? "/payroll" : "/reports"} className="text-xs text-indigo-600 hover:underline mt-1 inline-block">
               {role === "HR"
                 ? (kpis.slipsReadyToSendCount > 0
                     ? `${kpis.slipsReadyToSendCount} slip(s) ready to email →`
@@ -399,11 +399,16 @@ export default function DashboardPage() {
               <StatusBadge status={linkInfo.enabled ? "ACTIVE" : "INACTIVE"}/>
             </div>
             <p className="text-xs text-slate-500 truncate">{joinUrl}</p>
-            <Button size="sm" onClick={() => {
-            navigator.clipboard.writeText(joinUrl);
-            setCopied(true);
-            toast("Candidate onboarding link copied!", "success");
-            setTimeout(() => setCopied(false), 2000);
+            <Button size="sm" onClick={async () => {
+            try {
+                await navigator.clipboard.writeText(joinUrl);
+                setCopied(true);
+                toast("Candidate onboarding link copied!", "success");
+                setTimeout(() => setCopied(false), 2000);
+            }
+            catch {
+                toast("Clipboard unavailable. Copy link manually: " + joinUrl, "error");
+            }
         }}>
               {copied ? <Check className="w-3.5 h-3.5"/> : <Copy className="w-3.5 h-3.5"/>}
               Copy Link for Joiners

@@ -136,4 +136,7 @@ const EmployeeSchema = new mongoose_1.Schema({
 }, { timestamps: true });
 EmployeeSchema.index({ deletedAt: 1, status: 1, employeeCode: 1 });
 EmployeeSchema.index({ deletedAt: 1, "employment.department": 1 });
+EmployeeSchema.index({ deletedAt: 1, "employment.dateOfJoining": 1 });
+EmployeeSchema.index({ deletedAt: 1, status: 1, "exitInfo.lastWorkingDay": 1 });
+EmployeeSchema.index({ deletedAt: 1, status: 1, "personal.dob": 1 });
 exports.Employee = mongoose_1.default.models.Employee || mongoose_1.default.model("Employee", EmployeeSchema);

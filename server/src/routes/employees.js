@@ -18,7 +18,39 @@ const storage_1 = require("../lib/storage");
 const audit_1 = require("../lib/audit");
 const mail_1 = require("../lib/mail");
 const cache_1 = require("../lib/cache");
+const route_utils_1 = require("../lib/route-utils");
 const router = (0, express_1.Router)();
+const updateEmployeeSchema = zod_1.z.object({
+    employment: zod_1.z.object({
+        department: zod_1.z.string().trim().min(2).max(120).optional(),
+        designation: zod_1.z.string().trim().min(2).max(120).optional(),
+        dateOfJoining: zod_1.z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+        employmentType: zod_1.z.enum(["FULL_TIME", "PART_TIME", "CONTRACT", "INTERN"]).optional(),
+        reportingManager: zod_1.z.string().trim().max(120).optional(),
+    }).optional(),
+    docKeys: zod_1.z.object({
+        aadhaar: zod_1.z.string().max(400).optional(),
+        panDoc: zod_1.z.string().max(400).optional(),
+        cheque: zod_1.z.string().max(400).optional(),
+        lastSlip: zod_1.z.string().max(400).optional(),
+        joiningLetter: zod_1.z.string().max(400).optional(),
+        experienceLetter: zod_1.z.string().max(400).optional(),
+        certificate: zod_1.z.string().max(400).optional(),
+    }).optional(),
+    salary: zod_1.z.object({
+        monthlyGrossRupees: zod_1.z.number().nonnegative().optional(),
+        basicRupees: zod_1.z.number().nonnegative(),
+        hraRupees: zod_1.z.number().nonnegative(),
+        daRupees: zod_1.z.number().nonnegative().optional().default(0),
+        allowancesRupees: zod_1.z.number().nonnegative(),
+        incentiveRupees: zod_1.z.number().nonnegative().optional().default(0),
+        weeklyIncentiveRupees: zod_1.z.number().nonnegative().optional().default(0),
+        pfRupees: zod_1.z.number().nonnegative(),
+        esiRupees: zod_1.z.number().nonnegative(),
+        ptRupees: zod_1.z.number().nonnegative(),
+        tdsRupees: zod_1.z.number().nonnegative(),
+    }).optional(),
+});
 async function safeSign(key) {
     if (!key)
         return null;
@@ -29,7 +61,7 @@ async function safeSign(key) {
         return null;
     }
 }
-router.get("/", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req, res) => {
+router.get("/", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route_utils_1.asyncHandler)(async (req, res) => {
     const department = String(req.query.department || "");
     const status = String(req.query.status || "");
     const search = String(req.query.search || "").trim();
@@ -40,11 +72,12 @@ router.get("/", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req, res) => {
     if (status && status !== "ALL")
         filter.status = status;
     if (search) {
+        const safeSearch = (0, route_utils_1.escapeRegex)(search);
         filter.$or = [
-            { employeeCode: { $regex: search, $options: "i" } },
-            { "personal.fullName": { $regex: search, $options: "i" } },
-            { "personal.email": { $regex: search, $options: "i" } },
-            { "employment.designation": { $regex: search, $options: "i" } },
+            { employeeCode: { $regex: safeSearch, $options: "i" } },
+            { "personal.fullName": { $regex: safeSearch, $options: "i" } },
+            { "personal.email": { $regex: safeSearch, $options: "i" } },
+            { "employment.designation": { $regex: safeSearch, $options: "i" } },
         ];
     }
     const [employees, salaryList] = await Promise.all([
@@ -69,8 +102,8 @@ router.get("/", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req, res) => {
         return { ...emp, salaryStructure: sal || null, missingDocs };
     });
     res.json({ employees: enriched });
-});
-router.get("/me", (0, auth_1.requireRole)(["EMPLOYEE"]), async (req, res) => {
+}));
+router.get("/me", (0, auth_1.requireRole)(["EMPLOYEE"]), (0, route_utils_1.asyncHandler)(async (req, res) => {
     if (!req.user.employeeId) {
         res.status(404).json({ error: "Employee profile not linked" });
         return;
@@ -100,8 +133,8 @@ router.get("/me", (0, auth_1.requireRole)(["EMPLOYEE"]), async (req, res) => {
             }
             : null,
     });
-});
-router.get("/:id", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req, res) => {
+}));
+router.get("/:id", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route_utils_1.validateObjectIdParam)("id"), (0, route_utils_1.asyncHandler)(async (req, res) => {
     const { id } = req.params;
     await (0, db_1.connectDB)();
     const emp = await Employee_1.Employee.findOne({ _id: id, deletedAt: null })
@@ -163,8 +196,8 @@ router.get("/:id", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req, res) =>
         docKeys,
         portalUser: portalUser || null,
     });
-});
-router.post("/:id/portal-login", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req, res) => {
+}));
+router.post("/:id/portal-login", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route_utils_1.validateObjectIdParam)("id"), (0, route_utils_1.asyncHandler)(async (req, res) => {
     await (0, db_1.connectDB)();
     const emp = await Employee_1.Employee.findOne({ _id: req.params.id, deletedAt: null }).lean();
     if (!emp) {
@@ -174,7 +207,7 @@ router.post("/:id/portal-login", (0, auth_1.requireRole)(["ADMIN", "HR"]), async
     const tempPassword = `CM-${crypto_1.randomBytes(3).toString("hex").toUpperCase()}`;
     const passwordHash = await bcryptjs_1.hash(tempPassword, 10);
     const loginEmail = emp.personal.email.toLowerCase();
-    await User_1.User.findOneAndUpdate(
+    const portalUserDoc = await User_1.User.findOneAndUpdate(
         { email: loginEmail },
         {
             $set: {
@@ -192,7 +225,10 @@ router.post("/:id/portal-login", (0, auth_1.requireRole)(["ADMIN", "HR"]), async
         },
         { upsert: true, new: true }
     );
-    const settingsDoc = await Settings_1.Settings.findOne({ key: "default" }).lean();
+    if (portalUserDoc?._id) {
+        (0, cache_1.invalidateUserMetaCache)(portalUserDoc._id);
+    }
+    const settingsDoc = await (0, cache_1.getCachedSettings)();
     const companyName = settingsDoc?.companyName || "CorporateMart";
     const portalUrl = `${(process.env.CLIENT_URL || "http://localhost:5173").replace(/\/$/, "")}/login`;
     await mail_1.mailService.send({
@@ -208,8 +244,13 @@ router.post("/:id/portal-login", (0, auth_1.requireRole)(["ADMIN", "HR"]), async
         details: { employeeCode: emp.employeeCode, email: loginEmail },
     });
     res.json({ ok: true, email: loginEmail, tempPassword });
-});
-router.patch("/:id", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req, res) => {
+}));
+router.patch("/:id", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route_utils_1.validateObjectIdParam)("id"), (0, route_utils_1.asyncHandler)(async (req, res) => {
+    const parsed = updateEmployeeSchema.safeParse(req.body);
+    if (!parsed.success) {
+        res.status(400).json({ error: parsed.error.issues[0]?.message || "Invalid employee update payload" });
+        return;
+    }
     const { id } = req.params;
     await (0, db_1.connectDB)();
     const emp = await Employee_1.Employee.findOne({ _id: id, deletedAt: null });
@@ -217,12 +258,12 @@ router.patch("/:id", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req, res) 
         res.status(404).json({ error: "Employee not found" });
         return;
     }
-    if (req.body.employment) {
-        emp.employment = { ...emp.employment, ...req.body.employment };
+    if (parsed.data.employment) {
+        emp.employment = { ...emp.employment, ...parsed.data.employment };
         await emp.save();
     }
-    if (req.body.docKeys && typeof req.body.docKeys === "object") {
-        const dk = req.body.docKeys;
+    if (parsed.data.docKeys) {
+        const dk = parsed.data.docKeys;
         if (dk.aadhaar)
             emp.identity.aadhaarFrontKey = String(dk.aadhaar);
         if (dk.panDoc)
@@ -239,16 +280,17 @@ router.patch("/:id", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req, res) 
             emp.documents.certificateKey = String(dk.certificate);
         await emp.save();
     }
-    if (req.body.salary) {
+    if (parsed.data.salary) {
+        const sal = parsed.data.salary;
         const toPaise = (r) => Math.round((Number(r) || 0) * 100);
-        const basicPaise = toPaise(req.body.salary.basicRupees);
-        const hraPaise = toPaise(req.body.salary.hraRupees);
-        const daPaise = toPaise(req.body.salary.daRupees);
-        const allowancesPaise = toPaise(req.body.salary.allowancesRupees);
-        const incentivePaise = toPaise(req.body.salary.incentiveRupees);
-        const weeklyIncentivePaise = toPaise(req.body.salary.weeklyIncentiveRupees);
+        const basicPaise = toPaise(sal.basicRupees);
+        const hraPaise = toPaise(sal.hraRupees);
+        const daPaise = toPaise(sal.daRupees);
+        const allowancesPaise = toPaise(sal.allowancesRupees);
+        const incentivePaise = toPaise(sal.incentiveRupees);
+        const weeklyIncentivePaise = toPaise(sal.weeklyIncentiveRupees);
         const computedGross = basicPaise + hraPaise + daPaise + allowancesPaise + incentivePaise;
-        const monthlyGrossPaise = computedGross > 0 ? computedGross : toPaise(req.body.salary.monthlyGrossRupees);
+        const monthlyGrossPaise = computedGross > 0 ? computedGross : toPaise(sal.monthlyGrossRupees);
         if (monthlyGrossPaise <= 0 && weeklyIncentivePaise <= 0) {
             res.status(400).json({ error: "Monthly gross salary must be greater than zero" });
             return;
@@ -264,14 +306,15 @@ router.patch("/:id", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req, res) 
             allowancesPaise,
             incentivePaise,
             weeklyIncentivePaise,
-            pfPaise: toPaise(req.body.salary.pfRupees),
-            esiPaise: toPaise(req.body.salary.esiRupees),
-            ptPaise: toPaise(req.body.salary.ptRupees),
-            tdsPaise: toPaise(req.body.salary.tdsRupees),
+            pfPaise: toPaise(sal.pfRupees),
+            esiPaise: toPaise(sal.esiRupees),
+            ptPaise: toPaise(sal.ptRupees),
+            tdsPaise: toPaise(sal.tdsRupees),
             isActive: true,
             createdBy: req.user.userId,
         });
     }
+    (0, cache_1.invalidateDashboardCache)();
     await (0, audit_1.recordAuditLog)({
         actor: req.user,
         action: "EMPLOYEE_UPDATED",
@@ -279,10 +322,21 @@ router.patch("/:id", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req, res) 
         entityId: String(id),
     });
     res.json({ ok: true });
-});
-router.delete("/:id", (0, auth_1.requireRole)(["ADMIN"]), async (req, res) => {
+}));
+router.delete("/:id", (0, auth_1.requireRole)(["ADMIN"]), (0, route_utils_1.validateObjectIdParam)("id"), (0, route_utils_1.asyncHandler)(async (req, res) => {
     await (0, db_1.connectDB)();
-    await Employee_1.Employee.updateOne({ _id: req.params.id }, { $set: { deletedAt: new Date(), status: "INACTIVE" } });
+    const now = new Date();
+    const linkedUsers = await User_1.User.find({ employeeId: req.params.id, deletedAt: null }).select("_id").lean();
+    await Promise.all([
+        Employee_1.Employee.updateOne({ _id: req.params.id, deletedAt: null }, { $set: { deletedAt: now, status: "INACTIVE" } }),
+        SalaryStructure_1.SalaryStructure.updateMany({ employeeId: req.params.id, isActive: true }, { $set: { isActive: false } }),
+        User_1.User.updateMany({ employeeId: req.params.id, deletedAt: null }, { $set: { isActive: false, deletedAt: now } }),
+    ]);
+    for (const u of linkedUsers) {
+        (0, cache_1.invalidateUserMetaCache)(u._id);
+    }
+    (0, cache_1.invalidateBirthdayCache)();
+    (0, cache_1.invalidateDashboardCache)();
     await (0, audit_1.recordAuditLog)({
         actor: req.user,
         action: "EMPLOYEE_SOFT_DELETED",
@@ -290,8 +344,8 @@ router.delete("/:id", (0, auth_1.requireRole)(["ADMIN"]), async (req, res) => {
         entityId: String(req.params.id),
     });
     res.json({ ok: true });
-});
-router.post("/:id/reveal", (0, auth_1.requireRole)(["ADMIN", "HR", "ACCOUNTS"]), async (req, res) => {
+}));
+router.post("/:id/reveal", (0, auth_1.requireRole)(["ADMIN", "HR", "ACCOUNTS"]), (0, route_utils_1.validateObjectIdParam)("id"), (0, route_utils_1.asyncHandler)(async (req, res) => {
     const parsed = zod_1.z
         .object({ field: zod_1.z.enum(["aadhaar", "pan", "account"]) })
         .safeParse(req.body);
@@ -327,8 +381,8 @@ router.post("/:id/reveal", (0, auth_1.requireRole)(["ADMIN", "HR", "ACCOUNTS"]),
         details: { field: parsed.data.field, employeeCode: emp.employeeCode },
     });
     res.json({ value });
-});
-router.post("/:id/exit", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req, res) => {
+}));
+router.post("/:id/exit", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route_utils_1.validateObjectIdParam)("id"), (0, route_utils_1.asyncHandler)(async (req, res) => {
     const parsed = zod_1.z
         .object({
         resignationDate: zod_1.z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
@@ -357,7 +411,13 @@ router.post("/:id/exit", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req, r
         exitedAt: new Date(),
     };
     await emp.save();
+    const linkedUsers = await User_1.User.find({ employeeId: req.params.id, role: "EMPLOYEE", deletedAt: null }).select("_id").lean();
     await User_1.User.updateMany({ employeeId: req.params.id, role: "EMPLOYEE" }, { $set: { isActive: false } });
+    for (const u of linkedUsers) {
+        (0, cache_1.invalidateUserMetaCache)(u._id);
+    }
+    (0, cache_1.invalidateBirthdayCache)();
+    (0, cache_1.invalidateDashboardCache)();
     await (0, audit_1.recordAuditLog)({
         actor: req.user,
         action: "EMPLOYEE_EXITED",
@@ -370,5 +430,5 @@ router.post("/:id/exit", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req, r
         },
     });
     res.json({ ok: true, status: "EXITED" });
-});
+}));
 exports.default = router;

@@ -23,6 +23,7 @@ const notify_1 = require("../lib/notify");
 const storage_1 = require("../lib/storage");
 const audit_1 = require("../lib/audit");
 const cache_1 = require("../lib/cache");
+const route_utils_1 = require("../lib/route-utils");
 const router = (0, express_1.Router)();
 router.get("/status", async (_req, res) => {
     const settings = await (0, cache_1.getCachedSettings)();
@@ -106,6 +107,40 @@ router.post("/submit", async (req, res) => {
                 res
                     .status(404)
                     .json({ error: "Correction submission not found or not editable." });
+                return;
+            }
+            const [dupEmpCorr, dupSubCorr] = await Promise.all([
+                Employee_1.Employee.findOne({
+                    deletedAt: null,
+                    $or: [
+                        { "identity.aadhaarHash": aadhaarHash },
+                        { "identity.panHash": panHash },
+                        { "personal.email": emailLower },
+                        { "personal.phone": phoneTrim },
+                    ],
+                }).select("_id").lean(),
+                OnboardingSubmission_1.OnboardingSubmission.findOne({
+                    _id: { $ne: existing._id },
+                    deletedAt: null,
+                    status: { $nin: ["REJECTED"] },
+                    $or: [
+                        { "identity.aadhaarHash": aadhaarHash },
+                        { "identity.panHash": panHash },
+                        { "personal.email": emailLower },
+                        { "personal.phone": phoneTrim },
+                    ],
+                }).select("referenceNo").lean(),
+            ]);
+            if (dupEmpCorr) {
+                res.status(409).json({
+                    error: "An employee with this Aadhaar, PAN, email, or phone already exists in our records.",
+                });
+                return;
+            }
+            if (dupSubCorr) {
+                res.status(409).json({
+                    error: `A submission already exists with these details (Ref: ${dupSubCorr.referenceNo}).`,
+                });
                 return;
             }
             existing.personal = { ...data.personal, email: emailLower };
@@ -222,25 +257,29 @@ router.post("/submit", async (req, res) => {
             signatureValue: data.signatureValue,
             submittedIp: ip,
         });
-        await mail_1.mailService.send({
-            to: emailLower,
-            subject: `Onboarding Form Received - Ref ${referenceNo}`,
-            html: `<p>Dear ${data.personal.fullName},</p><p>Thank you for submitting your onboarding details to <strong>${settings?.companyName || "our company"}</strong>.</p><p>Your Reference Number is: <strong>${referenceNo}</strong></p><p>Our HR team will review your submission shortly.</p>`,
-        });
-        await (0, notify_1.createNotification)({
-            targetRole: "HR",
-            title: "New Onboarding Submission",
-            message: `${data.personal.fullName} submitted onboarding form (${referenceNo}).`,
-            type: "INFO",
-            link: `/onboarding/${created._id}`,
-        });
-        await (0, notify_1.createNotification)({
-            targetRole: "ADMIN",
-            title: "New Onboarding Submission",
-            message: `${data.personal.fullName} submitted onboarding form (${referenceNo}).`,
-            type: "INFO",
-            link: `/onboarding/${created._id}`,
-        });
+        (0, route_utils_1.waitUntilBackground)(
+            mail_1.mailService.send({
+                to: emailLower,
+                subject: `Onboarding Form Received - Ref ${referenceNo}`,
+                html: `<p>Dear ${data.personal.fullName},</p><p>Thank you for submitting your onboarding details to <strong>${settings?.companyName || "our company"}</strong>.</p><p>Your Reference Number is: <strong>${referenceNo}</strong></p><p>Our HR team will review your submission shortly.</p>`,
+            })
+        );
+        await Promise.all([
+            (0, notify_1.createNotification)({
+                targetRole: "HR",
+                title: "New Onboarding Submission",
+                message: `${data.personal.fullName} submitted onboarding form (${referenceNo}).`,
+                type: "INFO",
+                link: `/onboarding/${created._id}`,
+            }),
+            (0, notify_1.createNotification)({
+                targetRole: "ADMIN",
+                title: "New Onboarding Submission",
+                message: `${data.personal.fullName} submitted onboarding form (${referenceNo}).`,
+                type: "INFO",
+                link: `/onboarding/${created._id}`,
+            }),
+        ]);
         res.status(201).json({ referenceNo, status: created.status });
     }
     catch (err) {
@@ -310,7 +349,7 @@ router.post("/lookup", async (req, res) => {
     });
 });
 // HR & Admin protected routes
-router.get("/", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req, res) => {
+router.get("/", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route_utils_1.asyncHandler)(async (req, res) => {
     const status = String(req.query.status || "");
     const search = String(req.query.search || "").trim();
     await (0, db_1.connectDB)();
@@ -318,11 +357,12 @@ router.get("/", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req, res) => {
     if (status && status !== "ALL")
         filter.status = status;
     if (search) {
+        const safeSearch = (0, route_utils_1.escapeRegex)(search);
         filter.$or = [
-            { referenceNo: { $regex: search, $options: "i" } },
-            { "personal.fullName": { $regex: search, $options: "i" } },
-            { "personal.email": { $regex: search, $options: "i" } },
-            { "personal.phone": { $regex: search, $options: "i" } },
+            { referenceNo: { $regex: safeSearch, $options: "i" } },
+            { "personal.fullName": { $regex: safeSearch, $options: "i" } },
+            { "personal.email": { $regex: safeSearch, $options: "i" } },
+            { "personal.phone": { $regex: safeSearch, $options: "i" } },
         ];
     }
     const submissions = await OnboardingSubmission_1.OnboardingSubmission.find(filter)
@@ -330,7 +370,7 @@ router.get("/", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req, res) => {
         .sort({ createdAt: -1 })
         .lean();
     res.json({ submissions });
-});
+}));
 async function safeSign(key) {
     if (!key)
         return null;
@@ -341,7 +381,7 @@ async function safeSign(key) {
         return null;
     }
 }
-router.get("/:id", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req, res) => {
+router.get("/:id", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route_utils_1.validateObjectIdParam)("id"), (0, route_utils_1.asyncHandler)(async (req, res) => {
     await (0, db_1.connectDB)();
     const sub = await OnboardingSubmission_1.OnboardingSubmission.findOne({
         _id: req.params.id,
@@ -383,8 +423,8 @@ router.get("/:id", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req, res) =>
         certificate: sub.education?.certificateKey || sub.previousEmployment?.certificateKey || "",
     };
     res.json({ submission: sub, signedUrls, docKeys });
-});
-router.post("/:id/review", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req, res) => {
+}));
+router.post("/:id/review", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route_utils_1.validateObjectIdParam)("id"), (0, route_utils_1.asyncHandler)(async (req, res) => {
     const parsed = validators_1.approveOnboardingSchema.safeParse(req.body);
     if (!parsed.success) {
         res.status(400).json({
@@ -534,25 +574,28 @@ router.post("/:id/review", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req,
         const companyName = settingsDoc?.companyName || "CorporateMart";
         const portalUrl = `${(process.env.CLIENT_URL || "http://localhost:5173").replace(/\/$/, "")}/login`;
 
-        await Promise.all([
-            User_1.User.findOneAndUpdate(
-                { email: sub.personal.email.toLowerCase() },
-                {
-                    $set: {
-                        email: sub.personal.email.toLowerCase(),
-                        passwordHash,
-                        passwordEnc: (0, crypto_2.encryptField)(tempPassword),
-                        name: sub.personal.fullName,
-                        role: "EMPLOYEE",
-                        employeeId: result._id,
-                        isActive: true,
-                        failedLoginAttempts: 0,
-                        lockUntil: null,
-                        deletedAt: null,
-                    },
+        const portalUserDoc = await User_1.User.findOneAndUpdate(
+            { email: sub.personal.email.toLowerCase() },
+            {
+                $set: {
+                    email: sub.personal.email.toLowerCase(),
+                    passwordHash,
+                    passwordEnc: (0, crypto_2.encryptField)(tempPassword),
+                    name: sub.personal.fullName,
+                    role: "EMPLOYEE",
+                    employeeId: result._id,
+                    isActive: true,
+                    failedLoginAttempts: 0,
+                    lockUntil: null,
+                    deletedAt: null,
                 },
-                { upsert: true, new: true }
-            ),
+            },
+            { upsert: true, new: true }
+        );
+        if (portalUserDoc?._id) {
+            (0, cache_1.invalidateUserMetaCache)(portalUserDoc._id);
+        }
+        await Promise.all([
             (0, audit_1.recordAuditLog)({
                 actor: req.user,
                 action: "ONBOARDING_APPROVED",
@@ -594,11 +637,12 @@ router.post("/:id/review", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req,
         (0, cache_1.invalidateBirthdayCache)();
         (0, cache_1.invalidateDashboardCache)();
 
-        // Dispatch welcome email in background so HR activation responds immediately
-        mail_1.mailService.send({
-            to: sub.personal.email,
-            subject: `Welcome to ${companyName} (${employment.department} Team) · Employee ID ${result.employeeCode}`,
-            html: `
+        // Dispatch welcome email in background via waitUntil so HR activation responds immediately
+        (0, route_utils_1.waitUntilBackground)(
+            mail_1.mailService.send({
+                to: sub.personal.email,
+                subject: `Welcome to ${companyName} (${employment.department} Team) · Employee ID ${result.employeeCode}`,
+                html: `
           <div style="font-family:Segoe UI,Arial,sans-serif;max-width:600px;margin:0 auto;color:#0f172a;line-height:1.6;">
             <h2 style="color:#0284c7;margin-bottom:8px;">Welcome to ${companyName}, ${sub.personal.fullName}!</h2>
             <p>Congratulations! Your onboarding has been approved and you are now an active member of the <strong>${employment.department}</strong> team.</p>
@@ -618,9 +662,8 @@ router.post("/:id/review", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req,
               <p style="margin:8px 0 0 0;font-size:12px;color:#475569;">Use the portal to track your attendance, apply for advance leaves, view the holiday calendar, and download salary slips. Please change your password after signing in.</p>
             </div>
           </div>`,
-        }).catch((mailErr) => {
-            console.error("Onboarding welcome email failed:", mailErr instanceof Error ? mailErr.message : mailErr);
-        });
+            })
+        );
 
         res.json({
             status: "APPROVED",
@@ -629,6 +672,7 @@ router.post("/:id/review", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req,
             portalLoginEmail: sub.personal.email.toLowerCase(),
             tempPassword,
             emailSent: true,
+            emailQueued: true,
             emailError: "",
         });
     }
@@ -638,8 +682,8 @@ router.post("/:id/review", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req,
             error: err instanceof Error ? err.message : "Failed to approve onboarding submission",
         });
     }
-});
-router.post("/:id/reveal", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req, res) => {
+}));
+router.post("/:id/reveal", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route_utils_1.validateObjectIdParam)("id"), (0, route_utils_1.asyncHandler)(async (req, res) => {
     const parsed = zod_1.z
         .object({ field: zod_1.z.enum(["aadhaar", "pan", "account"]) })
         .safeParse(req.body);
@@ -671,5 +715,5 @@ router.post("/:id/reveal", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req,
         details: { field: parsed.data.field, referenceNo: sub.referenceNo },
     });
     res.json({ value });
-});
+}));
 exports.default = router;

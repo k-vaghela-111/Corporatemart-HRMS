@@ -7,6 +7,7 @@ const express_1 = require("express");
 const promises_1 = __importDefault(require("fs/promises"));
 const path_1 = __importDefault(require("path"));
 const bcryptjs_1 = __importDefault(require("bcryptjs"));
+const zod_1 = require("zod");
 const db_1 = require("../lib/db");
 const auth_1 = require("../lib/auth");
 const Employee_1 = require("../models/Employee");
@@ -21,7 +22,25 @@ const utils_1 = require("../lib/utils");
 const audit_1 = require("../lib/audit");
 const cache_1 = require("../lib/cache");
 const birthday_wishes_1 = require("../lib/birthday-wishes");
+const route_utils_1 = require("../lib/route-utils");
 const router = (0, express_1.Router)();
+const settingsUpdateSchema = zod_1.z.object({
+    companyName: zod_1.z.string().trim().min(2).max(160).optional(),
+    companyAddress: zod_1.z.string().trim().max(500).optional(),
+    companyEmail: zod_1.z.string().trim().max(160).optional(),
+    companyPhone: zod_1.z.string().trim().max(40).optional(),
+    companyLogoKey: zod_1.z.string().trim().max(400).optional(),
+    weeklyOffDays: zod_1.z.array(zod_1.z.number().int().min(0).max(6)).optional(),
+    alternateSaturdayOff: zod_1.z.boolean().optional(),
+    workingDaysMode: zod_1.z.enum(["calendar_days", "working_days"]).optional(),
+    latePenaltyPerMarkPaise: zod_1.z.number().int().min(0).max(10_000_000).optional(),
+    overtimeHourlyRatePaise: zod_1.z.number().int().min(0).max(10_000_000).optional(),
+    workStartTime: zod_1.z.string().regex(/^\d{2}:\d{2}$/).optional(),
+    workEndTime: zod_1.z.string().regex(/^\d{2}:\d{2}$/).optional(),
+    onboardingEnabled: zod_1.z.boolean().optional(),
+    onboardingPasscodeEnabled: zod_1.z.boolean().optional(),
+    onboardingPasscode: zod_1.z.string().max(100).optional(),
+});
 router.get("/health", async (_req, res) => {
     try {
         await (0, db_1.connectDB)();
@@ -251,9 +270,14 @@ router.get("/dashboard", auth_1.requireAuth, async (req, res) => {
     });
     res.json(payload);
 });
-router.get("/reports", (0, auth_1.requireRole)(["ADMIN", "HR", "ACCOUNTS"]), async (req, res) => {
+router.get("/reports", (0, auth_1.requireRole)(["ADMIN", "HR", "ACCOUNTS"]), (0, route_utils_1.asyncHandler)(async (req, res) => {
     const type = String(req.query.type || "payroll_register");
-    const month = String(req.query.month || (0, utils_1.getCurrentMonth)());
+    const rawMonth = String(req.query.month || (0, utils_1.getCurrentMonth)());
+    if (!/^\d{4}-\d{2}$/.test(rawMonth)) {
+        res.status(400).json({ error: "Valid month (YYYY-MM) is required" });
+        return;
+    }
+    const month = rawMonth;
     if (req.user.role === "ACCOUNTS" &&
         (type === "attendance_summary" || type === "joiners_leavers")) {
         res.status(403).json({ error: "Accounts cannot access attendance or HR headcount reports" });
@@ -376,8 +400,8 @@ router.get("/reports", (0, auth_1.requireRole)(["ADMIN", "HR", "ACCOUNTS"]), asy
         return;
     }
     res.status(400).json({ error: "Unknown report type" });
-});
-router.get("/notifications", auth_1.requireAuth, async (req, res) => {
+}));
+router.get("/notifications", auth_1.requireAuth, (0, route_utils_1.asyncHandler)(async (req, res) => {
     await (0, db_1.connectDB)();
     const notifications = await Notification_1.Notification.find({
         $or: [{ userId: req.user.userId }, { targetRole: req.user.role }],
@@ -387,29 +411,30 @@ router.get("/notifications", auth_1.requireAuth, async (req, res) => {
         .lean();
     const unreadCount = notifications.filter((n) => !n.isRead).length;
     res.json({ notifications, unreadCount });
-});
-router.patch("/notifications", auth_1.requireAuth, async (req, res) => {
+}));
+router.patch("/notifications", auth_1.requireAuth, (0, route_utils_1.asyncHandler)(async (req, res) => {
     await (0, db_1.connectDB)();
     await Notification_1.Notification.updateMany({
         $or: [{ userId: req.user.userId }, { targetRole: req.user.role }],
         isRead: false,
     }, { $set: { isRead: true } });
     res.json({ ok: true });
-});
-router.get("/audit-logs", (0, auth_1.requireRole)(["ADMIN"]), async (req, res) => {
+}));
+router.get("/audit-logs", (0, auth_1.requireRole)(["ADMIN"]), (0, route_utils_1.asyncHandler)(async (req, res) => {
     const search = String(req.query.search || "").trim();
     const action = String(req.query.action || "").trim();
-    const limit = Math.min(200, Number(req.query.limit || 100));
+    const limit = Math.min(200, Math.max(1, Number(req.query.limit || 100) || 100));
     await (0, db_1.connectDB)();
     const filter = {};
     if (action && action !== "ALL")
         filter.action = action;
     if (search) {
+        const safeSearch = (0, route_utils_1.escapeRegex)(search);
         filter.$or = [
-            { actorName: { $regex: search, $options: "i" } },
-            { action: { $regex: search, $options: "i" } },
-            { entityType: { $regex: search, $options: "i" } },
-            { entityId: { $regex: search, $options: "i" } },
+            { actorName: { $regex: safeSearch, $options: "i" } },
+            { action: { $regex: safeSearch, $options: "i" } },
+            { entityType: { $regex: safeSearch, $options: "i" } },
+            { entityId: { $regex: safeSearch, $options: "i" } },
         ];
     }
     const logs = await AuditLog_1.AuditLog.find(filter)
@@ -417,13 +442,18 @@ router.get("/audit-logs", (0, auth_1.requireRole)(["ADMIN"]), async (req, res) =
         .limit(limit)
         .lean();
     res.json({ logs });
-});
-router.get("/settings", (0, auth_1.requireRole)(["ADMIN", "HR", "ACCOUNTS"]), async (_req, res) => {
+}));
+router.get("/settings", (0, auth_1.requireRole)(["ADMIN", "HR", "ACCOUNTS"]), (0, route_utils_1.asyncHandler)(async (_req, res) => {
     const rawSettings = await (0, cache_1.getCachedSettings)();
     const { onboardingPasscodeHash: _omit, ...settings } = rawSettings;
     res.json({ settings });
-});
-router.patch("/settings", (0, auth_1.requireRole)(["ADMIN"]), async (req, res) => {
+}));
+router.patch("/settings", (0, auth_1.requireRole)(["ADMIN"]), (0, route_utils_1.asyncHandler)(async (req, res) => {
+    const parsed = settingsUpdateSchema.safeParse(req.body);
+    if (!parsed.success) {
+        res.status(400).json({ error: parsed.error.issues[0]?.message || "Invalid settings payload" });
+        return;
+    }
     await (0, db_1.connectDB)();
     let settings = await Settings_1.Settings.findOne({ key: "default" });
     if (!settings)
@@ -445,14 +475,13 @@ router.patch("/settings", (0, auth_1.requireRole)(["ADMIN"]), async (req, res) =
         "onboardingPasscodeEnabled",
     ];
     for (const field of allowedFields) {
-        if (req.body[field] !== undefined) {
-            settings[field] =
-                req.body[field];
+        if (parsed.data[field] !== undefined) {
+            settings[field] = parsed.data[field];
         }
     }
-    if (typeof req.body.onboardingPasscode === "string" &&
-        req.body.onboardingPasscode.trim()) {
-        settings.onboardingPasscodeHash = await bcryptjs_1.default.hash(req.body.onboardingPasscode.trim(), 10);
+    if (typeof parsed.data.onboardingPasscode === "string" &&
+        parsed.data.onboardingPasscode.trim()) {
+        settings.onboardingPasscodeHash = await bcryptjs_1.default.hash(parsed.data.onboardingPasscode.trim(), 10);
     }
     await settings.save();
     (0, cache_1.invalidateSettingsCache)();
@@ -462,10 +491,10 @@ router.patch("/settings", (0, auth_1.requireRole)(["ADMIN"]), async (req, res) =
         action: "SETTINGS_UPDATED",
         entityType: "Settings",
         entityId: "default",
-        details: { updatedKeys: Object.keys(req.body) },
+        details: { updatedKeys: Object.keys(parsed.data) },
     });
     res.json({ ok: true });
-});
+}));
 const SERVER_ROOT = path_1.default.resolve(__dirname, "../..");
 function getDevMailDir() {
     if (process.env.DEV_MAIL_DIR) {

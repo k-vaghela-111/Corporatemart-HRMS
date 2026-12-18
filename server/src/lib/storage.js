@@ -6,6 +6,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.storageService = exports.MAX_FILE_SIZE_BYTES = exports.ALLOWED_MIME_TYPES = void 0;
 exports.verifyLocalToken = verifyLocalToken;
 exports.validateFileMeta = validateFileMeta;
+exports.validateFileMagicBytes = validateFileMagicBytes;
 exports.generateSafeKey = generateSafeKey;
 const promises_1 = __importDefault(require("fs/promises"));
 const path_1 = __importDefault(require("path"));
@@ -13,6 +14,7 @@ const crypto_1 = __importDefault(require("crypto"));
 const client_s3_1 = require("@aws-sdk/client-s3");
 const s3_request_presigner_1 = require("@aws-sdk/s3-request-presigner");
 const db_1 = require("./db");
+const route_utils_1 = require("./route-utils");
 const StoredFile_1 = require("../models/StoredFile");
 exports.ALLOWED_MIME_TYPES = [
     "application/pdf",
@@ -51,6 +53,7 @@ function getS3Client() {
     return { client, bucket };
 }
 function signLocalToken(key, expiresAt) {
+    (0, route_utils_1.assertProductionSecret)("JWT_SECRET", process.env.JWT_SECRET, 16);
     const secret = process.env.JWT_SECRET || "local-dev-upload-secret";
     return crypto_1.default
         .createHmac("sha256", secret)
@@ -75,6 +78,28 @@ function validateFileMeta(mimeType, sizeBytes) {
     }
     if (sizeBytes <= 0 || sizeBytes > exports.MAX_FILE_SIZE_BYTES) {
         throw new Error("File size must be between 1 byte and 5 MB.");
+    }
+}
+function validateFileMagicBytes(buffer, mimeType) {
+    if (!Buffer.isBuffer(buffer) || buffer.length < 4) {
+        throw new Error("Uploaded file is empty or corrupted.");
+    }
+    if (mimeType === "application/pdf") {
+        if (buffer.subarray(0, 5).toString("ascii") !== "%PDF-") {
+            throw new Error("Uploaded file is not a valid PDF document.");
+        }
+        return;
+    }
+    if (mimeType === "image/png") {
+        if (buffer[0] !== 0x89 || buffer[1] !== 0x50 || buffer[2] !== 0x4e || buffer[3] !== 0x47) {
+            throw new Error("Uploaded file is not a valid PNG image.");
+        }
+        return;
+    }
+    if (mimeType === "image/jpeg" || mimeType === "image/jpg") {
+        if (buffer[0] !== 0xff || buffer[1] !== 0xd8 || buffer[2] !== 0xff) {
+            throw new Error("Uploaded file is not a valid JPG image.");
+        }
     }
 }
 function generateSafeKey(folder, originalName, mimeType) {
@@ -113,8 +138,9 @@ exports.storageService = {
                 throw err;
         }
         if (!process.env.VERCEL) {
-            const safePath = path_1.default.resolve(getLocalUploadRoot(), key);
-            if (!safePath.startsWith(getLocalUploadRoot())) {
+            const root = getLocalUploadRoot();
+            const safePath = path_1.default.resolve(root, key);
+            if (!safePath.startsWith(root + path_1.default.sep)) {
                 throw new Error("Invalid file key path");
             }
             await promises_1.default.mkdir(path_1.default.dirname(safePath), { recursive: true });
@@ -122,6 +148,9 @@ exports.storageService = {
         }
     },
     async readBuffer(key) {
+        if (!key || key.includes("..") || path_1.default.isAbsolute(key)) {
+            throw new Error("Invalid file key");
+        }
         if (getDriver() === "s3") {
             const { client, bucket } = getS3Client();
             const res = await client.send(new client_s3_1.GetObjectCommand({ Bucket: bucket, Key: key }));
@@ -131,8 +160,9 @@ exports.storageService = {
             return Buffer.from(bytes);
         }
         if (!process.env.VERCEL) {
-            const safePath = path_1.default.resolve(getLocalUploadRoot(), key);
-            if (safePath.startsWith(getLocalUploadRoot())) {
+            const root = getLocalUploadRoot();
+            const safePath = path_1.default.resolve(root, key);
+            if (safePath.startsWith(root + path_1.default.sep)) {
                 try {
                     return await promises_1.default.readFile(safePath);
                 }

@@ -14,6 +14,7 @@ const SalaryStructure_1 = require("../models/SalaryStructure");
 const audit_1 = require("../lib/audit");
 const crypto_1 = require("../lib/crypto");
 const cache_1 = require("../lib/cache");
+const route_utils_1 = require("../lib/route-utils");
 const router = (0, express_1.Router)();
 router.use((0, auth_1.requireRole)(["ADMIN"]));
 const createUserSchema = zod_1.z.object({
@@ -25,15 +26,15 @@ const createUserSchema = zod_1.z.object({
     dob: zod_1.z.string().regex(/^(\d{4}-\d{2}-\d{2})?$/).optional(),
     employeeId: zod_1.z.string().optional(),
 });
-router.get("/", async (_req, res) => {
+router.get("/", (0, route_utils_1.asyncHandler)(async (_req, res) => {
     await (0, db_1.connectDB)();
     const users = await User_1.User.find({ deletedAt: null })
         .select("-passwordHash -passwordEnc -resetTokenHash -resetTokenExpiry")
         .sort({ createdAt: -1 })
         .lean();
     res.json({ users });
-});
-router.post("/", async (req, res) => {
+}));
+router.post("/", (0, route_utils_1.asyncHandler)(async (req, res) => {
     const parsed = createUserSchema.safeParse(req.body);
     if (!parsed.success) {
         res.status(400).json({
@@ -78,8 +79,8 @@ router.post("/", async (req, res) => {
             isActive: created.isActive,
         },
     });
-});
-router.patch("/:id", async (req, res) => {
+}));
+router.patch("/:id", (0, route_utils_1.validateObjectIdParam)("id"), (0, route_utils_1.asyncHandler)(async (req, res) => {
     const parsed = zod_1.z
         .object({
         isActive: zod_1.z.boolean().optional(),
@@ -121,6 +122,10 @@ router.patch("/:id", async (req, res) => {
         target.dob = parsed.data.dob;
     }
     await target.save();
+    (0, cache_1.invalidateUserMetaCache)(target._id);
+    if (parsed.data.dob !== undefined) {
+        (0, cache_1.invalidateBirthdayCache)();
+    }
     await (0, audit_1.recordAuditLog)({
         actor: req.user,
         action: "USER_UPDATED",
@@ -133,23 +138,8 @@ router.patch("/:id", async (req, res) => {
         },
     });
     res.json({ ok: true });
-});
-router.delete("/:id", async (req, res) => {
-    if (req.params.id === req.user.userId) {
-        res.status(400).json({ error: "Cannot delete your own account" });
-        return;
-    }
-    await (0, db_1.connectDB)();
-    await User_1.User.updateOne({ _id: req.params.id }, { $set: { deletedAt: new Date(), isActive: false } });
-    await (0, audit_1.recordAuditLog)({
-        actor: req.user,
-        action: "USER_DELETED",
-        entityType: "User",
-        entityId: String(req.params.id),
-    });
-    res.json({ ok: true });
-});
-router.delete("/:id", async (req, res) => {
+}));
+router.delete("/:id", (0, route_utils_1.validateObjectIdParam)("id"), (0, route_utils_1.asyncHandler)(async (req, res) => {
     await (0, db_1.connectDB)();
     const target = await User_1.User.findOne({ _id: req.params.id, deletedAt: null });
     if (!target) {
@@ -177,6 +167,7 @@ router.delete("/:id", async (req, res) => {
         ]);
     }
     (0, cache_1.invalidateUserMetaCache)(target._id);
+    (0, cache_1.invalidateBirthdayCache)();
     (0, cache_1.invalidateDashboardCache)();
     await (0, audit_1.recordAuditLog)({
         actor: req.user,
@@ -186,5 +177,5 @@ router.delete("/:id", async (req, res) => {
         details: { email: target.email, role: target.role, employeeId: target.employeeId ? String(target.employeeId) : null },
     });
     res.json({ ok: true });
-});
+}));
 exports.default = router;

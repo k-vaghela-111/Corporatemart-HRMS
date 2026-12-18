@@ -107,7 +107,7 @@ function calculateEmployeePayroll(input) {
         ? 0
         : Math.min(29, Math.max(0, joinDay - 1));
     const postExitDays = !isOutOfEmploymentWindow && input.lastWorkingDay && input.lastWorkingDay < monthEnd
-        ? Math.max(0, 30 - Number(input.lastWorkingDay.slice(8, 10)))
+        ? Math.max(0, (totalDaysInMonth < 30 ? totalDaysInMonth : 30) - Number(input.lastWorkingDay.slice(8, 10)))
         : 0;
     // Payable days formula:
     // In 30-day calendar mode: salary is already divided into 30 days (4 Sundays included as paid).
@@ -132,7 +132,9 @@ function calculateEmployeePayroll(input) {
             absentDays +
             unpaidLeaveDays +
             halfDays * 0.5;
-        rawPayableDays = Math.max(0, monthElapsedCap - deductedDays);
+        const workedOrPaidCount = presentDays + wfhDays + paidLeaveDays + halfDays;
+        const allMonthUnpaid = workedOrPaidCount === 0 && (absentDays + unpaidLeaveDays + preJoiningAbsentDays + postExitDays) >= totalDaysInMonth;
+        rawPayableDays = allMonthUnpaid ? 0 : Math.max(0, monthElapsedCap - deductedDays);
         cappedPayableDays = Math.min(30, rawPayableDays);
         absentDays += preJoiningAbsentDays;
     }

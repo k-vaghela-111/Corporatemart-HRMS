@@ -26,22 +26,7 @@ async function enrichUserBirthday(userPayload) {
     try {
         const mmdd = (0, utils_1.getISTDateTime)().dateStr.slice(5, 10);
         const [meta, settingsDoc] = await Promise.all([
-            (0, cache_1.getCachedUserMeta)(userPayload.userId, async () => {
-                await (0, db_1.connectDB)();
-                const userDoc = await User_1.User.findById(userPayload.userId).select("dob employeeId profilePhotoKey").lean();
-                let dob = userDoc?.dob || "";
-                let profilePhotoKey = userDoc?.profilePhotoKey || "";
-                if ((!dob || !profilePhotoKey) && (userDoc?.employeeId || userPayload.employeeId)) {
-                    const emp = await Employee_1.Employee.findById(userDoc?.employeeId || userPayload.employeeId)
-                        .select("personal.dob personal.profilePhotoKey")
-                        .lean();
-                    if (!dob)
-                        dob = emp?.personal?.dob || "";
-                    if (!profilePhotoKey)
-                        profilePhotoKey = emp?.personal?.profilePhotoKey || "";
-                }
-                return { dob, profilePhotoKey };
-            }),
+            (0, auth_1.loadActiveUserMeta)(userPayload.userId),
             (0, cache_1.getCachedSettings)(),
         ]);
         const dob = meta?.dob || "";
@@ -415,14 +400,26 @@ router.post("/change-password", auth_1.requireAuth, async (req, res) => {
     res.json({ ok: true });
 });
 router.post("/forgot-password", async (req, res) => {
+    const ip = (0, rate_limit_1.getClientIp)(req);
+    const ipRl = await (0, rate_limit_1.checkRateLimit)(`forgot_ip:${ip}`, 8, 900);
+    if (!ipRl.allowed) {
+        res.status(429).json({ error: "Too many password reset requests. Please try again later." });
+        return;
+    }
     const parsed = zod_1.z.object({ email: zod_1.z.string().email() }).safeParse(req.body);
     if (!parsed.success) {
         res.status(400).json({ error: "Valid email is required" });
         return;
     }
+    const emailLower = parsed.data.email.toLowerCase().trim();
+    const emailRl = await (0, rate_limit_1.checkRateLimit)(`forgot_email:${emailLower}`, 4, 900);
+    if (!emailRl.allowed) {
+        res.status(429).json({ error: "Too many password reset requests for this email. Please try again later." });
+        return;
+    }
     await (0, db_1.connectDB)();
     const user = await User_1.User.findOne({
-        email: parsed.data.email.toLowerCase(),
+        email: emailLower,
         deletedAt: null,
     });
     if (user && user.isActive) {
@@ -431,9 +428,11 @@ router.post("/forgot-password", async (req, res) => {
         user.resetTokenHash = tokenHash;
         user.resetTokenExpiry = new Date(Date.now() + 30 * 60 * 1000);
         await user.save();
-        const appUrl = process.env.CLIENT_URL || "http://localhost:5173";
+        const appUrl = (process.env.CLIENT_URL || "http://localhost:5173").replace(/\/$/, "");
         const resetLink = `${appUrl}/reset-password?token=${rawToken}`;
-        console.log(`[PASSWORD RESET LINK] ${user.email}: ${resetLink}`);
+        if (process.env.NODE_ENV !== "production" && process.env.MAIL_DRIVER !== "smtp") {
+            console.log(`[DEV PASSWORD RESET LINK] ${user.email}: ${resetLink}`);
+        }
         await mail_1.mailService.send({
             to: user.email,
             subject: "Password Reset Request - HR & Payroll System",

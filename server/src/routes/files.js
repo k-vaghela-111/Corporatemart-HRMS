@@ -8,6 +8,7 @@ const multer_1 = __importDefault(require("multer"));
 const storage_1 = require("../lib/storage");
 const auth_1 = require("../lib/auth");
 const rate_limit_1 = require("../lib/rate-limit");
+const route_utils_1 = require("../lib/route-utils");
 const db_1 = require("../lib/db");
 const Settings_1 = require("../models/Settings");
 const router = (0, express_1.Router)();
@@ -58,6 +59,11 @@ router.post("/upload", upload.single("file"), async (req, res) => {
             return;
         }
         (0, storage_1.validateFileMeta)(req.file.mimetype, req.file.size);
+        (0, storage_1.validateFileMagicBytes)(req.file.buffer, req.file.mimetype);
+        if (folder === "avatars" && req.file.mimetype === "application/pdf") {
+            res.status(400).json({ error: "Profile photo must be a JPG or PNG image" });
+            return;
+        }
         const key = (0, storage_1.generateSafeKey)(folder, req.file.originalname, req.file.mimetype);
         await storage_1.storageService.saveBuffer(key, req.file.buffer, req.file.mimetype);
         res.json({ ok: true, key });
@@ -89,16 +95,23 @@ router.get("/*", async (req, res) => {
             res.status(401).json({ error: "Unauthorized" });
             return;
         }
-        if (!hasValidSig && user && user.role === "EMPLOYEE") {
-            if (!key.startsWith("company/") &&
+        if (!hasValidSig && user) {
+            if (user.role === "EMPLOYEE" &&
+                !key.startsWith("company/") &&
                 (!user.employeeId || !key.includes(user.employeeId))) {
                 res.status(403).json({ error: "Forbidden" });
                 return;
             }
+            if (user.role === "ACCOUNTS" && key.startsWith("onboarding/")) {
+                res.status(403).json({ error: "Forbidden: use signed document link" });
+                return;
+            }
         }
         const buffer = await storage_1.storageService.readBuffer(key);
+        const safeName = (0, route_utils_1.sanitizeFilename)(key.split("/").pop() || "file");
         res.setHeader("Content-Type", detectContentType(key));
-        res.setHeader("Content-Disposition", `inline; filename="${key.split("/").pop() || "file"}"`);
+        res.setHeader("X-Content-Type-Options", "nosniff");
+        res.setHeader("Content-Disposition", `inline; filename="${safeName}"`);
         res.setHeader("Cache-Control", "private, max-age=300");
         res.send(buffer);
     }

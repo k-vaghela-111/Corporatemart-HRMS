@@ -16,12 +16,19 @@ exports.clearAuthCookie = clearAuthCookie;
 exports.getOptionalUser = getOptionalUser;
 exports.requireAuth = requireAuth;
 exports.requireRole = requireRole;
+exports.loadActiveUserMeta = loadActiveUserMeta;
 const jsonwebtoken_1 = __importDefault(require("jsonwebtoken"));
+const db_1 = require("./db");
+const cache_1 = require("./cache");
+const route_utils_1 = require("./route-utils");
+const User_1 = require("../models/User");
+const Employee_1 = require("../models/Employee");
 exports.AUTH_COOKIE_NAME = "hr_payroll_token";
 exports.REFRESH_COOKIE_NAME = "hr_payroll_refresh";
 exports.STAFF_ROLES = new Set(["ADMIN", "HR", "ACCOUNTS"]);
 exports.ALL_ROLES = new Set(["ADMIN", "HR", "ACCOUNTS", "EMPLOYEE"]);
 function getJwtSecret() {
+    (0, route_utils_1.assertProductionSecret)("JWT_SECRET", process.env.JWT_SECRET, 16);
     return (process.env.JWT_SECRET ||
         "local-dev-jwt-secret-key-at-least-32-chars-long");
 }
@@ -92,29 +99,81 @@ function getOptionalUser(req) {
         return null;
     return verifyAuthToken(token);
 }
-function requireAuth(req, res, next) {
+async function loadActiveUserMeta(userId) {
+    return (0, cache_1.getCachedUserMeta)(userId, async () => {
+        await (0, db_1.connectDB)();
+        const userDoc = await User_1.User.findById(userId)
+            .select("isActive deletedAt role employeeId dob profilePhotoKey")
+            .lean();
+        if (!userDoc || !userDoc.isActive || userDoc.deletedAt) {
+            return { isActive: false, deletedAt: userDoc?.deletedAt || new Date(), dob: "", profilePhotoKey: "", role: null, employeeId: null };
+        }
+        let dob = userDoc.dob || "";
+        let profilePhotoKey = userDoc.profilePhotoKey || "";
+        if ((!dob || !profilePhotoKey) && userDoc.employeeId) {
+            const emp = await Employee_1.Employee.findById(userDoc.employeeId)
+                .select("personal.dob personal.profilePhotoKey deletedAt status")
+                .lean();
+            if (!dob)
+                dob = emp?.personal?.dob || "";
+            if (!profilePhotoKey)
+                profilePhotoKey = emp?.personal?.profilePhotoKey || "";
+        }
+        return {
+            isActive: true,
+            deletedAt: null,
+            role: userDoc.role,
+            employeeId: userDoc.employeeId ? String(userDoc.employeeId) : null,
+            dob,
+            profilePhotoKey,
+        };
+    });
+}
+
+async function resolveAuthenticatedUser(req, res) {
     const user = getOptionalUser(req);
     if (!user) {
         res.status(401).json({ error: "Unauthorized" });
-        return;
+        return null;
     }
-    req.user = user;
-    next();
+    const meta = await loadActiveUserMeta(user.userId);
+    if (!meta || !meta.isActive || meta.deletedAt) {
+        clearAuthCookie(res);
+        res.status(401).json({ error: "Session revoked or account disabled" });
+        return null;
+    }
+    return {
+        ...user,
+        role: meta.role || user.role,
+        employeeId: meta.employeeId ?? user.employeeId,
+    };
+}
+
+function requireAuth(req, res, next) {
+    resolveAuthenticatedUser(req, res)
+        .then((user) => {
+        if (!user)
+            return;
+        req.user = user;
+        next();
+    })
+        .catch(next);
 }
 function requireRole(allowedRoles) {
     return (req, res, next) => {
-        const user = getOptionalUser(req);
-        if (!user) {
-            res.status(401).json({ error: "Unauthorized" });
-            return;
-        }
-        if (!allowedRoles.includes(user.role)) {
-            res
-                .status(403)
-                .json({ error: "Forbidden: insufficient role permissions" });
-            return;
-        }
-        req.user = user;
-        next();
+        resolveAuthenticatedUser(req, res)
+            .then((user) => {
+            if (!user)
+                return;
+            if (!allowedRoles.includes(user.role)) {
+                res
+                    .status(403)
+                    .json({ error: "Forbidden: insufficient role permissions" });
+                return;
+            }
+            req.user = user;
+            next();
+        })
+            .catch(next);
     };
 }

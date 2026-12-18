@@ -11,6 +11,7 @@ const utils_1 = require("../lib/utils");
 const cache_1 = require("../lib/cache");
 const audit_1 = require("../lib/audit");
 const birthday_wishes_1 = require("../lib/birthday-wishes");
+const route_utils_1 = require("../lib/route-utils");
 
 const router = (0, express_1.Router)();
 
@@ -95,14 +96,14 @@ router.get("/active", auth_1.requireAuth, async (req, res) => {
     });
 });
 
-router.post("/:id/dismiss", auth_1.requireAuth, async (req, res) => {
+router.post("/:id/dismiss", auth_1.requireAuth, (0, route_utils_1.validateObjectIdParam)("id"), (0, route_utils_1.asyncHandler)(async (req, res) => {
     await (0, db_1.connectDB)();
     await Announcement_1.Announcement.updateOne(
         { _id: req.params.id, deletedAt: null },
         { $addToSet: { dismissedBy: req.user.userId } }
     );
     res.json({ ok: true });
-});
+}));
 
 router.get("/", (0, auth_1.requireRole)(["ADMIN", "HR", "ACCOUNTS", "EMPLOYEE"]), async (req, res) => {
     await (0, db_1.connectDB)();
@@ -141,7 +142,7 @@ function formatEventSummary({ eventFromDate, eventToDate, eventStartTime, eventE
     return [datePart, timePart].filter(Boolean).join(" · ");
 }
 
-router.post("/", (0, auth_1.requireRole)(["ADMIN"]), async (req, res) => {
+router.post("/", (0, auth_1.requireRole)(["ADMIN"]), (0, route_utils_1.asyncHandler)(async (req, res) => {
     const parsed = zod_1.z
         .object({
             title: zod_1.z.string().trim().min(2, "Title is required").max(160),
@@ -165,6 +166,10 @@ router.post("/", (0, auth_1.requireRole)(["ADMIN"]), async (req, res) => {
         .safeParse(req.body);
     if (!parsed.success) {
         res.status(400).json({ error: parsed.error.issues[0]?.message || "Invalid announcement" });
+        return;
+    }
+    if (parsed.data.eventFromDate && parsed.data.eventToDate && parsed.data.eventToDate < parsed.data.eventFromDate) {
+        res.status(400).json({ error: "Event end date cannot be before start date" });
         return;
     }
     await (0, db_1.connectDB)();
@@ -195,9 +200,9 @@ router.post("/", (0, auth_1.requireRole)(["ADMIN"]), async (req, res) => {
         details: { title: created.title, category: created.category, targetRoles: created.targetRoles },
     });
     res.status(201).json({ announcement: created });
-});
+}));
 
-router.patch("/:id", (0, auth_1.requireRole)(["ADMIN"]), async (req, res) => {
+router.patch("/:id", (0, auth_1.requireRole)(["ADMIN"]), (0, route_utils_1.validateObjectIdParam)("id"), (0, route_utils_1.asyncHandler)(async (req, res) => {
     const parsed = zod_1.z
         .object({
             isActive: zod_1.z.boolean().optional(),
@@ -219,16 +224,29 @@ router.patch("/:id", (0, auth_1.requireRole)(["ADMIN"]), async (req, res) => {
         res.status(404).json({ error: "Announcement not found" });
         return;
     }
+    await (0, audit_1.recordAuditLog)({
+        actor: req.user,
+        action: "ANNOUNCEMENT_UPDATED",
+        entityType: "Announcement",
+        entityId: String(doc._id),
+        details: parsed.data,
+    });
     res.json({ announcement: doc });
-});
+}));
 
-router.delete("/:id", (0, auth_1.requireRole)(["ADMIN"]), async (req, res) => {
+router.delete("/:id", (0, auth_1.requireRole)(["ADMIN"]), (0, route_utils_1.validateObjectIdParam)("id"), (0, route_utils_1.asyncHandler)(async (req, res) => {
     await (0, db_1.connectDB)();
     await Announcement_1.Announcement.updateOne(
         { _id: req.params.id, deletedAt: null },
         { $set: { deletedAt: new Date(), isActive: false } }
     );
+    await (0, audit_1.recordAuditLog)({
+        actor: req.user,
+        action: "ANNOUNCEMENT_DELETED",
+        entityType: "Announcement",
+        entityId: String(req.params.id),
+    });
     res.json({ ok: true });
-});
+}));
 
 exports.default = router;

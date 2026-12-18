@@ -18,6 +18,7 @@ const notify_1 = require("../lib/notify");
 const mail_1 = require("../lib/mail");
 const sunday_attendance_1 = require("../lib/sunday-attendance");
 const birthday_wishes_1 = require("../lib/birthday-wishes");
+const route_utils_1 = require("../lib/route-utils");
 async function getLockedEmployeeSet(month) {
     const nonDraftRuns = await PayrollRun_1.PayrollRun.find({
         month,
@@ -384,12 +385,17 @@ exports.attendanceRouter.post("/bulk", (0, auth_1.requireRole)(["ADMIN", "HR"]),
         const dt = new Date(date + "T00:00:00Z");
         dt.setUTCDate(dt.getUTCDate() - 1);
         const yesterday = dt.toISOString().slice(0, 10);
-        const prevRecords = await Attendance_1.Attendance.find({ date: yesterday }).lean();
-        if (!prevRecords.length) {
-            res.status(404).json({ error: `No attendance found for ${yesterday}` });
+        const [activeEmps, prevRecords] = await Promise.all([
+            Employee_1.Employee.find({ deletedAt: null, status: "ACTIVE" }).select("_id").lean(),
+            Attendance_1.Attendance.find({ date: yesterday }).lean(),
+        ]);
+        const activeEmpSet = new Set(activeEmps.map((e) => String(e._id)));
+        const eligibleRecords = prevRecords.filter((r) => activeEmpSet.has(String(r.employeeId)) && !lockedSet.has(String(r.employeeId)));
+        if (!eligibleRecords.length) {
+            res.status(404).json({ error: `No eligible unlocked attendance found for ${yesterday}` });
             return;
         }
-        const ops = prevRecords.map((r) => ({
+        const ops = eligibleRecords.map((r) => ({
             updateOne: {
                 filter: { employeeId: r.employeeId, date },
                 update: {
@@ -407,7 +413,14 @@ exports.attendanceRouter.post("/bulk", (0, auth_1.requireRole)(["ADMIN", "HR"]),
             },
         }));
         await Attendance_1.Attendance.bulkWrite(ops);
-        res.json({ ok: true, count: ops.length });
+        await (0, audit_1.recordAuditLog)({
+            actor: req.user,
+            action: "ATTENDANCE_BULK_COPY_YESTERDAY",
+            entityType: "Attendance",
+            entityId: date,
+            details: { fromDate: yesterday, count: ops.length },
+        });
+        res.json({ ok: true, count: ops.length, skippedLocked: prevRecords.length - eligibleRecords.length });
         return;
     }
     const targetStatus = action === "MARK_ALL_PRESENT" ? "PRESENT" : status || "PRESENT";
@@ -659,7 +672,34 @@ exports.leavesRouter.post("/", (0, auth_1.requireRole)(["EMPLOYEE"]), async (req
         res.status(400).json({ error: "To date cannot be before From date" });
         return;
     }
+    const startDt = new Date(parsed.data.fromDate + "T00:00:00Z");
+    const endDt = new Date(parsed.data.toDate + "T00:00:00Z");
+    const spanDays = Math.round((endDt - startDt) / 86_400_000) + 1;
+    if (Number.isNaN(spanDays) || spanDays > 60) {
+        res.status(400).json({ error: "Leave date range cannot exceed 60 days" });
+        return;
+    }
+    if (parsed.data.days === 0.5 && parsed.data.fromDate !== parsed.data.toDate) {
+        res.status(400).json({ error: "Half-day leave must have matching From and To dates" });
+        return;
+    }
+    if (parsed.data.days > spanDays) {
+        res.status(400).json({ error: `Leave days (${parsed.data.days}) cannot exceed selected date range (${spanDays} day(s))` });
+        return;
+    }
     await (0, db_1.connectDB)();
+    const overlapping = await Leave_1.Leave.findOne({
+        employeeId: req.user.employeeId,
+        status: { $in: ["PENDING", "APPROVED"] },
+        fromDate: { $lte: parsed.data.toDate },
+        toDate: { $gte: parsed.data.fromDate },
+    }).select("fromDate toDate status").lean();
+    if (overlapping) {
+        res.status(409).json({
+            error: `You already have a ${overlapping.status.toLowerCase()} leave overlapping ${overlapping.fromDate} to ${overlapping.toDate}.`,
+        });
+        return;
+    }
     const created = await Leave_1.Leave.create({
         employeeId: req.user.employeeId,
         leaveType: parsed.data.leaveType,
@@ -681,7 +721,7 @@ exports.leavesRouter.post("/", (0, auth_1.requireRole)(["EMPLOYEE"]), async (req
     });
     res.status(201).json({ leave: created });
 });
-exports.leavesRouter.patch("/:id", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req, res) => {
+exports.leavesRouter.patch("/:id", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route_utils_1.validateObjectIdParam)("id"), (0, route_utils_1.asyncHandler)(async (req, res) => {
     const parsed = zod_1.z
         .object({
         status: zod_1.z.enum(["APPROVED", "REJECTED"]),
@@ -715,16 +755,43 @@ exports.leavesRouter.patch("/:id", (0, auth_1.requireRole)(["ADMIN", "HR"]), asy
             details: { employeeName: empName, role: req.user.role, remarks: leave.remarks },
         });
         if (targetEmp?.personal?.email) {
-            await mail_1.mailService.send({
-                to: targetEmp.personal.email,
-                subject: `Leave Request Rejected: ${leave.fromDate} to ${leave.toDate}`,
-                html: `<p>Dear <strong>${empName}</strong>,</p><p>Your <strong>${leave.leaveType}</strong> leave request (${leave.fromDate} to ${leave.toDate}, ${leave.days} day(s)) was <strong>REJECTED</strong> by ${req.user.role}.</p>${leave.remarks ? `<p><strong>Remarks:</strong> ${leave.remarks}</p>` : ""}`,
-            }).catch(() => null);
+            (0, route_utils_1.waitUntilBackground)(
+                mail_1.mailService.send({
+                    to: targetEmp.personal.email,
+                    subject: `Leave Request Rejected: ${leave.fromDate} to ${leave.toDate}`,
+                    html: `<p>Dear <strong>${empName}</strong>,</p><p>Your <strong>${leave.leaveType}</strong> leave request (${leave.fromDate} to ${leave.toDate}, ${leave.days} day(s)) was <strong>REJECTED</strong> by ${req.user.role}.</p>${leave.remarks ? `<p><strong>Remarks:</strong> ${leave.remarks}</p>` : ""}`,
+                })
+            );
         }
         res.json({ leave });
         return;
     }
     const selectedMarkAs = parsed.data.markAs || leave.approvedMarkAs || (leave.leaveType === "UNPAID" ? "UNPAID_LEAVE" : "PAID_LEAVE");
+    const attStatus = leave.days === 0.5 && leave.fromDate === leave.toDate ? "HALF_DAY" : selectedMarkAs;
+    const start = new Date(leave.fromDate + "T00:00:00Z");
+    const end = new Date(leave.toDate + "T00:00:00Z");
+    const datesToMark = [];
+    const distinctMonths = new Set();
+    for (let d = new Date(start); d <= end; d.setUTCDate(d.getUTCDate() + 1)) {
+        const dateStr = d.toISOString().slice(0, 10);
+        datesToMark.push(dateStr);
+        distinctMonths.add(dateStr.slice(0, 7));
+    }
+    const monthsList = Array.from(distinctMonths);
+    const [lockedDocs, empLockedSets] = await Promise.all([
+        Attendance_1.AttendanceLock.find({ month: { $in: monthsList }, isLocked: true }).select("month").lean(),
+        Promise.all(monthsList.map(async (m) => [m, await getLockedEmployeeSet(m)])),
+    ]);
+    const lockedMonths = new Set(lockedDocs.map((l) => l.month));
+    const empLockedByMonth = new Map(empLockedSets);
+    const blockedMonth = monthsList.find((m) => lockedMonths.has(m) || empLockedByMonth.get(m)?.has(String(leave.employeeId)));
+    if (blockedMonth) {
+        res.status(423).json({
+            error: `Attendance for ${blockedMonth} is locked (month locked or payroll already submitted to Accounts).`,
+        });
+        return;
+    }
+
     leave.hrApproval = {
         approved: true,
         by: req.user.userId,
@@ -751,23 +818,21 @@ exports.leavesRouter.patch("/:id", (0, auth_1.requireRole)(["ADMIN", "HR"]), asy
         emp.leaveBalances[key] = Math.max(0, (emp.leaveBalances[key] || 0) - leave.days);
         await emp.save();
     }
-    const attStatus = leave.days === 0.5 ? "HALF_DAY" : selectedMarkAs;
-    const start = new Date(leave.fromDate + "T00:00:00Z");
-    const end = new Date(leave.toDate + "T00:00:00Z");
-    for (let d = new Date(start); d <= end; d.setUTCDate(d.getUTCDate() + 1)) {
-        const dateStr = d.toISOString().slice(0, 10);
-        const month = dateStr.slice(0, 7);
-        const locked = await Attendance_1.AttendanceLock.findOne({ month, isLocked: true }).lean();
-        if (!locked) {
-            await Attendance_1.Attendance.findOneAndUpdate({ employeeId: leave.employeeId, date: dateStr }, {
-                $set: {
-                    month,
-                    status: attStatus,
-                    remarks: `Leave (${leave.leaveType} · Approved)`,
-                    updatedBy: req.user.userId,
+    if (datesToMark.length > 0) {
+        await Attendance_1.Attendance.bulkWrite(datesToMark.map((dateStr) => ({
+            updateOne: {
+                filter: { employeeId: leave.employeeId, date: dateStr },
+                update: {
+                    $set: {
+                        month: dateStr.slice(0, 7),
+                        status: attStatus,
+                        remarks: `Leave (${leave.leaveType} · Approved)`,
+                        updatedBy: req.user.userId,
+                    },
                 },
-            }, { upsert: true });
-        }
+                upsert: true,
+            },
+        })));
     }
     await (0, audit_1.recordAuditLog)({
         actor: req.user,
@@ -777,14 +842,16 @@ exports.leavesRouter.patch("/:id", (0, auth_1.requireRole)(["ADMIN", "HR"]), asy
         details: { employeeName: empName, markAs: attStatus, fromDate: leave.fromDate, toDate: leave.toDate },
     });
     if (targetEmp?.personal?.email) {
-        await mail_1.mailService.send({
-            to: targetEmp.personal.email,
-            subject: `Leave Request Approved: ${leave.fromDate} to ${leave.toDate}`,
-            html: `<p>Dear <strong>${empName}</strong>,</p><p>Your <strong>${leave.leaveType}</strong> leave request (${leave.fromDate} to ${leave.toDate}, ${leave.days} day(s)) has been <strong>APPROVED</strong> by HR and marked as <strong>${attStatus === "PAID_LEAVE" ? "Paid Leave" : attStatus === "HALF_DAY" ? "Half Day" : "Leave (Unpaid)"}</strong>.</p>`,
-        }).catch(() => null);
+        (0, route_utils_1.waitUntilBackground)(
+            mail_1.mailService.send({
+                to: targetEmp.personal.email,
+                subject: `Leave Request Approved: ${leave.fromDate} to ${leave.toDate}`,
+                html: `<p>Dear <strong>${empName}</strong>,</p><p>Your <strong>${leave.leaveType}</strong> leave request (${leave.fromDate} to ${leave.toDate}, ${leave.days} day(s)) has been <strong>APPROVED</strong> by HR and marked as <strong>${attStatus === "PAID_LEAVE" ? "Paid Leave" : attStatus === "HALF_DAY" ? "Half Day" : "Leave (Unpaid)"}</strong>.</p>`,
+            })
+        );
     }
     res.json({ leave });
-});
+}));
 // --- HOLIDAYS ---
 exports.holidaysRouter.get("/", auth_1.requireAuth, async (req, res) => {
     const year = Number(req.query.year || new Date().getFullYear());
@@ -809,8 +876,8 @@ exports.holidaysRouter.post("/", (0, auth_1.requireRole)(["ADMIN", "HR"]), async
     const holiday = await Holiday_1.Holiday.findOneAndUpdate({ date: parsed.data.date }, { $set: { name: parsed.data.name, year, isOptional: parsed.data.isOptional } }, { upsert: true, new: true });
     res.status(201).json({ holiday });
 });
-exports.holidaysRouter.delete("/:id", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req, res) => {
+exports.holidaysRouter.delete("/:id", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route_utils_1.validateObjectIdParam)("id"), (0, route_utils_1.asyncHandler)(async (req, res) => {
     await (0, db_1.connectDB)();
     await Holiday_1.Holiday.deleteOne({ _id: req.params.id });
     res.json({ ok: true });
-});
+}));

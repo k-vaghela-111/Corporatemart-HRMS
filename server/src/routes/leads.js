@@ -20,6 +20,7 @@ const mail_1 = require("../lib/mail");
 const cache_1 = require("../lib/cache");
 const audit_1 = require("../lib/audit");
 const utils_1 = require("../lib/utils");
+const route_utils_1 = require("../lib/route-utils");
 
 const router = (0, express_1.Router)();
 
@@ -222,12 +223,13 @@ router.get("/", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req, res) => {
     if (interestedRole && interestedRole !== "ALL")
         filter.interestedRole = interestedRole;
     if (search) {
+        const safeSearch = (0, route_utils_1.escapeRegex)(search);
         filter.$or = [
-            { name: { $regex: search, $options: "i" } },
-            { phone: { $regex: search, $options: "i" } },
-            { email: { $regex: search, $options: "i" } },
-            { city: { $regex: search, $options: "i" } },
-            { interestedRole: { $regex: search, $options: "i" } },
+            { name: { $regex: safeSearch, $options: "i" } },
+            { phone: { $regex: safeSearch, $options: "i" } },
+            { email: { $regex: safeSearch, $options: "i" } },
+            { city: { $regex: safeSearch, $options: "i" } },
+            { interestedRole: { $regex: safeSearch, $options: "i" } },
         ];
     }
 
@@ -489,7 +491,7 @@ router.post("/offer-template", (0, auth_1.requireRole)(["ADMIN", "HR"]), memUplo
     });
 });
 
-router.patch("/:id", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req, res) => {
+router.patch("/:id", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route_utils_1.validateObjectIdParam)("id"), (0, route_utils_1.asyncHandler)(async (req, res) => {
     const parsed = zod_1.z
         .object({
         name: zod_1.z.string().trim().min(2).max(160).optional(),
@@ -574,9 +576,9 @@ router.patch("/:id", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req, res) 
 
     await lead.save();
     res.json({ lead, offerEmailSent, offerEmailError });
-});
+}));
 
-router.get("/:id/offer-pdf", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req, res) => {
+router.get("/:id/offer-pdf", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route_utils_1.validateObjectIdParam)("id"), (0, route_utils_1.asyncHandler)(async (req, res) => {
     await (0, db_1.connectDB)();
     const lead = await HiringLead_1.HiringLead.findOne({ _id: req.params.id, deletedAt: null }).lean();
     if (!lead) {
@@ -610,12 +612,12 @@ router.get("/:id/offer-pdf", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (re
     res.setHeader("Content-Type", "application/pdf");
     res.setHeader("Content-Disposition", `inline; filename="Offer-Letter-${safeName}.pdf"`);
     res.send(buf);
-});
+}));
 
-router.delete("/:id", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req, res) => {
+router.delete("/:id", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route_utils_1.validateObjectIdParam)("id"), (0, route_utils_1.asyncHandler)(async (req, res) => {
     await (0, db_1.connectDB)();
     await HiringLead_1.HiringLead.updateOne({ _id: req.params.id, deletedAt: null }, { $set: { deletedAt: new Date() } });
     res.json({ ok: true });
-});
+}));
 
 exports.default = router;

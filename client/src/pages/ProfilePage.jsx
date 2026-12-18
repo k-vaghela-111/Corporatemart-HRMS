@@ -426,7 +426,7 @@ export default function ProfilePage() {
           loading={savingProfile}
           title="Save Profile Changes?"
           message={`Update your profile information (${email})? Your login email and notification contact details will reflect these changes immediately.`}
-          confirmText="Yes, Save Profile"
+          confirmLabel="Yes, Save Profile"
         />
       </div>
     );

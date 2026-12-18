@@ -22,6 +22,7 @@ const audit_1 = require("../lib/audit");
 const notify_1 = require("../lib/notify");
 const cache_1 = require("../lib/cache");
 const sunday_attendance_1 = require("../lib/sunday-attendance");
+const route_utils_1 = require("../lib/route-utils");
 exports.payrollRouter = (0, express_1.Router)();
 exports.accountsRouter = (0, express_1.Router)();
 exports.slipsRouter = (0, express_1.Router)();
@@ -105,15 +106,28 @@ exports.payrollRouter.post("/calculate", (0, auth_1.requireRole)(["ADMIN", "HR"]
     const result = await (0, db_1.withTransaction)(async (session) => {
         let run = existingDraftRun;
         if (!run) {
-            const [created] = await PayrollRun_1.PayrollRun.create([
-                {
-                    month,
-                    status: "HR_DRAFT",
-                    calculatedBy: req.user.userId,
-                    calculatedAt: new Date(),
-                },
-            ], { session: session ?? undefined });
-            run = created;
+            try {
+                run = await PayrollRun_1.PayrollRun.findOneAndUpdate(
+                    { month, status: "HR_DRAFT", deletedAt: null },
+                    {
+                        $setOnInsert: {
+                            month,
+                            status: "HR_DRAFT",
+                            calculatedBy: req.user.userId,
+                            calculatedAt: new Date(),
+                        },
+                    },
+                    { upsert: true, new: true, session: session ?? undefined }
+                );
+            }
+            catch (err) {
+                if (err?.code === 11000) {
+                    run = await PayrollRun_1.PayrollRun.findOne({ month, status: "HR_DRAFT", deletedAt: null }).session(session ?? null);
+                }
+                else {
+                    throw err;
+                }
+            }
         }
         const oldItems = await PayrollItem_1.PayrollItem.find({
             runId: run._id,
@@ -241,7 +255,7 @@ exports.payrollRouter.get("/my-slips", (0, auth_1.requireRole)(["EMPLOYEE"]), as
         .lean();
     res.json({ slips });
 });
-exports.payrollRouter.get("/:runId", (0, auth_1.requireRole)(["ADMIN", "HR", "ACCOUNTS"]), async (req, res) => {
+exports.payrollRouter.get("/:runId", (0, auth_1.requireRole)(["ADMIN", "HR", "ACCOUNTS"]), (0, route_utils_1.validateObjectIdParam)("runId"), (0, route_utils_1.asyncHandler)(async (req, res) => {
     await (0, db_1.connectDB)();
     const run = await PayrollRun_1.PayrollRun.findOne({
         _id: req.params.runId,
@@ -275,8 +289,8 @@ exports.payrollRouter.get("/:runId", (0, auth_1.requireRole)(["ADMIN", "HR", "AC
             bank: bankMap.get(String(item.employeeId)) || null,
         })),
     });
-});
-exports.payrollRouter.patch("/:runId/items/:itemId", (0, auth_1.requireRole)(["ADMIN", "HR", "ACCOUNTS"]), async (req, res) => {
+}));
+exports.payrollRouter.patch("/:runId/items/:itemId", (0, auth_1.requireRole)(["ADMIN", "HR", "ACCOUNTS"]), (0, route_utils_1.validateObjectIdParam)("runId", "itemId"), (0, route_utils_1.asyncHandler)(async (req, res) => {
     const parsed = zod_1.z
         .object({
         bonusRupees: zod_1.z.number().nonnegative().optional(),
@@ -367,8 +381,8 @@ exports.payrollRouter.patch("/:runId/items/:itemId", (0, auth_1.requireRole)(["A
         },
     });
     res.json({ item });
-});
-exports.payrollRouter.post("/:runId/send-to-accounts", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req, res) => {
+}));
+exports.payrollRouter.post("/:runId/send-to-accounts", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route_utils_1.validateObjectIdParam)("runId"), (0, route_utils_1.asyncHandler)(async (req, res) => {
     await (0, db_1.connectDB)();
     const run = await PayrollRun_1.PayrollRun.findOne({
         _id: req.params.runId,
@@ -402,8 +416,8 @@ exports.payrollRouter.post("/:runId/send-to-accounts", (0, auth_1.requireRole)([
         link: "/accounts",
     });
     res.json({ run });
-});
-exports.payrollRouter.post("/:runId/return-to-hr", (0, auth_1.requireRole)(["ADMIN", "ACCOUNTS"]), async (req, res) => {
+}));
+exports.payrollRouter.post("/:runId/return-to-hr", (0, auth_1.requireRole)(["ADMIN", "ACCOUNTS"]), (0, route_utils_1.validateObjectIdParam)("runId"), (0, route_utils_1.asyncHandler)(async (req, res) => {
     const parsed = zod_1.z
         .object({ remarks: zod_1.z.string().min(3, "Return remarks are required") })
         .safeParse(req.body);
@@ -452,9 +466,9 @@ exports.payrollRouter.post("/:runId/return-to-hr", (0, auth_1.requireRole)(["ADM
         link: "/payroll",
     });
     res.json({ run });
-});
+}));
 // --- ACCOUNTS ---
-exports.accountsRouter.post("/:runId/verify", (0, auth_1.requireRole)(["ADMIN", "ACCOUNTS"]), async (req, res) => {
+exports.accountsRouter.post("/:runId/verify", (0, auth_1.requireRole)(["ADMIN", "ACCOUNTS"]), (0, route_utils_1.validateObjectIdParam)("runId"), (0, route_utils_1.asyncHandler)(async (req, res) => {
     const parsed = zod_1.z
         .object({ itemIds: zod_1.z.array(zod_1.z.string()).min(1) })
         .safeParse(req.body);
@@ -477,7 +491,7 @@ exports.accountsRouter.post("/:runId/verify", (0, auth_1.requireRole)(["ADMIN", 
         await run.save();
     }
     res.json({ ok: true });
-});
+}));
 async function buildAndSaveSlipForItem(item, emp, settings, companyLogoBuffer) {
     const pdfBuffer = await (0, pdf_1.generateSalarySlipPdf)({
         companyName: settings?.companyName || "corporate-mart",
@@ -723,7 +737,7 @@ exports.slipsRouter.get("/:itemId/download", (0, auth_1.requireRole)(["ADMIN", "
         }
         const [emp, settings] = await Promise.all([
             Employee_1.Employee.findById(item.employeeId).lean(),
-            Settings_1.Settings.findOne({ key: "default" }).lean(),
+            (0, cache_1.getCachedSettings)(),
         ]);
         let companyLogoBuffer = null;
         if (settings?.companyLogoKey) {
@@ -792,7 +806,7 @@ exports.slipsRouter.post("/:itemId/send", (0, auth_1.requireRole)(["ADMIN", "HR"
     try {
         const [emp, settings] = await Promise.all([
             Employee_1.Employee.findById(item.employeeId).lean(),
-            Settings_1.Settings.findOne({ key: "default" }).lean(),
+            (0, cache_1.getCachedSettings)(),
         ]);
         let companyLogoBuffer = null;
         if (settings?.companyLogoKey) {

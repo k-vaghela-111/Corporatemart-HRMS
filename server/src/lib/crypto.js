@@ -10,12 +10,14 @@ exports.maskAadhaar = maskAadhaar;
 exports.maskPan = maskPan;
 exports.maskAccount = maskAccount;
 const crypto_1 = __importDefault(require("crypto"));
+const route_utils_1 = require("./route-utils");
 const ALGORITHM = "aes-256-gcm";
 const IV_LENGTH = 12;
 function getEncryptionKey() {
     const hex = process.env.ENCRYPTION_KEY;
     if (!hex || hex.length < 64) {
-        // Deterministic dev fallback only if env is missing during build-time static analysis
+        (0, route_utils_1.assertProductionSecret)("ENCRYPTION_KEY", hex || "", 64);
+        // Deterministic dev fallback only if env is missing in non-production
         return crypto_1.default
             .createHash("sha256")
             .update(process.env.JWT_SECRET || "dev-fallback-encryption-key")

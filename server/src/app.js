@@ -71,20 +71,24 @@ const allowedOrigins = new Set(
         process.env.VERCEL_PROJECT_PRODUCTION_URL
             ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`
             : undefined,
+        ...(process.env.CORS_ALLOWED_ORIGINS
+            ? process.env.CORS_ALLOWED_ORIGINS.split(",").map((s) => s.trim()).filter(Boolean)
+            : []),
     ].filter(Boolean)
 );
 
 app.use((0, helmet_1.default)());
-app.use((0, cors_1.default)({
-    origin(origin, cb) {
-        if (!origin || allowedOrigins.has(origin) || origin.endsWith(".vercel.app") || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)) {
-            cb(null, true);
-        }
-        else {
-            cb(null, false);
-        }
-    },
-    credentials: true,
+app.use((0, cors_1.default)((req, cb) => {
+    const origin = req.headers.origin;
+    const host = req.headers["x-forwarded-host"] || req.headers.host;
+    const isSameHost = Boolean(origin && host && (origin === `https://${host}` || origin === `http://${host}`));
+    const isLocalOrigin = Boolean(origin && process.env.NODE_ENV !== "production" && /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin));
+    if (!origin || allowedOrigins.has(origin) || isSameHost || isLocalOrigin) {
+        cb(null, { origin: true, credentials: true });
+    }
+    else {
+        cb(null, { origin: false, credentials: true });
+    }
 }));
 app.use((0, cookie_parser_1.default)());
 app.use(express_1.default.json({ limit: "10mb" }));
@@ -124,8 +128,14 @@ app.use("/api", (_req, res) => {
 });
 
 app.use((err, _req, res, _next) => {
-    console.error("Unhandled API error:", err);
-    res.status(500).json({ error: err?.message || "Internal server error" });
+    const status = Number(err?.status || err?.statusCode) || (err?.name === "CastError" || err?.name === "ValidationError" ? 400 : 500);
+    if (status >= 500) {
+        console.error("Unhandled API error:", err);
+    }
+    const message = status >= 500 && process.env.NODE_ENV === "production"
+        ? "Internal server error"
+        : (err?.message || "Internal server error");
+    res.status(status).json({ error: message });
 });
 
 module.exports = app;

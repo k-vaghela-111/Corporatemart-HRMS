@@ -234,9 +234,6 @@ export default function EmployeeProfilePage() {
             setSavingSal(false);
         }
     }
-        if (emp.status === "ACTIVE") {
-            // keep normal render flow
-        }
     const computedSalGross = Number(sBasic) + Number(sHra) + Number(sDa) + Number(sAllowances) + Number(sIncentive);
     const computedSalDed = Number(sPf) + Number(sEsi) + Number(sPt) + Number(sTds);
     async function executeIssueLogin() {

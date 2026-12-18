@@ -1,0 +1,164 @@
+import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { createRequire } from "module";
+
+const require = createRequire(import.meta.url);
+const { calculateEmployeePayroll } = require("../lib/payroll-calc.js");
+const {
+    isValidObjectId,
+    escapeRegex,
+    sanitizeFilename,
+    assertProductionSecret,
+} = require("../lib/route-utils.js");
+const { encryptField, decryptField, hashField, maskAadhaar, maskPan } = require("../lib/crypto.js");
+const { validateFileMagicBytes, validateFileMeta } = require("../lib/storage.js");
+const { signAuthToken, verifyAuthToken } = require("../lib/auth.js");
+const { approveOnboardingSchema, loginSchema } = require("../lib/validators.js");
+
+describe("Payroll calculation engine", () => {
+    const baseInput = {
+        month: "2026-11",
+        dateOfJoining: "2026-01-01",
+        monthlyGrossPaise: 3000000, // Rs 30,000
+        basicPaise: 1500000,
+        hraPaise: 900000,
+        daPaise: 0,
+        allowancesPaise: 600000,
+        incentivePaise: 0,
+        weeklyIncentivePaise: 0,
+        pfPaise: 180000,
+        esiPaise: 0,
+        ptPaise: 20000,
+        tdsPaise: 0,
+        workingDaysMode: "calendar_days",
+        weeklyOffDays: [0],
+        holidayDates: [],
+        latePenaltyPerMarkPaise: 25000,
+        overtimeHourlyRatePaise: 0,
+        attendanceRecords: [],
+        asOfDate: "2026-11-30",
+    };
+
+    it("pays full 30-day month with no absences", () => {
+        const res = calculateEmployeePayroll(baseInput);
+        expect(res.payableDays).toBe(30);
+        expect(res.grossEarnedPaise).toBe(3000000);
+        expect(res.netPayPaise).toBe(2800000);
+    });
+
+    it("prorates mid-month joiner joining on 16th accurately", () => {
+        const res = calculateEmployeePayroll({
+            ...baseInput,
+            dateOfJoining: "2026-11-16",
+        });
+        expect(res.absentDays).toBe(15);
+        expect(res.payableDays).toBe(15);
+        expect(res.grossEarnedPaise).toBe(1500000);
+    });
+
+    it("deducts exact missing day in February on early exit (Feb 27 exit = 1 day missed)", () => {
+        const res = calculateEmployeePayroll({
+            ...baseInput,
+            month: "2026-02",
+            asOfDate: "2026-02-28",
+            lastWorkingDay: "2026-02-27",
+        });
+        expect(res.totalDaysInMonth).toBe(28);
+        expect(res.payableDays).toBe(29);
+    });
+
+    it("pays 0 days when employee is absent/unpaid for every single day of February", () => {
+        const febAbsences = Array.from({ length: 28 }, (_, idx) => ({
+            date: `2026-02-${String(idx + 1).padStart(2, "0")}`,
+            status: "ABSENT",
+            overtimeHours: 0,
+            lateMark: false,
+        }));
+        const res = calculateEmployeePayroll({
+            ...baseInput,
+            month: "2026-02",
+            asOfDate: "2026-02-28",
+            attendanceRecords: febAbsences,
+        });
+        expect(res.payableDays).toBe(0);
+        expect(res.grossEarnedPaise).toBe(0);
+        expect(res.netPayPaise).toBe(0);
+    });
+
+    it("deducts half-days and late penalties deterministically", () => {
+        const res = calculateEmployeePayroll({
+            ...baseInput,
+            attendanceRecords: [
+                { date: "2026-11-02", status: "HALF_DAY", lateMark: true, overtimeHours: 0 },
+                { date: "2026-11-03", status: "ABSENT", lateMark: false, overtimeHours: 0 },
+            ],
+        });
+        expect(res.payableDays).toBe(28.5);
+        expect(res.latePenaltyPaise).toBe(25000);
+    });
+});
+
+describe("Security helpers & input sanitization", () => {
+    const prevEnv = process.env.NODE_ENV;
+
+    beforeEach(() => {
+        process.env.NODE_ENV = "test";
+    });
+    afterEach(() => {
+        process.env.NODE_ENV = prevEnv;
+    });
+
+    it("validates MongoDB ObjectIds accurately", () => {
+        expect(isValidObjectId("6b24cdca9262632e0080120d")).toBe(true);
+        expect(isValidObjectId("not-an-id")).toBe(false);
+        expect(isValidObjectId("")).toBe(false);
+    });
+
+    it("escapes regex metacharacters cleanly", () => {
+        expect(escapeRegex("john.doe+(hr)?*[test]")).toBe("john\\.doe\\+\\(hr\\)\\?\\*\\[test\\]");
+    });
+
+    it("sanitizes filenames for Content-Disposition headers", () => {
+        expect(sanitizeFilename('bad"\r\n/file;name.pdf')).toBe("bad_file_name.pdf");
+    });
+
+    it("enforces configured secrets only in production", () => {
+        expect(() => assertProductionSecret("JWT_SECRET", "", 16)).not.toThrow();
+        process.env.NODE_ENV = "production";
+        expect(() => assertProductionSecret("JWT_SECRET", "", 16)).toThrow();
+        expect(() => assertProductionSecret("JWT_SECRET", "short", 16)).toThrow();
+        expect(() => assertProductionSecret("JWT_SECRET", "a-very-secure-production-secret-value", 16)).not.toThrow();
+    });
+
+    it("encrypts/decrypts PII and masks Aadhaar/PAN accurately", () => {
+        const cipher = encryptField("123456789012");
+        expect(cipher).not.toContain("123456789012");
+        expect(decryptField(cipher)).toBe("123456789012");
+        expect(hashField("abcde1234f")).toBe(hashField(" ABCDE1234F "));
+        expect(maskAadhaar("123456789012")).toBe("XXXX-XXXX-9012");
+        expect(maskPan("ABCDE1234F")).toBe("ABXXXX234F");
+    });
+
+    it("rejects mismatched magic bytes disguised with allowed MIME type", () => {
+        const fakeHtml = Buffer.from("<script>alert(1)</script>");
+        expect(() => validateFileMagicBytes(fakeHtml, "image/png")).toThrow();
+        expect(() => validateFileMagicBytes(fakeHtml, "application/pdf")).toThrow();
+        expect(() => validateFileMagicBytes(Buffer.from("%PDF-1.7\n"), "application/pdf")).not.toThrow();
+        expect(() => validateFileMagicBytes(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a]), "image/png")).not.toThrow();
+        expect(() => validateFileMagicBytes(Buffer.from([0xff, 0xd8, 0xff, 0xe0]), "image/jpeg")).not.toThrow();
+        expect(() => validateFileMeta("text/html", 100)).toThrow();
+    });
+
+    it("signs and verifies JWT payloads and rejects invalid roles", () => {
+        const token = signAuthToken({ userId: "u1", email: "hr@demo.com", name: "HR", role: "HR" });
+        const verified = verifyAuthToken(token);
+        expect(verified?.userId).toBe("u1");
+        expect(verified?.role).toBe("HR");
+        expect(verifyAuthToken("invalid.jwt.token")).toBeNull();
+    });
+
+    it("validates login & onboarding review schemas", () => {
+        expect(loginSchema.safeParse({ email: "bad", password: "123" }).success).toBe(false);
+        expect(approveOnboardingSchema.safeParse({ action: "APPROVE" }).success).toBe(true);
+        expect(approveOnboardingSchema.safeParse({ action: "INVALID" }).success).toBe(false);
+    });
+});

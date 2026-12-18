@@ -60,4 +60,6 @@ const UserSchema = new mongoose_1.Schema({
 }, { timestamps: true });
 UserSchema.index({ email: 1 }, { unique: true, partialFilterExpression: { deletedAt: null } });
 UserSchema.index({ role: 1, isActive: 1 });
+UserSchema.index({ employeeId: 1, role: 1, deletedAt: 1 });
+UserSchema.index({ resetTokenHash: 1 }, { sparse: true });
 exports.User = mongoose_1.default.models.User || mongoose_1.default.model("User", UserSchema);

@@ -35,11 +35,16 @@ export default function OnboardingQueuePage() {
         queryKey: ["onboarding-list", status, deferredSearch],
         queryFn: () => fetch(`/api/onboarding?status=${encodeURIComponent(status)}&search=${encodeURIComponent(deferredSearch)}`, { credentials: "include" }).then((r) => r.json()),
     });
-    function copyLink() {
-        navigator.clipboard.writeText(joinUrl);
-        setCopied(true);
-        toast("Public onboarding link copied! Share this with new joiners.", "success");
-        setTimeout(() => setCopied(false), 2000);
+    async function copyLink() {
+        try {
+            await navigator.clipboard.writeText(joinUrl);
+            setCopied(true);
+            toast("Public onboarding link copied! Share this with new joiners.", "success");
+            setTimeout(() => setCopied(false), 2000);
+        }
+        catch {
+            toast("Could not access clipboard. Copy URL manually: " + joinUrl, "error");
+        }
     }
     const rawSubmissions = data?.submissions || [];
     const submissions = useMemo(() => (dateFilter
@@ -73,9 +78,9 @@ export default function OnboardingQueuePage() {
             {copied ? <Check className="w-3.5 h-3.5 text-emerald-600"/> : <Copy className="w-3.5 h-3.5"/>}
             {copied ? "Copied Link" : "Copy Join Link"}
           </Button>
-          {qrDataUrl && (<Button size="sm" variant="outline" onClick={() => setQrOpen(true)}>
-              <QrCode className="w-3.5 h-3.5"/> QR
-            </Button>)}
+          <Button size="sm" variant="outline" onClick={() => setQrOpen(true)}>
+            <QrCode className="w-3.5 h-3.5"/> QR
+          </Button>
           <Button size="sm" variant="outline" onClick={handleExportExcel} disabled={!submissions.length}>
             <FileSpreadsheet className="w-4 h-4 text-emerald-600"/> Export Excel
           </Button>

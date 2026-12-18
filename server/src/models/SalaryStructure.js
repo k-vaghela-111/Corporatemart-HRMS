@@ -58,5 +58,6 @@ const SalaryStructureSchema = new mongoose_1.Schema({
     createdBy: { type: mongoose_1.Schema.Types.ObjectId, ref: "User" },
 }, { timestamps: true });
 SalaryStructureSchema.index({ employeeId: 1, isActive: 1 });
+SalaryStructureSchema.index({ isActive: 1, employeeId: 1 });
 exports.SalaryStructure = mongoose_1.default.models.SalaryStructure ||
     mongoose_1.default.model("SalaryStructure", SalaryStructureSchema);

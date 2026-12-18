@@ -39,6 +39,7 @@ const AnnouncementSchema = new mongoose_1.Schema({
 
 AnnouncementSchema.index({ deletedAt: 1, isActive: 1, createdAt: -1 });
 AnnouncementSchema.index({ targetRoles: 1, isActive: 1 });
+AnnouncementSchema.index({ deletedAt: 1, isActive: 1, targetRoles: 1, expiresAt: 1, createdAt: -1 });
 
 exports.Announcement = mongoose_1.default.models.Announcement ||
     mongoose_1.default.model("Announcement", AnnouncementSchema);

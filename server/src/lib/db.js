@@ -29,6 +29,7 @@ async function connectDB() {
         globalCache.promise = mongoose_1.default.connect(uri, {
             maxPoolSize: 10,
             minPoolSize: process.env.VERCEL ? 0 : 2,
+            maxIdleTimeMS: 60000,
             serverSelectionTimeoutMS: 5000,
             socketTimeoutMS: 30000,
             connectTimeoutMS: 8000,

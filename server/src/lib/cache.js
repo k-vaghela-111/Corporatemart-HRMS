@@ -66,6 +66,7 @@ function invalidateUserMetaCache(userId) {
 }
 
 const DASHBOARD_TTL_MS = 15_000;
+const MAX_DASHBOARD_CACHE_ENTRIES = 50;
 const dashboardCache = new Map();
 
 async function getCachedDashboard(cacheKey, loader) {
@@ -75,6 +76,18 @@ async function getCachedDashboard(cacheKey, loader) {
         return hit.val;
     }
     const val = await loader();
+    if (dashboardCache.size >= MAX_DASHBOARD_CACHE_ENTRIES) {
+        for (const [k, entry] of dashboardCache.entries()) {
+            if (now - entry.at >= DASHBOARD_TTL_MS) {
+                dashboardCache.delete(k);
+            }
+        }
+        if (dashboardCache.size >= MAX_DASHBOARD_CACHE_ENTRIES) {
+            const firstKey = dashboardCache.keys().next().value;
+            if (firstKey !== undefined)
+                dashboardCache.delete(firstKey);
+        }
+    }
     dashboardCache.set(cacheKey, { val, at: now });
     return val;
 }
