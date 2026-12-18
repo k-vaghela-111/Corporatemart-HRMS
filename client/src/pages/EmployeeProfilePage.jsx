@@ -326,12 +326,12 @@ export default function EmployeeProfilePage() {
         </div>)}
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <Card className="p-5 space-y-5 lg:col-span-2">
+        <Card className="p-4 sm:p-5 space-y-5 lg:col-span-2 min-w-0">
           <div>
             <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-3">
               Personal &amp; Contact Details
             </h2>
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-4 text-sm">
+            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4 text-sm">
               <div>
                 <p className="text-xs text-slate-400">Full Name</p>
                 <p className="font-medium">{emp.personal.fullName || "-"}</p>
@@ -380,7 +380,7 @@ export default function EmployeeProfilePage() {
             <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-3">
               Employment, Family &amp; Education
             </h2>
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-4 text-sm">
+            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4 text-sm">
               <div>
                 <p className="text-xs text-slate-400">Department &amp; Role</p>
                 <p className="font-medium">{emp.employment.department} · {emp.employment.designation}</p>
@@ -436,7 +436,7 @@ export default function EmployeeProfilePage() {
             <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-3">
               Identity &amp; Bank Details
             </h2>
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-4 text-sm">
+            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4 text-sm">
               <div>
                 <p className="text-xs text-slate-400">Aadhaar</p>
                 <p className="font-mono font-medium">

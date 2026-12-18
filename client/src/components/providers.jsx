@@ -16,11 +16,10 @@ export function Providers({ children }) {
     const [queryClient] = useState(() => new QueryClient({
         defaultOptions: {
             queries: {
-                staleTime: 30_000,
-                gcTime: 5 * 60_000,
+                staleTime: 2 * 60_000,
+                gcTime: 10 * 60_000,
                 retry: 1,
                 refetchOnWindowFocus: false,
-                placeholderData: (prev) => prev,
             },
         },
     }));
@@ -52,7 +51,7 @@ export function Providers({ children }) {
       <ThemeContext.Provider value={{ theme, toggleTheme }}>
         <ToastContext.Provider value={{ toast }}>
           {children}
-          <div className="fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-sm">
+          <div className="fixed bottom-4 left-3 right-3 sm:left-auto sm:right-4 z-[120] flex flex-col gap-2 sm:max-w-sm">
             {toasts.map((t) => (<div key={t.id} className={`flex items-center gap-2.5 px-4 py-3 rounded-xl shadow-lg border text-sm font-medium transition-all ${t.type === "success"
                 ? "bg-emerald-50 border-emerald-200 text-emerald-900 dark:bg-emerald-950 dark:border-emerald-800 dark:text-emerald-100"
                 : t.type === "error"

@@ -82,7 +82,8 @@ export function DashboardShell() {
             return r.json();
         },
         enabled: Boolean(user),
-        refetchInterval: 60_000,
+        staleTime: 60_000,
+        refetchInterval: 180_000,
         refetchIntervalInBackground: false,
     });
     const { data: devMailsData, refetch: refetchDevMails } = useQuery({
@@ -104,8 +105,8 @@ export function DashboardShell() {
             return r.json();
         },
         enabled: Boolean(user),
-        staleTime: 30_000,
-        refetchInterval: 60_000,
+        staleTime: 60_000,
+        refetchInterval: 180_000,
         refetchIntervalInBackground: false,
     });
     const [teamBdayClosed, setTeamBdayClosed] = useState(false);
@@ -278,8 +279,8 @@ export function DashboardShell() {
           </div>
         </header>
 
-        <main className="flex-1 p-3 sm:p-5 lg:p-6 xl:p-8 max-w-[1440px] 2xl:max-w-[1600px] w-full mx-auto">
-          <div key={pathname} className="animate-page">
+        <main className="flex-1 p-3 sm:p-5 lg:p-6 xl:p-8 max-w-[1440px] 2xl:max-w-[1600px] w-full mx-auto min-w-0">
+          <div key={pathname} className="animate-page min-w-0">
             <Outlet />
           </div>
         </main>
