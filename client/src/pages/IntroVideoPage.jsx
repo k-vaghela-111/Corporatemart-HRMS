@@ -115,7 +115,7 @@ export default function IntroVideoPage() {
         const chosenMime = mimeOptions.find((m) => typeof MediaRecorder !== "undefined" && MediaRecorder.isTypeSupported(m)) || "";
         const rec = new MediaRecorder(streamRef.current, {
             ...(chosenMime ? { mimeType: chosenMime } : {}),
-            videoBitsPerSecond: 750_000,
+            videoBitsPerSecond: 450_000,
         });
         recorderRef.current = rec;
         rec.ondataavailable = (ev) => {

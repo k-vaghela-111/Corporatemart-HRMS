@@ -37,11 +37,13 @@ const videoUpload = (0, multer_1.default)({
     limits: { fileSize: 12 * 1024 * 1024 },
     fileFilter: (_req, file, cb) => {
         const mime = String(file.mimetype || "").split(";")[0].trim().toLowerCase();
-        if (["video/webm", "video/mp4", "video/quicktime"].includes(mime)) {
+        if (!mime || ["video/webm", "video/mp4", "video/quicktime", "video/x-matroska", "application/octet-stream"].includes(mime)) {
             cb(null, true);
         }
         else {
-            cb(new Error("Only WebM, MP4, or MOV intro videos are allowed."));
+            const err = new Error("Only WebM, MP4, or MOV intro videos are allowed.");
+            err.status = 400;
+            cb(err);
         }
     },
 });
@@ -887,14 +889,17 @@ router.patch("/:id/interview", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, rou
         }
     }
 
+    let videoKeyToDelete = "";
     if (stage === "SCREENING" && lead.introVideoKey) {
-        const videoKey = lead.introVideoKey;
+        videoKeyToDelete = lead.introVideoKey;
         lead.introVideoKey = "";
-        (0, route_utils_1.waitUntilBackground)(storage_1.storageService.deleteFile(videoKey));
     }
 
     lead.updatedBy = req.user.userId;
-    await lead.save();
+    await Promise.all([
+        lead.save(),
+        videoKeyToDelete ? storage_1.storageService.deleteFile(videoKeyToDelete) : Promise.resolve(),
+    ]);
 
     await (0, audit_1.recordAuditLog)({
         actor: req.user,

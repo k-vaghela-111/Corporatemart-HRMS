@@ -128,7 +128,8 @@ app.use("/api", (_req, res) => {
 });
 
 app.use((err, _req, res, _next) => {
-    const status = Number(err?.status || err?.statusCode) || (err?.name === "CastError" || err?.name === "ValidationError" ? 400 : 500);
+    const isMulter = err?.name === "MulterError";
+    const status = Number(err?.status || err?.statusCode) || (isMulter ? (err?.code === "LIMIT_FILE_SIZE" ? 413 : 400) : (err?.name === "CastError" || err?.name === "ValidationError" ? 400 : 500));
     if (status >= 500) {
         console.error("Unhandled API error:", err);
     }
