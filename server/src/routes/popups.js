@@ -11,6 +11,7 @@ const utils_1 = require("../lib/utils");
 const cache_1 = require("../lib/cache");
 const audit_1 = require("../lib/audit");
 const birthday_wishes_1 = require("../lib/birthday-wishes");
+const onboarding_welcome_1 = require("../lib/onboarding-welcome");
 const route_utils_1 = require("../lib/route-utils");
 
 const router = (0, express_1.Router)();
@@ -21,8 +22,9 @@ router.get("/active", auth_1.requireAuth, async (req, res) => {
     const dateStr = ist.dateStr;
     const mmdd = dateStr.slice(5, 10);
 
-    // Fire-and-forget birthday wish & team email check (throttled & atomic per year)
+    // Fire-and-forget birthday wish & 5-day onboarding welcome dispatch checks (throttled & atomic)
     (0, birthday_wishes_1.processBirthdayWishes)().catch(() => null);
+    (0, onboarding_welcome_1.processScheduledOnboardingDispatches)().catch(() => null);
 
     const now = new Date();
     const [announcements, todayBirthdays] = await Promise.all([

@@ -1,6 +1,6 @@
 import { useDeferredValue, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import QRCode from "qrcode";
 import { Copy, Search, Eye, Check, FileSpreadsheet, RotateCcw, QrCode } from "lucide-react";
 import { BrandedLoader, Button, Card, Input, Select, StatusBadge, } from "../components/ui/primitives";
@@ -34,6 +34,7 @@ export default function OnboardingQueuePage() {
     const { data, isLoading } = useQuery({
         queryKey: ["onboarding-list", status, deferredSearch],
         queryFn: () => fetch(`/api/onboarding?status=${encodeURIComponent(status)}&search=${encodeURIComponent(deferredSearch)}`, { credentials: "include" }).then((r) => r.json()),
+        placeholderData: keepPreviousData,
     });
     async function copyLink() {
         try {

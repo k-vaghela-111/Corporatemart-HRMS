@@ -734,6 +734,28 @@ export default function JoinPage() {
                       </div>
                     </div>
                     <FileUpload label="Bank Account Proof PDF (Passbook / Statement)" accept="application/pdf" required value={form.bank.chequeKey} onChange={(k) => setForm((p) => ({ ...p, bank: { ...p.bank, chequeKey: k } }))}/>
+                    <div className="pt-4 mt-4 border-t border-slate-200 dark:border-slate-800 space-y-3">
+                      <h3 className="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
+                        PF Details
+                      </h3>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div>
+                          <Label>UAN No. (Universal Account Number)</Label>
+                          <Input
+                            value={form.previousEmployment.uan || ""}
+                            maxLength={12}
+                            placeholder="12-digit UAN (if applicable)"
+                            onChange={(e) => setForm((p) => ({
+                                ...p,
+                                previousEmployment: {
+                                    ...p.previousEmployment,
+                                    uan: e.target.value.replace(/\D/g, ""),
+                                },
+                            }))}
+                          />
+                        </div>
+                      </div>
+                    </div>
                   </div>)}
 
                 {step === 5 && (<div className="space-y-4">

@@ -19,7 +19,7 @@ const HiringLeadSchema = new mongoose_1.Schema({
     source: { type: String, default: "", trim: true, maxlength: 120 },
     callStatus: {
         type: String,
-        enum: ["PENDING", "HOT", "WARM", "LOST", "NOT_PICKUP"],
+        enum: ["PENDING", "HOT", "WARM", "LOST", "NOT_PICKUP", "INTERESTED", "NOT_INTERESTED", "INTERVIEW_SCHEDULED"],
         default: "PENDING",
         index: true,
     },
@@ -34,6 +34,49 @@ const HiringLeadSchema = new mongoose_1.Schema({
             calledByName: { type: String, default: "" },
         },
     ],
+    introToken: { type: String, default: "" },
+    introLinkSentAt: { type: Date, default: null },
+    introVideoKey: { type: String, default: "" },
+    introSubmittedAt: { type: Date, default: null },
+    screeningStatus: {
+        type: String,
+        enum: ["NOT_SENT", "LINK_SENT", "SUBMITTED", "ACCEPTED", "REJECTED"],
+        default: "NOT_SENT",
+        index: true,
+    },
+    pipelineStage: {
+        type: String,
+        enum: ["NONE", "LINK_SENT", "SCREENING", "APTITUDE", "HR_ROUND", "MANAGER_ROUND", "FINAL_ROUND", "SELECTED", "REJECTED"],
+        default: "NONE",
+        index: true,
+    },
+    rounds: {
+        screening: {
+            status: { type: String, enum: ["PENDING", "SELECTED", "REJECTED"], default: "PENDING" },
+            updatedAt: { type: Date, default: null },
+            note: { type: String, default: "" },
+        },
+        aptitude: {
+            status: { type: String, enum: ["PENDING", "SELECTED", "REJECTED"], default: "PENDING" },
+            updatedAt: { type: Date, default: null },
+            note: { type: String, default: "" },
+        },
+        hrRound: {
+            status: { type: String, enum: ["PENDING", "SELECTED", "REJECTED"], default: "PENDING" },
+            updatedAt: { type: Date, default: null },
+            note: { type: String, default: "" },
+        },
+        managerRound: {
+            status: { type: String, enum: ["PENDING", "SELECTED", "REJECTED"], default: "PENDING" },
+            updatedAt: { type: Date, default: null },
+            note: { type: String, default: "" },
+        },
+        finalRound: {
+            status: { type: String, enum: ["PENDING", "SELECTED", "REJECTED"], default: "PENDING" },
+            updatedAt: { type: Date, default: null },
+            note: { type: String, default: "" },
+        },
+    },
     interestedRole: { type: String, default: "", trim: true, maxlength: 80 },
     interviewDate: { type: String, default: "", trim: true },
     interviewTime: { type: String, default: "", trim: true },
@@ -60,6 +103,8 @@ const HiringLeadSchema = new mongoose_1.Schema({
 HiringLeadSchema.index({ deletedAt: 1, createdAt: -1 });
 HiringLeadSchema.index({ deletedAt: 1, callStatus: 1, finalStatus: 1 });
 HiringLeadSchema.index({ deletedAt: 1, "callLogs.date": 1 });
+HiringLeadSchema.index({ introToken: 1 }, { sparse: true });
+HiringLeadSchema.index({ deletedAt: 1, pipelineStage: 1, updatedAt: -1 });
 
 exports.HiringLead = mongoose_1.default.models.HiringLead ||
     mongoose_1.default.model("HiringLead", HiringLeadSchema);

@@ -25,6 +25,9 @@ const EmployeeHolidaysPage = lazy(() => import("./pages/EmployeeHolidaysPage"));
 const EmployeeSlipsPage = lazy(() => import("./pages/EmployeeSlipsPage"));
 const AnnouncementsPage = lazy(() => import("./pages/AnnouncementsPage"));
 const LeadsPage = lazy(() => import("./pages/LeadsPage"));
+const InterviewsPage = lazy(() => import("./pages/InterviewsPage"));
+const AdminCallsPage = lazy(() => import("./pages/AdminCallsPage"));
+const IntroVideoPage = lazy(() => import("./pages/IntroVideoPage"));
 const LeaveRequestsPage = lazy(() => import("./pages/LeaveRequestsPage"));
 const HolidaysPage = lazy(() => import("./pages/HolidaysPage"));
 const ProfilePage = lazy(() => import("./pages/ProfilePage"));
@@ -107,12 +110,20 @@ export default function App() {
             <Route path="/reset-password" element={<ResetPasswordPage />}/>
             <Route path="/join" element={<JoinPage />}/>
             <Route path="/join/*" element={<JoinPage />}/>
+            <Route path="/intro/:token" element={<IntroVideoPage />}/>
+            <Route path="/intro/:token/*" element={<IntroVideoPage />}/>
 
             <Route element={<ProtectedRoute>
                   <DashboardShell />
                 </ProtectedRoute>}>
               <Route path="/dashboard" element={<ProtectedRoute allowedRoles={["ADMIN", "HR", "ACCOUNTS"]}>
                     <DashboardPage />
+                  </ProtectedRoute>}/>
+              <Route path="/calls" element={<ProtectedRoute allowedRoles={["ADMIN"]}>
+                    <AdminCallsPage />
+                  </ProtectedRoute>}/>
+              <Route path="/interviews" element={<ProtectedRoute allowedRoles={["ADMIN", "HR"]}>
+                    <InterviewsPage />
                   </ProtectedRoute>}/>
               <Route path="/onboarding" element={<ProtectedRoute allowedRoles={["ADMIN", "HR"]}>
                     <OnboardingQueuePage />

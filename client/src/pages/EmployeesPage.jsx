@@ -1,6 +1,6 @@
 import { useDeferredValue, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Search, Eye, AlertCircle, FileSpreadsheet, RotateCcw } from "lucide-react";
 import { BrandedLoader, Button, Card, Input, Select, StatusBadge, } from "../components/ui/primitives";
 import { Pagination } from "../components/ui/pagination";
@@ -22,6 +22,7 @@ export default function EmployeesPage() {
     const { data, isLoading } = useQuery({
         queryKey: ["employees", deferredSearch, department, status],
         queryFn: () => fetch(`/api/employees?search=${encodeURIComponent(deferredSearch)}&department=${encodeURIComponent(department)}&status=${encodeURIComponent(status)}`, { credentials: "include" }).then((r) => r.json()),
+        placeholderData: keepPreviousData,
     });
     const rawEmployees = data?.employees || [];
     const departmentOptions = useMemo(() => Array.from(new Set([...DEFAULT_DEPARTMENTS, ...rawEmployees.map((e) => e.employment?.department).filter(Boolean)])).sort(), [rawEmployees]);

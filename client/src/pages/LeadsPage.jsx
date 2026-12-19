@@ -1,6 +1,6 @@
 import React, { useDeferredValue, useMemo, useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { CalendarClock, Download, FileSpreadsheet, FileText, Mail, PhoneCall, Plus, RotateCcw, Search, Send, Trash2, Upload, UserCheck } from "lucide-react";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
+import { CalendarClock, Download, FileSpreadsheet, FileText, Mail, PhoneCall, Plus, RotateCcw, Search, Send, Trash2, Upload, UserCheck, Video } from "lucide-react";
 import { BrandedLoader, Button, Card, ConfirmModal, Input, Label, Modal, Select, StatusBadge, Textarea } from "../components/ui/primitives";
 import { useToast } from "../components/providers";
 import { exportToExcel } from "../lib/export-excel";
@@ -8,10 +8,13 @@ import { getTodayDate } from "../lib/utils";
 
 const CALL_STATUS_OPTIONS = [
     { value: "PENDING", label: "Pending Call" },
+    { value: "INTERESTED", label: "Interested" },
+    { value: "NOT_INTERESTED", label: "Not Interested" },
+    { value: "NOT_PICKUP", label: "Not Pick Up" },
+    { value: "INTERVIEW_SCHEDULED", label: "Interview Scheduled" },
     { value: "HOT", label: "Hot" },
     { value: "WARM", label: "Warm" },
     { value: "LOST", label: "Lost" },
-    { value: "NOT_PICKUP", label: "Not Pick Up" },
 ];
 
 const ROLE_OPTIONS = [
@@ -31,6 +34,9 @@ const FINAL_STATUS_OPTIONS = [
 ];
 
 const CALL_BADGE_CLS = {
+    INTERESTED: "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300",
+    NOT_INTERESTED: "bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300",
+    INTERVIEW_SCHEDULED: "bg-sky-100 text-sky-800 dark:bg-sky-950/60 dark:text-sky-300",
     HOT: "bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300",
     WARM: "bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300",
     LOST: "bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-300",
@@ -79,12 +85,15 @@ export default function LeadsPage() {
     const [savingEdit, setSavingEdit] = useState(false);
     const [confirmSendOffer, setConfirmSendOffer] = useState(null);
     const [confirmDelete, setConfirmDelete] = useState(null);
+    const [sendingIntroId, setSendingIntroId] = useState("");
+    const [deletingLead, setDeletingLead] = useState(false);
     const [dailyCallsOpen, setDailyCallsOpen] = useState(false);
     const [dailyCallsDate, setDailyCallsDate] = useState(getTodayDate());
 
     const { data, isLoading } = useQuery({
         queryKey: ["hiring-leads", callFilter, roleFilter, finalFilter, deferredSearch],
         queryFn: () => fetch(`/api/leads?callStatus=${encodeURIComponent(callFilter)}&interestedRole=${encodeURIComponent(roleFilter)}&finalStatus=${encodeURIComponent(finalFilter)}&search=${encodeURIComponent(deferredSearch)}`, { credentials: "include" }).then((r) => r.json()),
+        placeholderData: keepPreviousData,
     });
 
     const { data: dailyCallsData, isLoading: dailyCallsLoading } = useQuery({
@@ -187,6 +196,36 @@ export default function LeadsPage() {
         }
         finally {
             setImporting(false);
+        }
+    }
+
+    async function sendIntroLink(lead) {
+        setSendingIntroId(lead._id);
+        try {
+            const res = await fetch(`/api/leads/${lead._id}/send-intro-link`, {
+                method: "POST",
+                credentials: "include",
+            });
+            const d = await res.json().catch(() => ({}));
+            if (!res.ok) {
+                toast(d.error || "Failed to generate intro link", "error");
+                return;
+            }
+            try {
+                if (d.introUrl)
+                    await navigator.clipboard.writeText(d.introUrl);
+            }
+            catch {
+                // Clipboard optional
+            }
+            toast(d.emailSent
+                ? `Intro video link emailed to ${lead.email} & copied!`
+                : `Intro video link copied! Share with ${lead.name}`, "success");
+            qc.invalidateQueries({ queryKey: ["hiring-leads"] });
+            qc.invalidateQueries({ queryKey: ["interviews-pipeline"] });
+        }
+        finally {
+            setSendingIntroId("");
         }
     }
 
@@ -485,6 +524,9 @@ export default function LeadsPage() {
                     </Select>
                   </div>
                   <div className="flex flex-wrap items-center justify-end gap-1.5">
+                    <Button size="sm" variant="outline" loading={sendingIntroId === lead._id} onClick={() => sendIntroLink(lead)} title="Send / Copy Intro Video Link">
+                      <Video className="w-3.5 h-3.5 text-indigo-600"/> {sendingIntroId === lead._id ? "Sending..." : lead.screeningStatus && lead.screeningStatus !== "NOT_SENT" ? "Resend Intro" : "Send Intro"}
+                    </Button>
                     <button type="button" onClick={() => openScheduleModal(lead)} className="text-xs font-semibold text-emerald-700 dark:text-emerald-400 hover:underline cursor-pointer">
                       {lead.dateOfJoining ? `DOJ: ${lead.dateOfJoining}` : "+ Set Joining Date"}
                     </button>
@@ -617,6 +659,15 @@ export default function LeadsPage() {
                     </td>
 
                     <td className="px-4 py-3.5 text-right whitespace-nowrap space-x-1">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        loading={sendingIntroId === lead._id}
+                        onClick={() => sendIntroLink(lead)}
+                        title="Send / Copy Face Intro Video Link"
+                      >
+                        <Video className="w-3.5 h-3.5 text-indigo-600"/> {sendingIntroId === lead._id ? "Sending..." : lead.screeningStatus && lead.screeningStatus !== "NOT_SENT" ? "Intro Sent" : "Intro Link"}
+                      </Button>
                       {lead.dateOfJoining && lead.email && (
                         <Button
                           size="sm"
@@ -848,15 +899,22 @@ export default function LeadsPage() {
           message={`Remove "${confirmDelete?.name}" from the hiring leads list?`}
           confirmLabel="Delete"
           variant="danger"
+          loading={deletingLead}
           onConfirm={async () => {
               if (!confirmDelete)
                   return;
-              const res = await fetch(`/api/leads/${confirmDelete._id}`, { method: "DELETE", credentials: "include" });
-              if (res.ok) {
-                  toast("Lead removed", "info");
-                  setConfirmDelete(null);
-                  qc.invalidateQueries({ queryKey: ["hiring-leads"] });
-                  qc.invalidateQueries({ queryKey: ["leads-daily-calls"] });
+              setDeletingLead(true);
+              try {
+                  const res = await fetch(`/api/leads/${confirmDelete._id}`, { method: "DELETE", credentials: "include" });
+                  if (res.ok) {
+                      toast("Lead removed", "info");
+                      setConfirmDelete(null);
+                      qc.invalidateQueries({ queryKey: ["hiring-leads"] });
+                      qc.invalidateQueries({ queryKey: ["leads-daily-calls"] });
+                  }
+              }
+              finally {
+                  setDeletingLead(false);
               }
           }}
         />

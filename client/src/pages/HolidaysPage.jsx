@@ -14,6 +14,8 @@ export default function HolidaysPage() {
     const [holYear, setHolYear] = useState(getTodayDate().slice(0, 4));
     const [holSearch, setHolSearch] = useState("");
     const [deleteTarget, setDeleteTarget] = useState(null);
+    const [adding, setAdding] = useState(false);
+    const [deleting, setDeleting] = useState(false);
 
     const { data, isLoading } = useQuery({
         queryKey: ["holidays", holYear],
@@ -30,21 +32,27 @@ export default function HolidaysPage() {
 
     async function addHoliday(e) {
         e.preventDefault();
-        const res = await fetch("/api/holidays", {
-            method: "POST",
-            credentials: "include",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ date: holDate, name: holName }),
-        });
-        if (res.ok) {
-            toast("Holiday added", "success");
-            setHolDate("");
-            setHolName("");
-            qc.invalidateQueries({ queryKey: ["holidays"] });
+        setAdding(true);
+        try {
+            const res = await fetch("/api/holidays", {
+                method: "POST",
+                credentials: "include",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ date: holDate, name: holName }),
+            });
+            if (res.ok) {
+                toast("Holiday added", "success");
+                setHolDate("");
+                setHolName("");
+                qc.invalidateQueries({ queryKey: ["holidays"] });
+            }
+            else {
+                const d = await res.json().catch(() => ({}));
+                toast(d.error || "Failed to add holiday", "error");
+            }
         }
-        else {
-            const d = await res.json().catch(() => ({}));
-            toast(d.error || "Failed to add holiday", "error");
+        finally {
+            setAdding(false);
         }
     }
 
@@ -72,7 +80,7 @@ export default function HolidaysPage() {
                 <Label required>Holiday Name</Label>
                 <Input value={holName} onChange={(e) => setHolName(e.target.value)} placeholder="e.g. Republic Day" required/>
               </div>
-              <Button type="submit" className="w-full"><Plus className="w-4 h-4"/> Add Holiday</Button>
+              <Button type="submit" className="w-full" loading={adding}><Plus className="w-4 h-4"/> {adding ? "Adding..." : "Add Holiday"}</Button>
             </form>
           </Card>
 
@@ -117,13 +125,20 @@ export default function HolidaysPage() {
           message={`Remove company holiday "${deleteTarget?.name}" (${deleteTarget?.date})?`}
           confirmLabel="Delete Holiday"
           variant="danger"
+          loading={deleting}
           onConfirm={async () => {
               if (!deleteTarget)
                   return;
-              await fetch(`/api/holidays/${deleteTarget._id}`, { method: "DELETE", credentials: "include" });
-              toast("Holiday removed", "info");
-              setDeleteTarget(null);
-              qc.invalidateQueries({ queryKey: ["holidays"] });
+              setDeleting(true);
+              try {
+                  await fetch(`/api/holidays/${deleteTarget._id}`, { method: "DELETE", credentials: "include" });
+                  toast("Holiday removed", "info");
+                  setDeleteTarget(null);
+                  qc.invalidateQueries({ queryKey: ["holidays"] });
+              }
+              finally {
+                  setDeleting(false);
+              }
           }}
         />
       </div>

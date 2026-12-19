@@ -21,6 +21,7 @@ export default function LeaveRequestsPage() {
     const [approveMarkAs, setApproveMarkAs] = useState("PAID_LEAVE");
     const [approveRemarks, setApproveRemarks] = useState("");
     const [approvingLeave, setApprovingLeave] = useState(false);
+    const [rejectingLeave, setRejectingLeave] = useState(false);
     const [rejectTarget, setRejectTarget] = useState(null);
 
     const { data: leavesData, isLoading } = useQuery({
@@ -266,8 +267,8 @@ export default function LeaveRequestsPage() {
                 <Input value={approveRemarks} onChange={(e) => setApproveRemarks(e.target.value)} placeholder="Optional approval note"/>
               </div>
               <div className="flex justify-end gap-2">
-                <Button variant="outline" onClick={() => setApproveModalLeave(null)}>Cancel</Button>
-                <Button disabled={approvingLeave} onClick={async () => {
+                <Button variant="outline" disabled={approvingLeave} onClick={() => setApproveModalLeave(null)}>Cancel</Button>
+                <Button loading={approvingLeave} onClick={async () => {
                     setApprovingLeave(true);
                     try {
                         const ok = await reviewLeave(approveModalLeave._id, "APPROVED", approveMarkAs, approveRemarks);
@@ -292,11 +293,18 @@ export default function LeaveRequestsPage() {
           message={`Reject ${rejectTarget?.leaveType} leave (${rejectTarget?.days} day(s)) for ${rejectTarget?.employeeId?.personal?.fullName || "employee"}?`}
           confirmLabel="Reject Leave"
           variant="danger"
+          loading={rejectingLeave}
           onConfirm={async () => {
               if (!rejectTarget)
                   return;
-              await reviewLeave(rejectTarget._id, "REJECTED");
-              setRejectTarget(null);
+              setRejectingLeave(true);
+              try {
+                  await reviewLeave(rejectTarget._id, "REJECTED");
+                  setRejectTarget(null);
+              }
+              finally {
+                  setRejectingLeave(false);
+              }
           }}
         />
       </div>

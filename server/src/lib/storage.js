@@ -191,4 +191,28 @@ exports.storageService = {
         const sig = signLocalToken(key, expiresAt);
         return `/api/files/${encodeURIComponent(key)}?exp=${expiresAt}&sig=${sig}`;
     },
+    async deleteFile(key) {
+        if (!key || key.includes("..") || path_1.default.isAbsolute(key)) {
+            return;
+        }
+        if (getDriver() === "s3") {
+            const { client, bucket } = getS3Client();
+            await client.send(new client_s3_1.DeleteObjectCommand({ Bucket: bucket, Key: key }));
+            return;
+        }
+        try {
+            await (0, db_1.connectDB)();
+            await StoredFile_1.StoredFile.deleteOne({ key });
+        }
+        catch {
+            // Ignore DB cleanup failure
+        }
+        if (!process.env.VERCEL) {
+            const root = getLocalUploadRoot();
+            const safePath = path_1.default.resolve(root, key);
+            if (safePath.startsWith(root + path_1.default.sep)) {
+                await promises_1.default.unlink(safePath).catch(() => null);
+            }
+        }
+    },
 };

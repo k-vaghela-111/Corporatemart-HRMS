@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { cn } from "../../lib/utils";
-import { Eye, EyeOff, X } from "lucide-react";
+import { Eye, EyeOff, Loader2, X } from "lucide-react";
 
 export function Card({ className, children }) {
     return (
@@ -16,7 +16,7 @@ export function Card({ className, children }) {
     );
 }
 
-export function Button({ variant = "primary", size = "md", className, ...props }) {
+export function Button({ variant = "primary", size = "md", loading = false, disabled, children, className, ...props }) {
     const variants = {
         primary: "bg-sky-600 text-white hover:bg-sky-700 disabled:bg-sky-400/70 shadow-sm shadow-sky-600/20",
         secondary: "bg-slate-100 text-slate-900 hover:bg-slate-200/80 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700",
@@ -31,14 +31,18 @@ export function Button({ variant = "primary", size = "md", className, ...props }
     };
     return (
       <button
+        disabled={Boolean(disabled || loading)}
         className={cn(
-          "inline-flex items-center justify-center gap-2 font-semibold transition-all duration-150 active:scale-[0.98] cursor-pointer disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/40",
+          "inline-flex items-center justify-center gap-2 font-semibold transition-all duration-150 active:scale-[0.98] cursor-pointer disabled:cursor-not-allowed disabled:opacity-70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/40",
           variants[variant],
           sizes[size],
           className
         )}
         {...props}
-      />
+      >
+        {loading && <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0"/>}
+        {children}
+      </button>
     );
 }
 

@@ -1,0 +1,173 @@
+import React, { useDeferredValue, useState } from "react";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { CalendarClock, PhoneCall, PhoneMissed, RotateCcw, Search, ThumbsDown, ThumbsUp, Video } from "lucide-react";
+import { BrandedLoader, Button, Card, Input } from "../components/ui/primitives";
+import { Pagination } from "../components/ui/pagination";
+import { getTodayDate } from "../lib/utils";
+
+const CALL_BADGE = {
+    INTERESTED: "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300",
+    HOT: "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300",
+    WARM: "bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300",
+    NOT_INTERESTED: "bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300",
+    LOST: "bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300",
+    NOT_PICKUP: "bg-purple-100 text-purple-800 dark:bg-purple-950/60 dark:text-purple-300",
+    INTERVIEW_SCHEDULED: "bg-sky-100 text-sky-800 dark:bg-sky-950/60 dark:text-sky-300",
+    PENDING: "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300",
+};
+
+export default function AdminCallsPage() {
+    const [date, setDate] = useState(getTodayDate());
+    const [search, setSearch] = useState("");
+    const deferredSearch = useDeferredValue(search);
+    const [page, setPage] = useState(1);
+    const PAGE_SIZE = 15;
+
+    const { data, isLoading } = useQuery({
+        queryKey: ["admin-calls", date, deferredSearch],
+        queryFn: () => fetch(`/api/leads/calls-overview?date=${encodeURIComponent(date)}&search=${encodeURIComponent(deferredSearch)}`, { credentials: "include" }).then((r) => r.json()),
+        placeholderData: keepPreviousData,
+    });
+
+    const summary = data?.summary || {};
+    const calls = data?.calls || [];
+    const totalPages = Math.max(1, Math.ceil(calls.length / PAGE_SIZE));
+    const safePage = Math.min(page, totalPages);
+    const paginated = calls.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
+
+    return (
+      <div className="space-y-6">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h1 className="text-2xl font-bold tracking-tight">HR Calls Overview</h1>
+            <p className="text-sm text-slate-500 dark:text-slate-400">
+              Monitor total HR calls, interested candidates, not interested, not picked up, and scheduled interviews.
+            </p>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4">
+          <Card className="p-4 flex items-center justify-between">
+            <div>
+              <p className="text-xs font-semibold text-slate-500">Total Calls</p>
+              <p className="text-2xl font-extrabold mt-1">{summary.totalCalls ?? 0}</p>
+            </div>
+            <PhoneCall className="w-6 h-6 text-indigo-500 shrink-0"/>
+          </Card>
+          <Card className="p-4 flex items-center justify-between">
+            <div>
+              <p className="text-xs font-semibold text-emerald-600">Interested</p>
+              <p className="text-2xl font-extrabold mt-1 text-emerald-600">{summary.interested ?? 0}</p>
+            </div>
+            <ThumbsUp className="w-6 h-6 text-emerald-500 shrink-0"/>
+          </Card>
+          <Card className="p-4 flex items-center justify-between">
+            <div>
+              <p className="text-xs font-semibold text-rose-600">Not Interested</p>
+              <p className="text-2xl font-extrabold mt-1 text-rose-600">{summary.notInterested ?? 0}</p>
+            </div>
+            <ThumbsDown className="w-6 h-6 text-rose-500 shrink-0"/>
+          </Card>
+          <Card className="p-4 flex items-center justify-between">
+            <div>
+              <p className="text-xs font-semibold text-purple-600">Not Picked Up</p>
+              <p className="text-2xl font-extrabold mt-1 text-purple-600">{summary.notPickup ?? 0}</p>
+            </div>
+            <PhoneMissed className="w-6 h-6 text-purple-500 shrink-0"/>
+          </Card>
+          <Card className="p-4 flex items-center justify-between">
+            <div>
+              <p className="text-xs font-semibold text-indigo-600">Screening Link Sent</p>
+              <p className="text-2xl font-extrabold mt-1 text-indigo-600">{summary.screeningLinkSent ?? 0}</p>
+            </div>
+            <Video className="w-6 h-6 text-indigo-500 shrink-0"/>
+          </Card>
+          <Card className="p-4 flex items-center justify-between">
+            <div>
+              <p className="text-xs font-semibold text-sky-600">Interview Scheduled</p>
+              <p className="text-2xl font-extrabold mt-1 text-sky-600">{summary.interviewScheduled ?? 0}</p>
+            </div>
+            <CalendarClock className="w-6 h-6 text-sky-500 shrink-0"/>
+          </Card>
+        </div>
+
+        <Card className="p-4">
+          <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+            <div className="relative flex-1">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3 pointer-events-none"/>
+              <Input placeholder="Search candidate name, phone, email, or role..." value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }} className="pl-10"/>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Input type="date" value={date === "ALL" ? "" : date} onChange={(e) => { setDate(e.target.value || "ALL"); setPage(1); }} className="w-44"/>
+              <Button type="button" size="sm" variant="outline" onClick={() => { setDate((d) => d === getTodayDate() ? "ALL" : getTodayDate()); setPage(1); }}>
+                {date === getTodayDate() ? "All Dates" : "Today"}
+              </Button>
+              {(date !== "ALL" || search.trim()) && (
+                <Button type="button" size="sm" variant="outline" onClick={() => { setDate("ALL"); setSearch(""); setPage(1); }}>
+                  <RotateCcw className="w-3.5 h-3.5"/> Reset
+                </Button>
+              )}
+            </div>
+          </div>
+        </Card>
+
+        <Card className="overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm text-left">
+              <thead className="bg-slate-50 dark:bg-slate-800/60 text-xs uppercase text-slate-500 border-b border-slate-200 dark:border-slate-800">
+                <tr>
+                  <th className="px-4 py-3">Date &amp; Time</th>
+                  <th className="px-4 py-3">Candidate</th>
+                  <th className="px-4 py-3">Role</th>
+                  <th className="px-4 py-3">Call Status</th>
+                  <th className="px-4 py-3">Calls</th>
+                  <th className="px-4 py-3">Screening Link</th>
+                  <th className="px-4 py-3">Interview</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                {isLoading ? (
+                  <tr><td colSpan={7}><BrandedLoader label="Loading calls..."/></td></tr>
+                ) : paginated.length === 0 ? (
+                  <tr><td colSpan={7} className="px-4 py-10 text-center text-slate-500">No call records found.</td></tr>
+                ) : (
+                  paginated.map((c) => {
+                      const linkSent = c.screeningStatus && c.screeningStatus !== "NOT_SENT";
+                      return (
+                        <tr key={c._id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+                          <td className="px-4 py-3 text-xs font-mono whitespace-nowrap">
+                            {new Date(c.calledAt).toLocaleString()}
+                          </td>
+                          <td className="px-4 py-3">
+                            <div className="font-semibold">{c.name}</div>
+                            <div className="text-xs text-slate-500">{c.phone} {c.email ? `· ${c.email}` : ""}</div>
+                          </td>
+                          <td className="px-4 py-3 text-xs font-semibold">{c.interestedRole || "-"}</td>
+                          <td className="px-4 py-3">
+                            <span className={`inline-flex px-2.5 py-0.5 rounded-full text-xs font-bold ${CALL_BADGE[c.status] || CALL_BADGE.PENDING}`}>
+                              {c.status.replace(/_/g, " ")}
+                            </span>
+                          </td>
+                          <td className="px-4 py-3 font-mono text-xs font-bold">{c.callCount}x</td>
+                          <td className="px-4 py-3">
+                            <span className={`inline-flex px-2.5 py-0.5 rounded-full text-xs font-bold ${linkSent
+                                ? "bg-indigo-100 text-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-300"
+                                : "bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400"}`}>
+                              {linkSent ? c.screeningStatus.replace(/_/g, " ") : "Not Sent"}
+                            </span>
+                          </td>
+                          <td className="px-4 py-3 text-xs">
+                            {c.interviewDate ? `${c.interviewDate} ${c.interviewTime || ""}` : "-"}
+                          </td>
+                        </tr>
+                      );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+          <Pagination page={safePage} totalItems={calls.length} pageSize={PAGE_SIZE} onPageChange={setPage}/>
+        </Card>
+      </div>
+    );
+}

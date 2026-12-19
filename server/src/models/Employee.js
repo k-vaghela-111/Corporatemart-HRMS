@@ -124,6 +124,18 @@ const EmployeeSchema = new mongoose_1.Schema({
         earned: { type: Number, default: 12 },
     },
     birthdayWishSentYear: { type: Number, default: null },
+    onboardingWelcome: {
+        scheduledDate: { type: String, default: "" },
+        emailSent: { type: Boolean, default: true },
+        emailSentAt: { type: Date, default: null },
+        popupCreated: { type: Boolean, default: true },
+        popupCreatedAt: { type: Date, default: null },
+        tempPasswordEnc: { type: String, default: "" },
+        department: { type: String, default: "" },
+        designation: { type: String, default: "" },
+        dateOfJoining: { type: String, default: "" },
+        reportingManager: { type: String, default: "" },
+    },
     exitInfo: {
         resignationDate: String,
         lastWorkingDay: String,
@@ -139,4 +151,5 @@ EmployeeSchema.index({ deletedAt: 1, "employment.department": 1 });
 EmployeeSchema.index({ deletedAt: 1, "employment.dateOfJoining": 1 });
 EmployeeSchema.index({ deletedAt: 1, status: 1, "exitInfo.lastWorkingDay": 1 });
 EmployeeSchema.index({ deletedAt: 1, status: 1, "personal.dob": 1 });
+EmployeeSchema.index({ deletedAt: 1, status: 1, "onboardingWelcome.scheduledDate": 1 });
 exports.Employee = mongoose_1.default.models.Employee || mongoose_1.default.model("Employee", EmployeeSchema);

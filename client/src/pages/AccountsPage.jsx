@@ -197,21 +197,27 @@ export default function AccountsPage() {
     }
     async function handleReturnToHr(e) {
         e.preventDefault();
-        const res = await fetch(`/api/payroll/${activeRunId}/return-to-hr`, {
-            method: "POST",
-            credentials: "include",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ remarks: returnRemarks }),
-        });
-        const d = await res.json();
-        if (!res.ok) {
-            toast(d.error || "Failed to return", "error");
-            return;
+        setBatchSending(true);
+        try {
+            const res = await fetch(`/api/payroll/${activeRunId}/return-to-hr`, {
+                method: "POST",
+                credentials: "include",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ remarks: returnRemarks }),
+            });
+            const d = await res.json();
+            if (!res.ok) {
+                toast(d.error || "Failed to return", "error");
+                return;
+            }
+            toast("Payroll returned to HR", "info");
+            setReturnOpen(false);
+            setReturnRemarks("");
+            qc.invalidateQueries({ queryKey: ["payroll-runs"] });
         }
-        toast("Payroll returned to HR", "info");
-        setReturnOpen(false);
-        setReturnRemarks("");
-        qc.invalidateQueries({ queryKey: ["payroll-runs"] });
+        finally {
+            setBatchSending(false);
+        }
     }
     async function sendPaidDetailsToHr() {
         if (!activeRunId)
@@ -455,8 +461,8 @@ export default function AccountsPage() {
           </div>
           <div><Label required>UTR / Transaction Reference</Label><Input value={utrReference} onChange={(e) => setUtrReference(e.target.value)} required minLength={3}/></div>
           <div className="flex justify-end gap-2">
-            <Button type="button" variant="outline" onClick={() => setPayModalOpen(false)}>Cancel</Button>
-            <Button type="submit" disabled={paying}>{paying ? "Processing..." : "Confirm Payment"}</Button>
+            <Button type="button" variant="outline" disabled={paying} onClick={() => setPayModalOpen(false)}>Cancel</Button>
+            <Button type="submit" loading={paying}>{paying ? "Processing..." : "Confirm Payment"}</Button>
           </div>
         </form>
       </Modal>
@@ -465,8 +471,8 @@ export default function AccountsPage() {
         <form onSubmit={handleReturnToHr} className="space-y-4">
           <div><Label required>Reason / Remarks for HR</Label><Textarea rows={3} value={returnRemarks} onChange={(e) => setReturnRemarks(e.target.value)} required/></div>
           <div className="flex justify-end gap-2">
-            <Button type="button" variant="outline" onClick={() => setReturnOpen(false)}>Cancel</Button>
-            <Button type="submit" variant="danger">Return to HR</Button>
+            <Button type="button" variant="outline" disabled={batchSending} onClick={() => setReturnOpen(false)}>Cancel</Button>
+            <Button type="submit" variant="danger" loading={batchSending}>{batchSending ? "Returning..." : "Return to HR"}</Button>
           </div>
         </form>
       </Modal>

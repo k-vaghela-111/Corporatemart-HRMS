@@ -1,6 +1,6 @@
 import React, { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
-import { FileSpreadsheet, RotateCcw, Search, AlertTriangle } from "lucide-react";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { FileSpreadsheet, RotateCcw, Search, CalendarDays, CheckCircle2, XCircle, Laptop, Plane, Clock, AlertCircle, LogOut } from "lucide-react";
 import { BrandedLoader, Button, Card, Input, Select, StatusBadge } from "../components/ui/primitives";
 import { Pagination } from "../components/ui/pagination";
 import { MonthlyAttendanceGrid } from "../components/monthly-attendance-grid";
@@ -14,6 +14,7 @@ export default function BdmAttendanceReportPage() {
     const deferredSearch = useDeferredValue(search);
     const [logFilter, setLogFilter] = useState("ALL");
     const [dateFilter, setDateFilter] = useState("");
+    const [dayDashDate, setDayDashDate] = useState(getTodayDate());
     const [logPage, setLogPage] = useState(1);
     const LOG_PAGE_SIZE = 10;
     const initDateRef = useRef(false);
@@ -41,16 +42,30 @@ export default function BdmAttendanceReportPage() {
     });
 
     const { data: reportData, isLoading } = useQuery({
-        queryKey: ["bdm-report", month, department, deferredSearch],
-        queryFn: () => fetch(`/api/attendance/bdm-report?month=${encodeURIComponent(month)}&department=${encodeURIComponent(department)}&search=${encodeURIComponent(deferredSearch)}`, { credentials: "include" }).then((r) => r.json()),
+        queryKey: ["bdm-report", month, department],
+        queryFn: () => fetch(`/api/attendance/bdm-report?month=${encodeURIComponent(month)}&department=${encodeURIComponent(department)}`, { credentials: "include" }).then((r) => r.json()),
         enabled: Boolean(user),
+        placeholderData: keepPreviousData,
     });
 
-    const rows = reportData?.rows || [];
-    const dailyLogs = reportData?.dailyLogs || [];
+    const allRows = reportData?.rows || [];
+    const allDailyLogs = reportData?.dailyLogs || [];
+    const rows = useMemo(() => {
+        const q = deferredSearch.trim().toLowerCase();
+        if (!q || isEmployee)
+            return allRows;
+        return allRows.filter((r) => `${r.employeeCode} ${r.fullName} ${r.department || ""}`.toLowerCase().includes(q));
+    }, [allRows, deferredSearch, isEmployee]);
+    const dailyLogs = useMemo(() => {
+        const q = deferredSearch.trim().toLowerCase();
+        if (!q || isEmployee)
+            return allDailyLogs;
+        const allowedIds = new Set(rows.map((r) => String(r.employeeId)));
+        return allDailyLogs.filter((l) => allowedIds.has(String(l.employeeId)));
+    }, [allDailyLogs, rows, deferredSearch, isEmployee]);
     const empProfile = profileData?.employee;
 
-    const departments = useMemo(() => Array.from(new Set(rows.map((r) => r.department).filter(Boolean))).sort(), [rows]);
+    const departments = useMemo(() => Array.from(new Set(allRows.map((r) => r.department).filter(Boolean))).sort(), [allRows]);
 
     const filteredLogs = useMemo(() => dailyLogs.filter((l) => {
         if (dateFilter && l.date !== dateFilter)
@@ -75,6 +90,44 @@ export default function BdmAttendanceReportPage() {
     const logTotalPages = Math.max(1, Math.ceil(filteredLogs.length / LOG_PAGE_SIZE));
     const safeLogPage = Math.min(logPage, logTotalPages);
     const paginatedLogs = filteredLogs.slice((safeLogPage - 1) * LOG_PAGE_SIZE, safeLogPage * LOG_PAGE_SIZE);
+
+    const dayWiseSummary = useMemo(() => {
+        const map = new Map();
+        for (const l of allDailyLogs) {
+            if (!map.has(l.date)) {
+                map.set(l.date, { date: l.date, present: 0, absent: 0, wfh: 0, leave: 0, halfDay: 0, late: 0, early: 0 });
+            }
+            const b = map.get(l.date);
+            if (l.status === "PRESENT") b.present++;
+            else if (l.status === "ABSENT") b.absent++;
+            else if (l.status === "WFH") b.wfh++;
+            else if (l.status === "PAID_LEAVE" || l.status === "UNPAID_LEAVE") b.leave++;
+            else if (l.status === "HALF_DAY") b.halfDay++;
+            if (l.lateComing) b.late++;
+            if (l.earlyGoing) b.early++;
+        }
+        return Array.from(map.values()).sort((a, b) => b.date.localeCompare(a.date));
+    }, [allDailyLogs]);
+
+    const selectedDayStats = useMemo(() => {
+        return dayWiseSummary.find((d) => d.date === dayDashDate) || {
+            date: dayDashDate,
+            present: 0,
+            absent: 0,
+            wfh: 0,
+            leave: 0,
+            halfDay: 0,
+            late: 0,
+            early: 0,
+        };
+    }, [dayWiseSummary, dayDashDate]);
+
+    const spotlightEmployee = !isEmployee && rows.length === 1 && (deferredSearch.trim() || department !== "ALL") ? rows[0] : null;
+    const spotlightLogs = useMemo(() => {
+        if (!spotlightEmployee)
+            return [];
+        return dailyLogs.filter((l) => String(l.employeeId) === String(spotlightEmployee.employeeId));
+    }, [spotlightEmployee, dailyLogs]);
 
     function handleExportExcel() {
         if (isEmployee) {
@@ -128,11 +181,96 @@ export default function BdmAttendanceReportPage() {
         </div>
 
         {!isEmployee && (
+          <Card className="p-5 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                  <CalendarDays className="w-4 h-4 text-sky-600"/> Day-Wise Attendance Dashboard
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Daily summary for <strong>{dayDashDate}</strong> and day-by-day breakdown for {month}.
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <Input
+                  type="date"
+                  value={dayDashDate}
+                  onChange={(e) => {
+                      const val = e.target.value;
+                      if (val) {
+                          setDayDashDate(val);
+                          if (val.slice(0, 7) !== month)
+                              setMonth(val.slice(0, 7));
+                      }
+                  }}
+                  className="w-44"
+                />
+                <Button type="button" size="sm" variant="outline" onClick={() => { const t = getTodayDate(); setDayDashDate(t); setMonth(t.slice(0, 7)); }}>
+                  Today
+                </Button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3">
+              <div className="rounded-xl border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/70 dark:bg-emerald-950/30 p-3.5 flex items-center justify-between gap-2">
+                <div>
+                  <p className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">Present</p>
+                  <p className="text-2xl font-extrabold text-emerald-700 dark:text-emerald-300 mt-1">{selectedDayStats.present}</p>
+                </div>
+                <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0"/>
+              </div>
+              <div className="rounded-xl border border-rose-200 dark:border-rose-900/60 bg-rose-50/70 dark:bg-rose-950/30 p-3.5 flex items-center justify-between gap-2">
+                <div>
+                  <p className="text-[11px] font-semibold text-rose-700 dark:text-rose-300">Absent</p>
+                  <p className="text-2xl font-extrabold text-rose-700 dark:text-rose-300 mt-1">{selectedDayStats.absent}</p>
+                </div>
+                <XCircle className="w-5 h-5 text-rose-600 shrink-0"/>
+              </div>
+              <div className="rounded-xl border border-sky-200 dark:border-sky-900/60 bg-sky-50/70 dark:bg-sky-950/30 p-3.5 flex items-center justify-between gap-2">
+                <div>
+                  <p className="text-[11px] font-semibold text-sky-700 dark:text-sky-300">WFH</p>
+                  <p className="text-2xl font-extrabold text-sky-700 dark:text-sky-300 mt-1">{selectedDayStats.wfh}</p>
+                </div>
+                <Laptop className="w-5 h-5 text-sky-600 shrink-0"/>
+              </div>
+              <div className="rounded-xl border border-violet-200 dark:border-violet-900/60 bg-violet-50/70 dark:bg-violet-950/30 p-3.5 flex items-center justify-between gap-2">
+                <div>
+                  <p className="text-[11px] font-semibold text-violet-700 dark:text-violet-300">Leave</p>
+                  <p className="text-2xl font-extrabold text-violet-700 dark:text-violet-300 mt-1">{selectedDayStats.leave}</p>
+                </div>
+                <Plane className="w-5 h-5 text-violet-600 shrink-0"/>
+              </div>
+              <div className="rounded-xl border border-amber-200 dark:border-amber-900/60 bg-amber-50/70 dark:bg-amber-950/30 p-3.5 flex items-center justify-between gap-2">
+                <div>
+                  <p className="text-[11px] font-semibold text-amber-700 dark:text-amber-300">Half-Day</p>
+                  <p className="text-2xl font-extrabold text-amber-700 dark:text-amber-300 mt-1">{selectedDayStats.halfDay}</p>
+                </div>
+                <Clock className="w-5 h-5 text-amber-600 shrink-0"/>
+              </div>
+              <div className="rounded-xl border border-orange-200 dark:border-orange-900/60 bg-orange-50/70 dark:bg-orange-950/30 p-3.5 flex items-center justify-between gap-2">
+                <div>
+                  <p className="text-[11px] font-semibold text-orange-700 dark:text-orange-300">Late</p>
+                  <p className="text-2xl font-extrabold text-orange-700 dark:text-orange-300 mt-1">{selectedDayStats.late}</p>
+                </div>
+                <AlertCircle className="w-5 h-5 text-orange-600 shrink-0"/>
+              </div>
+              <div className="rounded-xl border border-yellow-200 dark:border-yellow-900/60 bg-yellow-50/70 dark:bg-yellow-950/30 p-3.5 flex items-center justify-between gap-2 col-span-2 sm:col-span-1">
+                <div>
+                  <p className="text-[11px] font-semibold text-yellow-700 dark:text-yellow-300">Early Going</p>
+                  <p className="text-2xl font-extrabold text-yellow-700 dark:text-yellow-300 mt-1">{selectedDayStats.early}</p>
+                </div>
+                <LogOut className="w-5 h-5 text-yellow-600 shrink-0"/>
+              </div>
+            </div>
+          </Card>
+        )}
+
+        {!isEmployee && (
           <Card className="p-4">
             <div className="flex flex-col sm:flex-row sm:items-center gap-3">
               <div className="relative flex-1">
                 <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3 pointer-events-none"/>
-                <Input placeholder="Filter by Emp ID, name, or team..." value={search} onChange={(e) => setSearch(e.target.value)} className="pl-10"/>
+                <Input placeholder="Search employee by Emp ID, name, or team..." value={search} onChange={(e) => setSearch(e.target.value)} className="pl-10"/>
               </div>
               <Select value={department} onChange={(e) => setDepartment(e.target.value)} className="sm:w-48">
                 <option value="ALL">All Teams / Departments</option>
@@ -144,6 +282,86 @@ export default function BdmAttendanceReportPage() {
                 </Button>
               )}
             </div>
+          </Card>
+        )}
+
+        {spotlightEmployee && (
+          <Card className="p-6 space-y-5 border-2 border-sky-200 dark:border-sky-800/80 shadow-md">
+            <div className="flex flex-col sm:flex-row sm:items-center gap-5">
+              {spotlightEmployee.profilePhotoUrl ? (
+                <img
+                  src={spotlightEmployee.profilePhotoUrl}
+                  alt={spotlightEmployee.fullName}
+                  className="w-20 h-24 rounded-2xl object-cover object-top border-2 border-slate-200 dark:border-slate-700 shadow-sm shrink-0"
+                />
+              ) : (
+                <div className="w-20 h-24 rounded-2xl bg-sky-100 dark:bg-sky-950/60 border-2 border-sky-200 dark:border-sky-800 flex items-center justify-center text-sky-700 dark:text-sky-300 font-bold text-2xl shrink-0">
+                  {spotlightEmployee.fullName?.charAt(0)?.toUpperCase() || "E"}
+                </div>
+              )}
+              <div className="space-y-1 flex-1 min-w-0">
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <h2 className="text-xl font-extrabold text-slate-900 dark:text-white">{spotlightEmployee.fullName}</h2>
+                  <span className="px-2.5 py-0.5 rounded-full text-xs font-mono font-bold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200">
+                    {spotlightEmployee.employeeCode}
+                  </span>
+                </div>
+                <p className="text-sm text-slate-600 dark:text-slate-300 font-medium">
+                  {spotlightEmployee.designation} · {spotlightEmployee.department}
+                </p>
+                <p className="text-xs text-slate-500">
+                  {spotlightEmployee.email ? `${spotlightEmployee.email} · ` : ""}
+                  {spotlightEmployee.dateOfJoining ? `Joined: ${spotlightEmployee.dateOfJoining}` : ""}
+                  {" · "}Leave Balance: Casual <strong>{spotlightEmployee.leaveBalances?.casual ?? 0}</strong> · Sick <strong>{spotlightEmployee.leaveBalances?.sick ?? 0}</strong> · Earned <strong>{spotlightEmployee.leaveBalances?.earned ?? 0}</strong>
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3">
+              {[
+                  { label: "Present", val: spotlightEmployee.presentDays, cls: "text-emerald-600" },
+                  { label: "WFH", val: spotlightEmployee.wfhDays, cls: "text-sky-600" },
+                  { label: "Half-Day", val: spotlightEmployee.halfDays, cls: "text-amber-600" },
+                  { label: "Leave", val: spotlightEmployee.leaveDays, cls: "text-violet-600" },
+                  { label: "Absent", val: spotlightEmployee.absentDays, cls: "text-rose-600" },
+                  { label: "Late Coming", val: spotlightEmployee.lateComingCount, cls: "text-orange-600" },
+                  { label: "Early Going", val: spotlightEmployee.earlyGoingCount, cls: "text-amber-700" },
+              ].map((m) => (
+                <div key={m.label} className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/50 p-3.5">
+                  <p className="text-[11px] font-bold uppercase text-slate-500">{m.label}</p>
+                  <p className={`text-2xl font-extrabold mt-1 ${m.cls}`}>{m.val ?? 0}</p>
+                </div>
+              ))}
+            </div>
+
+            {spotlightLogs.length > 0 && (
+              <div className="overflow-x-auto max-h-64 border border-slate-200 dark:border-slate-800 rounded-xl">
+                <table className="w-full text-xs text-left">
+                  <thead className="bg-slate-50 dark:bg-slate-800/80 uppercase text-slate-500 sticky top-0">
+                    <tr>
+                      <th className="px-3 py-2">Date</th>
+                      <th className="px-3 py-2">Status</th>
+                      <th className="px-3 py-2">Flags</th>
+                      <th className="px-3 py-2">Remarks</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                    {spotlightLogs.map((l) => (
+                      <tr key={l._id}>
+                        <td className="px-3 py-2 font-mono font-semibold">{l.date}</td>
+                        <td className="px-3 py-2"><StatusBadge status={l.status}/></td>
+                        <td className="px-3 py-2">
+                          {l.lateComing && <span className="mr-1 px-1.5 py-0.5 rounded bg-orange-100 text-orange-800 font-bold">Late</span>}
+                          {l.earlyGoing && <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 font-bold">Early</span>}
+                          {!l.lateComing && !l.earlyGoing && <span className="text-slate-400">On Track</span>}
+                        </td>
+                        <td className="px-3 py-2 text-slate-500">{l.remarks || "-"}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </Card>
         )}
 

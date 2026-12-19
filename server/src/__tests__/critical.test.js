@@ -10,9 +10,10 @@ const {
     assertProductionSecret,
 } = require("../lib/route-utils.js");
 const { encryptField, decryptField, hashField, maskAadhaar, maskPan } = require("../lib/crypto.js");
-const { validateFileMagicBytes, validateFileMeta } = require("../lib/storage.js");
+const { validateFileMagicBytes, validateFileMeta, storageService } = require("../lib/storage.js");
 const { signAuthToken, verifyAuthToken } = require("../lib/auth.js");
 const { approveOnboardingSchema, loginSchema } = require("../lib/validators.js");
+const { addDaysToDateStr } = require("../lib/onboarding-welcome.js");
 
 describe("Payroll calculation engine", () => {
     const baseInput = {
@@ -160,5 +161,21 @@ describe("Security helpers & input sanitization", () => {
         expect(loginSchema.safeParse({ email: "bad", password: "123" }).success).toBe(false);
         expect(approveOnboardingSchema.safeParse({ action: "APPROVE" }).success).toBe(true);
         expect(approveOnboardingSchema.safeParse({ action: "INVALID" }).success).toBe(false);
+    });
+
+    it("computes 5-day onboarding welcome schedule accurately across month boundaries", () => {
+        expect(addDaysToDateStr("2026-12-19", 5)).toBe("2026-12-24");
+        expect(addDaysToDateStr("2026-12-29", 5)).toBe("2027-01-03");
+        expect(addDaysToDateStr("2026-02-25", 5)).toBe("2026-03-02");
+        expect(addDaysToDateStr("invalid", 5)).toBe("");
+    });
+
+    it("rejects disallowed file metadata and unsafe deleteFile keys without throwing", async () => {
+        expect(() => validateFileMeta("image/png", 1024)).not.toThrow();
+        expect(() => validateFileMeta("video/webm", 1024)).toThrow(/Invalid file type/);
+        expect(() => validateFileMeta("application/pdf", 6 * 1024 * 1024)).toThrow(/5 MB/);
+        await expect(storageService.deleteFile("")).resolves.toBeUndefined();
+        await expect(storageService.deleteFile("../secret.txt")).resolves.toBeUndefined();
+        await expect(storageService.deleteFile("/etc/passwd")).resolves.toBeUndefined();
     });
 });

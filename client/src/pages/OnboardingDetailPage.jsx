@@ -335,6 +335,10 @@ export default function OnboardingDetailPage() {
                   <p className="text-[11px] text-slate-400">IFSC Code</p>
                   <p className="font-mono font-semibold">{sub.bank.ifsc}</p>
                 </div>
+                <div>
+                  <p className="text-[11px] text-slate-400">PF / UAN No.</p>
+                  <p className="font-mono font-semibold">{sub.previousEmployment?.uan || "N/A"}</p>
+                </div>
               </div>
             </div>
           </Card>

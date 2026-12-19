@@ -23,6 +23,7 @@ const notify_1 = require("../lib/notify");
 const storage_1 = require("../lib/storage");
 const audit_1 = require("../lib/audit");
 const cache_1 = require("../lib/cache");
+const onboarding_welcome_1 = require("../lib/onboarding-welcome");
 const route_utils_1 = require("../lib/route-utils");
 const router = (0, express_1.Router)();
 router.get("/status", async (_req, res) => {
@@ -486,6 +487,8 @@ router.post("/:id/review", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route_u
         });
         return;
     }
+    const tempPassword = `CM-${crypto_1.default.randomBytes(3).toString("hex").toUpperCase()}`;
+    const scheduledWelcomeDate = (0, onboarding_welcome_1.addDaysToDateStr)(employment.dateOfJoining, 5) || employment.dateOfJoining;
     try {
         const result = await (0, db_1.withTransaction)(async (session) => {
             const count = await Employee_1.Employee.countDocuments({}, { session: session ?? undefined });
@@ -534,6 +537,16 @@ router.post("/:id/review", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route_u
                         highestQualification: sub.education?.highestQualification || sub.previousEmployment.highestQualification,
                     },
                     employment,
+                    onboardingWelcome: {
+                        scheduledDate: scheduledWelcomeDate,
+                        emailSent: false,
+                        popupCreated: false,
+                        tempPasswordEnc: (0, crypto_2.encryptField)(tempPassword),
+                        department: employment.department,
+                        designation: employment.designation,
+                        dateOfJoining: employment.dateOfJoining,
+                        reportingManager: employment.reportingManager || "",
+                    },
                 },
             ], { session: session ?? undefined });
             const toPaise = (r) => Math.round((Number(r) || 0) * 100);
@@ -572,12 +585,7 @@ router.post("/:id/review", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route_u
             return createdEmp;
         });
 
-        const tempPassword = `CM-${crypto_1.default.randomBytes(3).toString("hex").toUpperCase()}`;
         const passwordHash = await bcryptjs_1.default.hash(tempPassword, 8);
-        const settingsDoc = await (0, cache_1.getCachedSettings)();
-        const companyName = settingsDoc?.companyName || "CorporateMart";
-        const portalUrl = `${(process.env.CLIENT_URL || "http://localhost:5173").replace(/\/$/, "")}/login`;
-
         const portalUserDoc = await User_1.User.findOneAndUpdate(
             { email: sub.personal.email.toLowerCase() },
             {
@@ -609,65 +617,28 @@ router.post("/:id/review", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route_u
                     referenceNo: sub.referenceNo,
                     employeeCode: result.employeeCode,
                     department: employment.department,
+                    scheduledWelcomeDate,
                 },
             }),
             (0, notify_1.createNotification)({
                 targetRole: "ADMIN",
                 title: "New Employee Activated",
-                message: `${result.personal.fullName} (${result.employeeCode}) joined ${employment.department}.`,
+                message: `${result.personal.fullName} (${result.employeeCode}) joined ${employment.department}. Welcome mail & pop-up scheduled for ${scheduledWelcomeDate}.`,
                 type: "SUCCESS",
                 link: `/employees/${result._id}`,
             }),
-            Announcement_1.Announcement.create({
-                title: `Welcome ${result.personal.fullName}!`,
-                message: `${result.personal.fullName} has joined ${companyName} in the ${employment.department} department as ${employment.designation}.`,
-                category: "NEW_JOINER",
-                eventDate: employment.dateOfJoining || "",
-                targetRoles: ["ADMIN", "HR", "ACCOUNTS", "EMPLOYEE"],
-                isActive: true,
-                expiresAt: new Date(Date.now() + 3 * 86_400_000),
-                meta: {
-                    employeeId: String(result._id),
-                    employeeCode: result.employeeCode,
-                    fullName: result.personal.fullName,
-                    department: employment.department,
-                    designation: employment.designation,
-                },
-                createdBy: req.user.userId,
-                createdByName: req.user.name || "HR Team",
-            }).catch(() => null),
         ]);
 
         (0, cache_1.invalidateBirthdayCache)();
         (0, cache_1.invalidateDashboardCache)();
 
-        // Dispatch welcome email in background via waitUntil so HR activation responds immediately
-        (0, route_utils_1.waitUntilBackground)(
-            mail_1.mailService.send({
-                to: sub.personal.email,
-                subject: `Welcome to ${companyName} (${employment.department} Team) · Employee ID ${result.employeeCode}`,
-                html: `
-          <div style="font-family:Segoe UI,Arial,sans-serif;max-width:600px;margin:0 auto;color:#0f172a;line-height:1.6;">
-            <h2 style="color:#0284c7;margin-bottom:8px;">Welcome to ${companyName}, ${sub.personal.fullName}!</h2>
-            <p>Congratulations! Your onboarding has been approved and you are now an active member of the <strong>${employment.department}</strong> team.</p>
-            <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:16px;margin:16px 0;">
-              <p style="margin:4px 0;"><strong>Employee ID:</strong> ${result.employeeCode}</p>
-              <p style="margin:4px 0;"><strong>Team / Department:</strong> ${employment.department}</p>
-              <p style="margin:4px 0;"><strong>Designation:</strong> ${employment.designation}</p>
-              <p style="margin:4px 0;"><strong>Date of Joining:</strong> ${employment.dateOfJoining}</p>
-              <p style="margin:4px 0;"><strong>Reporting Manager:</strong> ${employment.reportingManager || "HR & Department Lead"}</p>
-              <p style="margin:4px 0;"><strong>Work Shift:</strong> 09:30 AM – 06:30 PM (Grace until 09:35 AM)</p>
-            </div>
-            <div style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:10px;padding:16px;margin:16px 0;">
-              <p style="margin:0 0 8px 0;font-weight:700;color:#1d4ed8;">Your Employee Self-Service Portal Login</p>
-              <p style="margin:4px 0;"><strong>Portal URL:</strong> <a href="${portalUrl}">${portalUrl}</a></p>
-              <p style="margin:4px 0;"><strong>Login Email:</strong> ${sub.personal.email.toLowerCase()}</p>
-              <p style="margin:4px 0;"><strong>Password:</strong> <code>${tempPassword}</code></p>
-              <p style="margin:8px 0 0 0;font-size:12px;color:#475569;">Use the portal to track your attendance, apply for advance leaves, view the holiday calendar, and download salary slips. Please change your password after signing in.</p>
-            </div>
-          </div>`,
-            })
-        );
+        // Trigger immediately only if 5+ days have already passed since joining date; otherwise cron/active-popups sends on day 5
+        const todayIST = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date());
+        if (scheduledWelcomeDate <= todayIST) {
+            (0, route_utils_1.waitUntilBackground)(
+                (0, onboarding_welcome_1.processScheduledOnboardingDispatches)({ force: true })
+            );
+        }
 
         res.json({
             status: "APPROVED",
@@ -675,8 +646,9 @@ router.post("/:id/review", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route_u
             employeeCode: result.employeeCode,
             portalLoginEmail: sub.personal.email.toLowerCase(),
             tempPassword,
-            emailSent: true,
-            emailQueued: true,
+            scheduledWelcomeDate,
+            emailSent: scheduledWelcomeDate <= todayIST,
+            emailQueued: false,
             emailError: "",
         });
     }

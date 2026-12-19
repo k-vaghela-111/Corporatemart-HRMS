@@ -1,0 +1,408 @@
+import React, { useDeferredValue, useMemo, useState } from "react";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
+import { CalendarClock, CheckCircle2, Mail, Play, RotateCcw, Search, Send, UserCheck, Video, XCircle } from "lucide-react";
+import { BrandedLoader, Button, Card, Input, Label, Modal, Select, StatusBadge, Textarea } from "../components/ui/primitives";
+import { useToast } from "../components/providers";
+import { getTodayDate } from "../lib/utils";
+
+function toLocalDateStr(iso) {
+    if (!iso)
+        return "";
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime()))
+        return "";
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+const PIPELINE_STEPS = [
+    { key: "screening", label: "Screening" },
+    { key: "aptitude", label: "1. Aptitude" },
+    { key: "hrRound", label: "2. HR Round" },
+    { key: "managerRound", label: "3. Manager" },
+    { key: "finalRound", label: "4. Final" },
+];
+
+const STAGE_LABELS = {
+    LINK_SENT: "Link Sent (Awaiting Video)",
+    SCREENING: "Screening",
+    APTITUDE: "Round 1 · Aptitude",
+    HR_ROUND: "Round 2 · HR Round",
+    MANAGER_ROUND: "Round 3 · Manager Round",
+    FINAL_ROUND: "Round 4 · Final Round",
+    SELECTED: "Selected",
+    REJECTED: "Rejected",
+};
+
+export default function InterviewsPage() {
+    const qc = useQueryClient();
+    const { toast } = useToast();
+
+    const [stageFilter, setStageFilter] = useState("ALL");
+    const [dayFilter, setDayFilter] = useState(getTodayDate());
+    const [search, setSearch] = useState("");
+    const deferredSearch = useDeferredValue(search);
+
+    const [videoLead, setVideoLead] = useState(null);
+    const [actionTarget, setActionTarget] = useState(null); // { lead, stage, decision }
+    const [interviewDate, setInterviewDate] = useState("");
+    const [interviewTime, setInterviewTime] = useState("");
+    const [note, setNote] = useState("");
+    const [saving, setSaving] = useState(false);
+
+    const [joiningLead, setJoiningLead] = useState(null);
+    const [joiningDate, setJoiningDate] = useState("");
+    const [sendingOffer, setSendingOffer] = useState(false);
+
+    const { data: meData } = useQuery({
+        queryKey: ["auth-me"],
+        queryFn: () => fetch("/api/auth/me", { credentials: "include" }).then((r) => r.json()),
+    });
+    const isAdmin = meData?.user?.role === "ADMIN";
+
+    const { data, isLoading } = useQuery({
+        queryKey: ["interviews-pipeline", stageFilter, deferredSearch],
+        queryFn: () => fetch(`/api/leads/interviews?stage=${encodeURIComponent(stageFilter)}&search=${encodeURIComponent(deferredSearch)}`, { credentials: "include" }).then((r) => r.json()),
+        placeholderData: keepPreviousData,
+    });
+
+    const leads = data?.leads || [];
+    const funnel = data?.funnel || {};
+
+    function openDecisionModal(lead, stage, decision) {
+        setActionTarget({ lead, stage, decision });
+        setInterviewDate(lead.interviewDate || "");
+        setInterviewTime(lead.interviewTime || "");
+        setNote("");
+    }
+
+    async function submitDecision(e) {
+        e.preventDefault();
+        if (!actionTarget)
+            return;
+        setSaving(true);
+        try {
+            const res = await fetch(`/api/leads/${actionTarget.lead._id}/interview`, {
+                method: "PATCH",
+                credentials: "include",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    stage: actionTarget.stage,
+                    decision: actionTarget.decision,
+                    interviewDate: actionTarget.stage === "SCREENING" && actionTarget.decision === "SELECTED" ? interviewDate : undefined,
+                    interviewTime: actionTarget.stage === "SCREENING" && actionTarget.decision === "SELECTED" ? interviewTime : undefined,
+                    note,
+                }),
+            });
+            const d = await res.json().catch(() => ({}));
+            if (!res.ok) {
+                toast(d.error || "Failed to update interview round", "error");
+                return;
+            }
+            toast(actionTarget.decision === "REJECTED"
+                ? `${actionTarget.lead.name} marked Rejected`
+                : `${actionTarget.lead.name} selected for next stage!`, actionTarget.decision === "REJECTED" ? "info" : "success");
+            setActionTarget(null);
+            qc.invalidateQueries({ queryKey: ["interviews-pipeline"] });
+            qc.invalidateQueries({ queryKey: ["hiring-leads"] });
+            qc.invalidateQueries({ queryKey: ["admin-calls"] });
+        }
+        finally {
+            setSaving(false);
+        }
+    }
+
+    async function sendJoiningLetter(e) {
+        e.preventDefault();
+        if (!joiningLead || !joiningDate)
+            return;
+        setSendingOffer(true);
+        try {
+            const res = await fetch(`/api/leads/${joiningLead._id}`, {
+                method: "PATCH",
+                credentials: "include",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    dateOfJoining: joiningDate,
+                    finalStatus: "SELECTED",
+                    sendOffer: true,
+                }),
+            });
+            const d = await res.json().catch(() => ({}));
+            if (!res.ok) {
+                toast(d.error || "Failed to send joining letter", "error");
+                return;
+            }
+            toast(d.offerEmailSent
+                ? `Joining & Offer Letter emailed to ${joiningLead.email}!`
+                : `Joining date saved (${d.offerEmailError || "email skipped"})`, d.offerEmailSent ? "success" : "info");
+            setJoiningLead(null);
+            qc.invalidateQueries({ queryKey: ["interviews-pipeline"] });
+            qc.invalidateQueries({ queryKey: ["hiring-leads"] });
+        }
+        finally {
+            setSendingOffer(false);
+        }
+    }
+
+    const activeRoundForLead = (lead) => {
+        if (["SCREENING", "APTITUDE", "HR_ROUND", "MANAGER_ROUND", "FINAL_ROUND"].includes(lead.pipelineStage)) {
+            return lead.pipelineStage;
+        }
+        if (lead.pipelineStage === "LINK_SENT" && lead.introVideoKey)
+            return "SCREENING";
+        return null;
+    };
+
+    const filteredLeads = useMemo(() => {
+        if (!dayFilter)
+            return leads;
+        return leads.filter((l) => {
+            const dates = [
+                l.interviewDate || "",
+                toLocalDateStr(l.introLinkSentAt),
+                toLocalDateStr(l.introSubmittedAt),
+                toLocalDateStr(l.updatedAt),
+            ].filter(Boolean);
+            return dates.some((d) => d === dayFilter);
+        });
+    }, [leads, dayFilter]);
+
+    const statsCards = useMemo(() => {
+        const src = !dayFilter ? null : filteredLeads;
+        return [
+            { label: "Intro Link Sent", value: src ? src.length : (funnel.linkSent ?? 0), color: "text-slate-800 dark:text-white" },
+            { label: "Screening Given", value: src ? src.filter((l) => Boolean(l.introVideoKey) || ["SUBMITTED", "ACCEPTED", "REJECTED"].includes(l.screeningStatus)).length : (funnel.screeningSubmitted ?? 0), color: "text-sky-600" },
+            { label: "Screening Selected", value: src ? src.filter((l) => l.rounds?.screening?.status === "SELECTED").length : (funnel.screeningSelected ?? 0), color: "text-indigo-600" },
+            { label: "Aptitude Cleared", value: src ? src.filter((l) => l.rounds?.aptitude?.status === "SELECTED").length : (funnel.aptitudeSelected ?? 0), color: "text-violet-600" },
+            { label: "HR Cleared", value: src ? src.filter((l) => l.rounds?.hrRound?.status === "SELECTED").length : (funnel.hrSelected ?? 0), color: "text-amber-600" },
+            { label: "Final Selected", value: src ? src.filter((l) => l.pipelineStage === "SELECTED" || l.rounds?.finalRound?.status === "SELECTED").length : (funnel.finalSelected ?? 0), color: "text-emerald-600" },
+        ];
+    }, [funnel, dayFilter, filteredLeads]);
+
+    return (
+      <div className="space-y-6">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h1 className="text-2xl font-bold tracking-tight">
+              {isAdmin ? "Interview Pipeline Overview" : "Interviews & Video Screening"}
+            </h1>
+            <p className="text-sm text-slate-500 dark:text-slate-400">
+              {isAdmin
+                  ? "Track screening submissions, 4-round interview progress (Aptitude, HR, Manager, Final), and final selections."
+                  : "Review candidate face introduction videos, schedule interviews, and update all 4 interview rounds through final selection & joining letter."}
+            </p>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+          {statsCards.map((s) => (
+            <Card key={s.label} className="p-4">
+              <p className="text-xs font-semibold text-slate-500">{s.label}</p>
+              <p className={`text-2xl font-extrabold mt-1 ${s.color}`}>{s.value}</p>
+            </Card>
+          ))}
+        </div>
+
+        <Card className="p-4">
+          <div className="flex flex-col lg:flex-row lg:items-center gap-3">
+            <div className="relative flex-1 min-w-0">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3 pointer-events-none"/>
+              <Input placeholder="Search candidate name, email, phone, or role..." value={search} onChange={(e) => setSearch(e.target.value)} className="pl-10"/>
+            </div>
+            <Select value={stageFilter} onChange={(e) => setStageFilter(e.target.value)} className="lg:w-48 shrink-0">
+              <option value="ALL">All Stages</option>
+              {Object.entries(STAGE_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+            </Select>
+            <Input type="date" value={dayFilter} onChange={(e) => setDayFilter(e.target.value)} className="lg:w-44 shrink-0"/>
+            {(search.trim() || stageFilter !== "ALL" || dayFilter !== getTodayDate()) && (
+              <Button type="button" size="sm" variant="outline" onClick={() => { setSearch(""); setStageFilter("ALL"); setDayFilter(getTodayDate()); }}>
+                <RotateCcw className="w-3.5 h-3.5"/> Reset
+              </Button>
+            )}
+          </div>
+        </Card>
+
+        {isLoading ? (
+          <BrandedLoader label="Loading interview pipeline..."/>
+        ) : filteredLeads.length === 0 ? (
+          <Card className="p-10 text-center text-sm text-slate-500">
+            No candidates match your filter. Adjust the day/month/stage filter or send an Intro Link from Hiring Leads.
+          </Card>
+        ) : (
+          <div className="space-y-4">
+            {filteredLeads.map((lead) => {
+                const currentRound = activeRoundForLead(lead);
+                return (
+                  <Card key={lead._id} className="p-4 sm:p-5 space-y-4">
+                    <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                      <div className="space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h2 className="text-base font-bold text-slate-900 dark:text-white">{lead.name}</h2>
+                          {lead.interestedRole && (
+                            <span className="px-2 py-0.5 rounded-md text-xs font-semibold bg-sky-100 text-sky-800 dark:bg-sky-950/60 dark:text-sky-300">
+                              {lead.interestedRole}
+                            </span>
+                          )}
+                          {lead.pipelineStage === "SELECTED" ? (
+                            <StatusBadge status="APPROVED"/>
+                          ) : lead.pipelineStage === "REJECTED" ? (
+                            <StatusBadge status="REJECTED"/>
+                          ) : (
+                            <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold ${
+                                lead.pipelineStage === "LINK_SENT"
+                                  ? "bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300"
+                                  : lead.pipelineStage === "SCREENING"
+                                  ? "bg-purple-100 text-purple-800 dark:bg-purple-950/60 dark:text-purple-300"
+                                  : "bg-sky-100 text-sky-800 dark:bg-sky-950/60 dark:text-sky-300"
+                            }`}>
+                              <span className={`w-1.5 h-1.5 rounded-full ${
+                                lead.pipelineStage === "LINK_SENT" ? "bg-amber-500" : lead.pipelineStage === "SCREENING" ? "bg-purple-500" : "bg-sky-500"
+                              }`}/>
+                              {STAGE_LABELS[lead.pipelineStage] || lead.pipelineStage}
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs text-slate-500">
+                          {lead.phone} {lead.email ? `· ${lead.email}` : ""} {lead.interviewDate ? `· Interview: ${lead.interviewDate} ${lead.interviewTime || ""}` : ""}
+                        </p>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        {lead.introVideoUrl && (
+                          <Button type="button" size="sm" variant="outline" onClick={() => setVideoLead(lead)}>
+                            <Play className="w-3.5 h-3.5 text-sky-600"/> Watch Intro Video
+                          </Button>
+                        )}
+                        {!isAdmin && currentRound && (
+                          <>
+                            <Button type="button" size="sm" onClick={() => openDecisionModal(lead, currentRound, "SELECTED")}>
+                              <CheckCircle2 className="w-3.5 h-3.5"/> {currentRound === "SCREENING" ? "Accept & Schedule" : "Select Next"}
+                            </Button>
+                            <Button type="button" size="sm" variant="danger" onClick={() => openDecisionModal(lead, currentRound, "REJECTED")}>
+                              <XCircle className="w-3.5 h-3.5"/> Reject
+                            </Button>
+                          </>
+                        )}
+                        {!isAdmin && lead.pipelineStage === "SELECTED" && (
+                          <Button
+                            type="button"
+                            size="sm"
+                            onClick={() => {
+                                setJoiningLead(lead);
+                                setJoiningDate(lead.dateOfJoining || "");
+                            }}
+                          >
+                            <Mail className="w-3.5 h-3.5"/> {lead.offerStatus === "SENT" ? "Resend Joining Letter" : "Send Joining Letter"}
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Lined Step-by-Step Pipeline Detail */}
+                    <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 pt-2 border-t border-slate-100 dark:border-slate-800">
+                      {PIPELINE_STEPS.map((st, idx) => {
+                          const rInfo = lead.rounds?.[st.key] || {};
+                          const status = rInfo.status || "PENDING";
+                          const isSelected = status === "SELECTED";
+                          const isRejected = status === "REJECTED";
+                          return (
+                            <div
+                              key={st.key}
+                              className={`rounded-xl border p-2.5 text-xs ${isSelected
+                                  ? "border-emerald-300 bg-emerald-50/70 dark:border-emerald-800 dark:bg-emerald-950/30"
+                                  : isRejected
+                                      ? "border-rose-300 bg-rose-50/70 dark:border-rose-800 dark:bg-rose-950/30"
+                                      : "border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/40"}`}
+                            >
+                              <div className="flex items-center justify-between gap-1 font-bold">
+                                <span>{st.label}</span>
+                                <span className={isSelected ? "text-emerald-600" : isRejected ? "text-rose-600" : "text-slate-400"}>
+                                  {isSelected ? "✓ Selected" : isRejected ? "✕ Rejected" : idx === 0 && !lead.introVideoKey ? "Awaiting" : "Pending"}
+                                </span>
+                              </div>
+                              {rInfo.note && <p className="text-[11px] text-slate-500 mt-1 truncate" title={rInfo.note}>{rInfo.note}</p>}
+                            </div>
+                          );
+                      })}
+                    </div>
+                  </Card>
+                );
+            })}
+          </div>
+        )}
+
+        {/* Watch Intro Video Modal */}
+        <Modal open={Boolean(videoLead)} onClose={() => setVideoLead(null)} title={videoLead ? `Intro Video · ${videoLead.name}` : ""} maxWidth="max-w-2xl">
+          {videoLead && (
+            <div className="space-y-4">
+              <video src={videoLead.introVideoUrl} controls className="w-full rounded-xl bg-black max-h-[60vh]"/>
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+                <span>Submitted: {videoLead.introSubmittedAt ? new Date(videoLead.introSubmittedAt).toLocaleString() : "-"}</span>
+                {!isAdmin && activeRoundForLead(videoLead) === "SCREENING" && (
+                  <div className="flex gap-2">
+                    <Button type="button" size="sm" variant="danger" onClick={() => { const l = videoLead; setVideoLead(null); openDecisionModal(l, "SCREENING", "REJECTED"); }}>
+                      Reject
+                    </Button>
+                    <Button type="button" size="sm" onClick={() => { const l = videoLead; setVideoLead(null); openDecisionModal(l, "SCREENING", "SELECTED"); }}>
+                      Accept &amp; Schedule Interview
+                    </Button>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+        </Modal>
+
+        {/* Round Decision Modal */}
+        <Modal open={Boolean(actionTarget)} onClose={() => setActionTarget(null)} title={actionTarget ? `${actionTarget.decision === "REJECTED" ? "Reject" : "Select"} · ${actionTarget.lead.name}` : ""} maxWidth="max-w-md">
+          {actionTarget && (
+            <form onSubmit={submitDecision} className="space-y-4">
+              {actionTarget.stage === "SCREENING" && actionTarget.decision === "SELECTED" && (
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <Label required>Interview Date</Label>
+                    <Input type="date" value={interviewDate} onChange={(e) => setInterviewDate(e.target.value)} required/>
+                  </div>
+                  <div>
+                    <Label>Interview Time</Label>
+                    <Input type="time" value={interviewTime} onChange={(e) => setInterviewTime(e.target.value)}/>
+                  </div>
+                </div>
+              )}
+              <div>
+                <Label>Remarks / Feedback (Optional)</Label>
+                <Textarea rows={3} value={note} onChange={(e) => setNote(e.target.value)} placeholder="Add screening or round remarks..."/>
+              </div>
+              <div className="flex justify-end gap-2">
+                <Button type="button" variant="outline" onClick={() => setActionTarget(null)}>Cancel</Button>
+                <Button type="submit" variant={actionTarget.decision === "REJECTED" ? "danger" : "primary"} disabled={saving}>
+                  {saving ? "Saving..." : actionTarget.decision === "REJECTED" ? "Confirm Reject" : "Confirm Select"}
+                </Button>
+              </div>
+            </form>
+          )}
+        </Modal>
+
+        {/* Send Joining Letter Modal */}
+        <Modal open={Boolean(joiningLead)} onClose={() => setJoiningLead(null)} title={joiningLead ? `Send Joining Letter · ${joiningLead.name}` : ""} maxWidth="max-w-md">
+          {joiningLead && (
+            <form onSubmit={sendJoiningLetter} className="space-y-4">
+              <div>
+                <Label required>Date of Joining</Label>
+                <Input type="date" value={joiningDate} onChange={(e) => setJoiningDate(e.target.value)} required/>
+              </div>
+              <p className="text-xs text-slate-500">
+                This will generate the Joining / Offer Letter PDF with the onboarding form link and email it to <strong>{joiningLead.email || "candidate"}</strong>.
+              </p>
+              <div className="flex justify-end gap-2">
+                <Button type="button" variant="outline" onClick={() => setJoiningLead(null)}>Cancel</Button>
+                <Button type="submit" disabled={sendingOffer}>
+                  <Send className="w-3.5 h-3.5"/> {sendingOffer ? "Sending..." : "Send Joining Letter"}
+                </Button>
+              </div>
+            </form>
+          )}
+        </Modal>
+      </div>
+    );
+}

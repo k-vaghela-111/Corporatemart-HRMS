@@ -18,6 +18,8 @@ const notify_1 = require("../lib/notify");
 const mail_1 = require("../lib/mail");
 const sunday_attendance_1 = require("../lib/sunday-attendance");
 const birthday_wishes_1 = require("../lib/birthday-wishes");
+const onboarding_welcome_1 = require("../lib/onboarding-welcome");
+const storage_1 = require("../lib/storage");
 const route_utils_1 = require("../lib/route-utils");
 async function getLockedEmployeeSet(month) {
     const nonDraftRuns = await PayrollRun_1.PayrollRun.find({
@@ -58,11 +60,12 @@ exports.attendanceRouter.all("/sunday-auto-fill", async (req, res) => {
         }
     }
     const forceRun = Boolean(req.query.force === "1" || req.body?.force);
-    const [result, birthdayResult] = await Promise.all([
+    const [result, birthdayResult, onboardingDispatchResult] = await Promise.all([
         (0, sunday_attendance_1.ensureSundayAttendanceAutoFilled)({ force: forceRun }),
         (0, birthday_wishes_1.processBirthdayWishes)({ force: forceRun }),
+        (0, onboarding_welcome_1.processScheduledOnboardingDispatches)({ force: forceRun }),
     ]);
-    res.json({ ok: true, ...result, birthdayResult });
+    res.json({ ok: true, ...result, birthdayResult, onboardingDispatchResult });
 });
 // --- ATTENDANCE ---
 exports.attendanceRouter.get("/", (0, auth_1.requireRole)(["ADMIN", "HR", "EMPLOYEE"]), async (req, res) => {
@@ -234,7 +237,7 @@ exports.attendanceRouter.get("/bdm-report", (0, auth_1.requireRole)(["ADMIN", "E
             empFilter._id = targetEmpId;
     }
     const employees = await Employee_1.Employee.find(empFilter)
-        .select("employeeCode personal.fullName personal.email employment.department employment.designation employment.dateOfJoining leaveBalances")
+        .select("employeeCode personal.fullName personal.email personal.profilePhotoKey employment.department employment.designation employment.dateOfJoining leaveBalances")
         .sort({ employeeCode: 1 })
         .lean();
     const filteredEmps = search
@@ -265,7 +268,7 @@ exports.attendanceRouter.get("/bdm-report", (0, auth_1.requireRole)(["ADMIN", "E
             leavesByEmp.set(k, []);
         leavesByEmp.get(k).push(l);
     }
-    const rows = filteredEmps.map((emp) => {
+    const rows = await Promise.all(filteredEmps.map(async (emp) => {
         const empRecs = recByEmp.get(String(emp._id)) || [];
         const empLeaves = leavesByEmp.get(String(emp._id)) || [];
         let presentDays = 0;
@@ -297,12 +300,24 @@ exports.attendanceRouter.get("/bdm-report", (0, auth_1.requireRole)(["ADMIN", "E
         }
         const pendingLeaves = empLeaves.filter((l) => l.status === "PENDING").length;
         const approvedLeaves = empLeaves.filter((l) => l.status === "APPROVED").length;
+        let profilePhotoUrl = "";
+        if (emp.personal?.profilePhotoKey) {
+            try {
+                profilePhotoUrl = await storage_1.storageService.getSignedReadUrl(emp.personal.profilePhotoKey);
+            }
+            catch {
+                profilePhotoUrl = "";
+            }
+        }
         return {
             employeeId: String(emp._id),
             employeeCode: emp.employeeCode,
             fullName: emp.personal?.fullName || "",
+            email: emp.personal?.email || "",
+            profilePhotoUrl,
             department: emp.employment?.department || "",
             designation: emp.employment?.designation || "",
+            dateOfJoining: emp.employment?.dateOfJoining || "",
             leaveBalances: emp.leaveBalances || { casual: 6, sick: 6, earned: 12 },
             presentDays,
             wfhDays,
@@ -316,7 +331,7 @@ exports.attendanceRouter.get("/bdm-report", (0, auth_1.requireRole)(["ADMIN", "E
             pendingLeaves,
             approvedLeaves,
         };
-    });
+    }));
     const dailyLogs = records.map((r) => {
         const emp = empMap.get(String(r.employeeId));
         const flags = analyzeAttendanceRecord(r);

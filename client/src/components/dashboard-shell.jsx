@@ -2,19 +2,21 @@ import React, { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { Link, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { LayoutDashboard, UserPlus, Users, CalendarCheck, Calculator, Landmark, BarChart3, ShieldCheck, Settings, Bell, Moon, Sun, LogOut, Mail, Menu, X, CalendarDays, CalendarPlus, FileText, ClipboardList, Cake, Sparkles, UserCircle, Megaphone, Briefcase } from "lucide-react";
+import { LayoutDashboard, UserPlus, Users, CalendarCheck, Calculator, Landmark, BarChart3, ShieldCheck, Settings, Bell, Moon, Sun, LogOut, Mail, Menu, X, CalendarDays, CalendarPlus, FileText, ClipboardList, Cake, Sparkles, UserCircle, Megaphone, Briefcase, PhoneCall, Video } from "lucide-react";
 import { useTheme, useToast } from "./providers";
 import { Button, Modal } from "./ui/primitives";
 import { getTodayDate } from "../lib/utils";
 const NAV_ITEMS = [
     { label: "Dashboard", href: "/dashboard", icon: LayoutDashboard, roles: ["ADMIN", "HR", "ACCOUNTS"] },
+    { label: "Calls", href: "/calls", icon: PhoneCall, roles: ["ADMIN"] },
     { label: "Leads", href: "/leads", icon: Briefcase, roles: ["HR"] },
+    { label: "Interviews", href: "/interviews", icon: Video, roles: ["ADMIN", "HR"] },
     { label: "Onboarding Queue", href: "/onboarding", icon: UserPlus, roles: ["ADMIN", "HR"] },
     { label: "Employees", href: "/employees", icon: Users, roles: ["ADMIN", "HR"] },
     { label: "Attendance", href: "/attendance", icon: CalendarCheck, roles: ["HR"] },
     { label: "Leave Requests", href: "/leave-requests", icon: CalendarPlus, roles: ["HR"] },
     { label: "Holidays", href: "/holidays", icon: CalendarDays, roles: ["ADMIN", "HR"] },
-    { label: "BDM Attendance Report", href: "/bdm-report", icon: ClipboardList, roles: ["ADMIN"] },
+    { label: "Employee Attendance", href: "/bdm-report", icon: ClipboardList, roles: ["ADMIN"] },
     { label: "Payroll Run", href: "/payroll", icon: Calculator, roles: ["HR"] },
     { label: "Payouts & Bank Info", href: "/accounts", icon: Landmark, roles: ["ACCOUNTS"] },
     { label: "Reports", href: "/reports", icon: BarChart3, roles: ["ADMIN", "HR", "ACCOUNTS"] },

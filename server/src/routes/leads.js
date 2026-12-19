@@ -4,6 +4,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
 };
 Object.defineProperty(exports, "__esModule", { value: true });
 const express_1 = require("express");
+const crypto_1 = __importDefault(require("crypto"));
 const fs_1 = __importDefault(require("fs"));
 const path_1 = __importDefault(require("path"));
 const zlib_1 = __importDefault(require("zlib"));
@@ -19,6 +20,8 @@ const pdf_1 = require("../lib/pdf");
 const mail_1 = require("../lib/mail");
 const cache_1 = require("../lib/cache");
 const audit_1 = require("../lib/audit");
+const notify_1 = require("../lib/notify");
+const rate_limit_1 = require("../lib/rate-limit");
 const utils_1 = require("../lib/utils");
 const route_utils_1 = require("../lib/route-utils");
 
@@ -27,6 +30,20 @@ const router = (0, express_1.Router)();
 const memUpload = (0, multer_1.default)({
     storage: multer_1.default.memoryStorage(),
     limits: { fileSize: 8 * 1024 * 1024 },
+});
+
+const videoUpload = (0, multer_1.default)({
+    storage: multer_1.default.memoryStorage(),
+    limits: { fileSize: 12 * 1024 * 1024 },
+    fileFilter: (_req, file, cb) => {
+        const mime = String(file.mimetype || "").split(";")[0].trim().toLowerCase();
+        if (["video/webm", "video/mp4", "video/quicktime"].includes(mime)) {
+            cb(null, true);
+        }
+        else {
+            cb(new Error("Only WebM, MP4, or MOV intro videos are allowed."));
+        }
+    },
 });
 
 function normKey(k) {
@@ -234,6 +251,7 @@ router.get("/", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req, res) => {
     }
 
     const leads = await HiringLead_1.HiringLead.find(filter)
+        .select("-callLogs")
         .sort({ createdAt: -1 })
         .limit(500)
         .lean();
@@ -291,6 +309,246 @@ router.get("/daily-calls", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req,
         calls,
     });
 });
+
+// Admin & HR Calls Overview (Total calls, Interested, Not Interested, Not Pick Up, Interview Scheduled)
+router.get("/calls-overview", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route_utils_1.asyncHandler)(async (req, res) => {
+    const date = String(req.query.date || "ALL");
+    const search = String(req.query.search || "").trim().toLowerCase();
+    await (0, db_1.connectDB)();
+    const filter = { deletedAt: null };
+    if (date !== "ALL" && /^\d{4}-\d{2}-\d{2}$/.test(date)) {
+        filter["callLogs.date"] = date;
+    }
+    const leads = await HiringLead_1.HiringLead.find(filter)
+        .select("name phone email city experience source interestedRole callStatus callCount interviewDate interviewTime screeningStatus pipelineStage callLogs updatedAt")
+        .sort({ updatedAt: -1 })
+        .limit(500)
+        .lean();
+
+    const calls = [];
+    let totalCalls = 0;
+    let interested = 0;
+    let notInterested = 0;
+    let notPickup = 0;
+    let screeningLinkSent = 0;
+    let interviewScheduled = 0;
+
+    for (const lead of leads) {
+        const logs = Array.isArray(lead.callLogs) ? lead.callLogs : [];
+        const matchedLogs = date !== "ALL" && /^\d{4}-\d{2}-\d{2}$/.test(date)
+            ? logs.filter((l) => l.date === date)
+            : logs;
+
+        if (search) {
+            const hay = `${lead.name} ${lead.phone} ${lead.email} ${lead.city} ${lead.interestedRole}`.toLowerCase();
+            if (!hay.includes(search))
+                continue;
+        }
+
+        totalCalls += matchedLogs.length;
+        const st = lead.callStatus || "PENDING";
+        if (st === "INTERESTED" || st === "HOT" || st === "WARM")
+            interested++;
+        else if (st === "NOT_INTERESTED" || st === "LOST")
+            notInterested++;
+        else if (st === "NOT_PICKUP")
+            notPickup++;
+        else if (st === "INTERVIEW_SCHEDULED" || Boolean(lead.interviewDate))
+            interviewScheduled++;
+
+        if (st !== "INTERVIEW_SCHEDULED" && Boolean(lead.interviewDate) && (st === "INTERESTED" || st === "HOT" || st === "WARM")) {
+            interviewScheduled++;
+        }
+        if (lead.screeningStatus && lead.screeningStatus !== "NOT_SENT") {
+            screeningLinkSent++;
+        }
+
+        for (const log of matchedLogs) {
+            calls.push({
+                _id: String(log._id || `${lead._id}-${log.calledAt}`),
+                leadId: String(lead._id),
+                name: lead.name,
+                phone: lead.phone,
+                email: lead.email,
+                interestedRole: lead.interestedRole || "",
+                status: log.status || st,
+                currentCallStatus: st,
+                callCount: lead.callCount || logs.length,
+                interviewDate: lead.interviewDate || "",
+                interviewTime: lead.interviewTime || "",
+                screeningStatus: lead.screeningStatus || "NOT_SENT",
+                pipelineStage: lead.pipelineStage || "NONE",
+                date: log.date || "",
+                calledAt: log.calledAt,
+                calledByName: log.calledByName || "HR",
+                note: log.note || "",
+            });
+        }
+    }
+
+    calls.sort((a, b) => new Date(b.calledAt).getTime() - new Date(a.calledAt).getTime());
+    res.json({
+        date,
+        summary: {
+            totalCalls,
+            interested,
+            notInterested,
+            notPickup,
+            screeningLinkSent,
+            interviewScheduled,
+        },
+        calls,
+    });
+}));
+
+// HR & Admin Interview Pipeline (Screening -> Aptitude -> HR -> Manager -> Final -> Selected)
+router.get("/interviews", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route_utils_1.asyncHandler)(async (req, res) => {
+    const stage = String(req.query.stage || "ALL");
+    const search = String(req.query.search || "").trim();
+    await (0, db_1.connectDB)();
+    const filter = {
+        deletedAt: null,
+        $or: [
+            { pipelineStage: { $ne: "NONE" } },
+            { screeningStatus: { $ne: "NOT_SENT" } },
+        ],
+    };
+    if (stage && stage !== "ALL") {
+        filter.pipelineStage = stage;
+    }
+    if (search) {
+        const safe = (0, route_utils_1.escapeRegex)(search);
+        filter.$and = [
+            {
+                $or: [
+                    { name: { $regex: safe, $options: "i" } },
+                    { phone: { $regex: safe, $options: "i" } },
+                    { email: { $regex: safe, $options: "i" } },
+                    { interestedRole: { $regex: safe, $options: "i" } },
+                ],
+            },
+        ];
+    }
+
+    const docs = await HiringLead_1.HiringLead.find(filter)
+        .select("-callLogs")
+        .sort({ updatedAt: -1 })
+        .limit(300)
+        .lean();
+
+    const leads = await Promise.all(docs.map(async (lead) => {
+        let introVideoUrl = "";
+        if (lead.introVideoKey) {
+            try {
+                introVideoUrl = await storage_1.storageService.getSignedReadUrl(lead.introVideoKey);
+            }
+            catch {
+                introVideoUrl = "";
+            }
+        }
+        return { ...lead, introVideoUrl };
+    }));
+
+    const funnel = {
+        linkSent: docs.length,
+        screeningSubmitted: docs.filter((l) => Boolean(l.introVideoKey) || ["SUBMITTED", "ACCEPTED", "REJECTED"].includes(l.screeningStatus)).length,
+        screeningSelected: docs.filter((l) => l.rounds?.screening?.status === "SELECTED").length,
+        aptitudeSelected: docs.filter((l) => l.rounds?.aptitude?.status === "SELECTED").length,
+        hrSelected: docs.filter((l) => l.rounds?.hrRound?.status === "SELECTED").length,
+        managerSelected: docs.filter((l) => l.rounds?.managerRound?.status === "SELECTED").length,
+        finalSelected: docs.filter((l) => l.pipelineStage === "SELECTED" || l.rounds?.finalRound?.status === "SELECTED").length,
+        rejected: docs.filter((l) => l.pipelineStage === "REJECTED").length,
+    };
+
+    res.json({ leads, funnel });
+}));
+
+// Public Candidate Self-Intro Video Page endpoints
+router.get("/intro/:token", (0, route_utils_1.asyncHandler)(async (req, res) => {
+    const token = String(req.params.token || "").trim();
+    if (!token || token.length < 12) {
+        res.status(404).json({ error: "Invalid intro video link" });
+        return;
+    }
+    await (0, db_1.connectDB)();
+    const [lead, settings] = await Promise.all([
+        HiringLead_1.HiringLead.findOne({ introToken: token, deletedAt: null })
+            .select("name interestedRole screeningStatus introVideoKey introSubmittedAt")
+            .lean(),
+        (0, cache_1.getCachedSettings)(),
+    ]);
+    if (!lead) {
+        res.status(404).json({ error: "This intro video link is invalid or expired" });
+        return;
+    }
+    res.json({
+        candidate: {
+            name: lead.name,
+            interestedRole: lead.interestedRole || "Candidate",
+            companyName: settings?.companyName || "CorporateMart",
+            screeningStatus: lead.screeningStatus || "LINK_SENT",
+            alreadySubmitted: Boolean(lead.introVideoKey),
+            introSubmittedAt: lead.introSubmittedAt || null,
+        },
+    });
+}));
+
+router.post("/intro/:token/upload", videoUpload.single("video"), (0, route_utils_1.asyncHandler)(async (req, res) => {
+    const ip = (0, rate_limit_1.getClientIp)(req);
+    const rl = await (0, rate_limit_1.checkRateLimit)(`intro_vid:${ip}`, 15, 600);
+    if (!rl.allowed) {
+        res.status(429).json({ error: "Too many upload attempts. Please try again shortly." });
+        return;
+    }
+    const token = String(req.params.token || "").trim();
+    if (!token || token.length < 12) {
+        res.status(404).json({ error: "Invalid intro video link" });
+        return;
+    }
+    if (!req.file) {
+        res.status(400).json({ error: "Please record or select an introduction video" });
+        return;
+    }
+    const buf = req.file.buffer;
+    if (!Buffer.isBuffer(buf) || buf.length < 128) {
+        res.status(400).json({ error: "Recorded video is empty or corrupted" });
+        return;
+    }
+    const mime = String(req.file.mimetype || "").split(";")[0].trim().toLowerCase();
+    const isWebm = buf[0] === 0x1a && buf[1] === 0x45 && buf[2] === 0xdf && buf[3] === 0xa3;
+    const isMp4OrMov = buf.subarray(4, 8).toString("ascii") === "ftyp";
+    if (!isWebm && !isMp4OrMov) {
+        res.status(400).json({ error: "Invalid video format. Please upload a valid WebM, MP4, or MOV video." });
+        return;
+    }
+    await (0, db_1.connectDB)();
+    const lead = await HiringLead_1.HiringLead.findOne({ introToken: token, deletedAt: null });
+    if (!lead) {
+        res.status(404).json({ error: "This intro video link is invalid or expired" });
+        return;
+    }
+    const ext = mime === "video/mp4" ? "mp4" : mime === "video/quicktime" ? "mov" : "webm";
+    const key = `intro-videos/${Date.now()}-${crypto_1.default.randomBytes(8).toString("hex")}.${ext}`;
+    await storage_1.storageService.saveBuffer(key, buf, mime || `video/${ext}`);
+
+    lead.introVideoKey = key;
+    lead.introSubmittedAt = new Date();
+    lead.screeningStatus = "SUBMITTED";
+    if (lead.pipelineStage === "NONE" || lead.pipelineStage === "LINK_SENT") {
+        lead.pipelineStage = "SCREENING";
+    }
+    await lead.save();
+
+    await (0, notify_1.createNotification)({
+        targetRole: "HR",
+        title: "Self-Intro Video Received",
+        message: `${lead.name} submitted their face introduction video for screening.`,
+        type: "INFO",
+        link: "/interviews",
+    });
+
+    res.json({ ok: true, screeningStatus: lead.screeningStatus });
+}));
 
 router.post("/", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req, res) => {
     const parsed = zod_1.z
@@ -491,6 +749,164 @@ router.post("/offer-template", (0, auth_1.requireRole)(["ADMIN", "HR"]), memUplo
     });
 });
 
+router.post("/:id/send-intro-link", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route_utils_1.validateObjectIdParam)("id"), (0, route_utils_1.asyncHandler)(async (req, res) => {
+    await (0, db_1.connectDB)();
+    const lead = await HiringLead_1.HiringLead.findOne({ _id: req.params.id, deletedAt: null });
+    if (!lead) {
+        res.status(404).json({ error: "Lead not found" });
+        return;
+    }
+    if (!lead.introToken) {
+        lead.introToken = crypto_1.default.randomBytes(16).toString("hex");
+    }
+    lead.introLinkSentAt = new Date();
+    if (lead.screeningStatus === "NOT_SENT") {
+        lead.screeningStatus = "LINK_SENT";
+    }
+    if (!lead.pipelineStage || lead.pipelineStage === "NONE") {
+        lead.pipelineStage = "LINK_SENT";
+    }
+    lead.updatedBy = req.user.userId;
+    await lead.save();
+
+    const settings = await (0, cache_1.getCachedSettings)();
+    const companyName = settings?.companyName || "CorporateMart";
+    const clientUrl = (process.env.CLIENT_URL || "http://localhost:5173").replace(/\/$/, "");
+    const introUrl = `${clientUrl}/intro/${lead.introToken}`;
+
+    let emailSent = false;
+    let emailError = "";
+    if (lead.email && lead.email.trim()) {
+        try {
+            await mail_1.mailService.send({
+                to: lead.email.trim(),
+                subject: `Self-Introduction Video Link · ${companyName}`,
+                html: `
+                  <div style="font-family:Segoe UI,Arial,sans-serif;max-width:600px;margin:0 auto;color:#0f172a;line-height:1.6;">
+                    <div style="background:#0f172a;color:#ffffff;padding:22px;border-radius:14px 14px 0 0;text-align:center;">
+                      <h2 style="margin:0;font-size:20px;">${companyName} · Candidate Screening</h2>
+                    </div>
+                    <div style="background:#ffffff;border:1px solid #e2e8f0;border-top:none;padding:24px;border-radius:0 0 14px 14px;">
+                      <p>Dear <strong>${lead.name}</strong>,</p>
+                      <p>Thank you for speaking with our HR team${lead.interestedRole ? ` regarding the <strong>${lead.interestedRole}</strong> role` : ""}.</p>
+                      <p>As the next step, please record and submit a short <strong>Face Introduction Video</strong> introducing yourself using the link below:</p>
+                      <div style="text-align:center;margin:22px 0;">
+                        <a href="${introUrl}" style="display:inline-block;background:#0284c7;color:#ffffff;text-decoration:none;font-weight:700;padding:12px 24px;border-radius:10px;font-size:14px;">Record &amp; Submit Intro Video</a>
+                      </div>
+                      <p style="font-size:12px;color:#64748b;">Or open this link: <a href="${introUrl}">${introUrl}</a></p>
+                      <p style="margin-top:16px;font-size:13px;color:#475569;">Regards,<br/><strong>Human Resources · ${companyName}</strong></p>
+                    </div>
+                  </div>`,
+            });
+            emailSent = true;
+        }
+        catch (err) {
+            emailError = err instanceof Error ? err.message : "Failed to send email";
+        }
+    }
+
+    await (0, audit_1.recordAuditLog)({
+        actor: req.user,
+        action: "LEAD_INTRO_LINK_SENT",
+        entityType: "HiringLead",
+        entityId: String(lead._id),
+        details: { name: lead.name, email: lead.email, emailSent },
+    });
+
+    res.json({ lead, introUrl, emailSent, emailError });
+}));
+
+router.patch("/:id/interview", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route_utils_1.validateObjectIdParam)("id"), (0, route_utils_1.asyncHandler)(async (req, res) => {
+    const parsed = zod_1.z
+        .object({
+        stage: zod_1.z.enum(["SCREENING", "APTITUDE", "HR_ROUND", "MANAGER_ROUND", "FINAL_ROUND"]),
+        decision: zod_1.z.enum(["SELECTED", "REJECTED"]),
+        interviewDate: zod_1.z.string().trim().optional(),
+        interviewTime: zod_1.z.string().trim().optional(),
+        note: zod_1.z.string().trim().max(500).optional(),
+    })
+        .safeParse(req.body);
+    if (!parsed.success) {
+        res.status(400).json({ error: parsed.error.issues[0]?.message || "Invalid interview update" });
+        return;
+    }
+
+    await (0, db_1.connectDB)();
+    const lead = await HiringLead_1.HiringLead.findOne({ _id: req.params.id, deletedAt: null });
+    if (!lead) {
+        res.status(404).json({ error: "Lead not found" });
+        return;
+    }
+
+    const { stage, decision, interviewDate, interviewTime, note } = parsed.data;
+    const roundKeyMap = {
+        SCREENING: "screening",
+        APTITUDE: "aptitude",
+        HR_ROUND: "hrRound",
+        MANAGER_ROUND: "managerRound",
+        FINAL_ROUND: "finalRound",
+    };
+    const nextStageMap = {
+        SCREENING: "APTITUDE",
+        APTITUDE: "HR_ROUND",
+        HR_ROUND: "MANAGER_ROUND",
+        MANAGER_ROUND: "FINAL_ROUND",
+        FINAL_ROUND: "SELECTED",
+    };
+
+    if (!lead.rounds) {
+        lead.rounds = {};
+    }
+    const key = roundKeyMap[stage];
+    lead.rounds[key] = {
+        status: decision,
+        updatedAt: new Date(),
+        note: note || "",
+    };
+
+    if (interviewDate !== undefined && interviewDate !== "") {
+        lead.interviewDate = interviewDate;
+        lead.callStatus = "INTERVIEW_SCHEDULED";
+    }
+    if (interviewTime !== undefined && interviewTime !== "") {
+        lead.interviewTime = interviewTime;
+    }
+
+    if (decision === "REJECTED") {
+        if (stage === "SCREENING")
+            lead.screeningStatus = "REJECTED";
+        lead.pipelineStage = "REJECTED";
+        lead.finalStatus = "REJECTED";
+    }
+    else {
+        if (stage === "SCREENING")
+            lead.screeningStatus = "ACCEPTED";
+        lead.pipelineStage = nextStageMap[stage];
+        if (stage === "FINAL_ROUND") {
+            lead.finalStatus = "SELECTED";
+        }
+    }
+
+    if (stage === "SCREENING" && lead.introVideoKey) {
+        const videoKey = lead.introVideoKey;
+        lead.introVideoKey = "";
+        (0, route_utils_1.waitUntilBackground)(storage_1.storageService.deleteFile(videoKey));
+    }
+
+    lead.updatedBy = req.user.userId;
+    await lead.save();
+
+    await (0, audit_1.recordAuditLog)({
+        actor: req.user,
+        action: "LEAD_INTERVIEW_UPDATED",
+        entityType: "HiringLead",
+        entityId: String(lead._id),
+        details: { name: lead.name, stage, decision, pipelineStage: lead.pipelineStage },
+    });
+
+    res.json({ lead });
+}));
+
 router.patch("/:id", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route_utils_1.validateObjectIdParam)("id"), (0, route_utils_1.asyncHandler)(async (req, res) => {
     const parsed = zod_1.z
         .object({
@@ -499,7 +915,7 @@ router.patch("/:id", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route_utils_1
         email: zod_1.z.string().trim().optional(),
         city: zod_1.z.string().trim().max(120).optional(),
         experience: zod_1.z.string().trim().max(200).optional(),
-        callStatus: zod_1.z.enum(["PENDING", "HOT", "WARM", "LOST", "NOT_PICKUP"]).optional(),
+        callStatus: zod_1.z.enum(["PENDING", "HOT", "WARM", "LOST", "NOT_PICKUP", "INTERESTED", "NOT_INTERESTED", "INTERVIEW_SCHEDULED"]).optional(),
         interestedRole: zod_1.z.string().trim().max(80).optional(),
         interviewDate: zod_1.z.string().trim().optional(),
         interviewTime: zod_1.z.string().trim().optional(),

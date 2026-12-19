@@ -82,6 +82,12 @@ function detectContentType(key) {
         return "image/png";
     if (lower.endsWith(".jpg") || lower.endsWith(".jpeg"))
         return "image/jpeg";
+    if (lower.endsWith(".webm"))
+        return "video/webm";
+    if (lower.endsWith(".mp4"))
+        return "video/mp4";
+    if (lower.endsWith(".mov"))
+        return "video/quicktime";
     return "application/octet-stream";
 }
 router.get("/*", async (req, res) => {
@@ -109,10 +115,28 @@ router.get("/*", async (req, res) => {
         }
         const buffer = await storage_1.storageService.readBuffer(key);
         const safeName = (0, route_utils_1.sanitizeFilename)(key.split("/").pop() || "file");
-        res.setHeader("Content-Type", detectContentType(key));
+        const contentType = detectContentType(key);
+        res.setHeader("Content-Type", contentType);
         res.setHeader("X-Content-Type-Options", "nosniff");
         res.setHeader("Content-Disposition", `inline; filename="${safeName}"`);
         res.setHeader("Cache-Control", "private, max-age=300");
+        res.setHeader("Accept-Ranges", "bytes");
+        const range = req.headers.range;
+        if (range && contentType.startsWith("video/")) {
+            const match = /^bytes=(\d+)-(\d*)$/.exec(range);
+            if (match) {
+                const start = Number(match[1]);
+                const end = match[2] ? Math.min(Number(match[2]), buffer.length - 1) : buffer.length - 1;
+                if (start <= end && start < buffer.length) {
+                    const chunk = buffer.subarray(start, end + 1);
+                    res.status(206);
+                    res.setHeader("Content-Range", `bytes ${start}-${end}/${buffer.length}`);
+                    res.setHeader("Content-Length", String(chunk.length));
+                    res.send(chunk);
+                    return;
+                }
+            }
+        }
         res.send(buffer);
     }
     catch {
