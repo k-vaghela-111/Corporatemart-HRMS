@@ -37,7 +37,7 @@ const videoUpload = (0, multer_1.default)({
     limits: { fileSize: 12 * 1024 * 1024 },
     fileFilter: (_req, file, cb) => {
         const mime = String(file.mimetype || "").split(";")[0].trim().toLowerCase();
-        if (!mime || ["video/webm", "video/mp4", "video/quicktime", "video/x-matroska", "application/octet-stream"].includes(mime)) {
+        if (!mime || mime.startsWith("video/") || mime === "audio/webm" || mime === "application/octet-stream") {
             cb(null, true);
         }
         else {

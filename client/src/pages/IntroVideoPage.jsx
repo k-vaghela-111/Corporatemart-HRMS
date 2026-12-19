@@ -123,7 +123,9 @@ export default function IntroVideoPage() {
                 chunksRef.current.push(ev.data);
         };
         rec.onstop = () => {
-            const blob = new Blob(chunksRef.current, { type: chosenMime || "video/webm" });
+            const rawType = rec.mimeType || chosenMime || "video/webm";
+            const cleanType = rawType.split(";")[0].trim() || "video/webm";
+            const blob = new Blob(chunksRef.current, { type: cleanType });
             setRecordedBlob(blob);
             setPreviewUrl(URL.createObjectURL(blob));
             stopCamera();
