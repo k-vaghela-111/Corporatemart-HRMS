@@ -4,9 +4,8 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Search, Eye, AlertCircle, FileSpreadsheet, RotateCcw } from "lucide-react";
 import { BrandedLoader, Button, Card, Input, Select, StatusBadge, } from "../components/ui/primitives";
 import { Pagination } from "../components/ui/pagination";
-import { formatINR } from "../lib/utils";
+import { DEPARTMENTS, formatINR } from "../lib/utils";
 import { exportToExcel } from "../lib/export-excel";
-const DEFAULT_DEPARTMENTS = ["Engineering", "Sales", "Operations", "HR", "Finance"];
 export default function EmployeesPage() {
     const [search, setSearch] = useState("");
     const deferredSearch = useDeferredValue(search);
@@ -25,7 +24,7 @@ export default function EmployeesPage() {
         placeholderData: keepPreviousData,
     });
     const rawEmployees = data?.employees || [];
-    const departmentOptions = useMemo(() => Array.from(new Set([...DEFAULT_DEPARTMENTS, ...rawEmployees.map((e) => e.employment?.department).filter(Boolean)])).sort(), [rawEmployees]);
+    const departmentOptions = useMemo(() => Array.from(new Set([...DEPARTMENTS, ...rawEmployees.map((e) => e.employment?.department).filter(Boolean)])).sort(), [rawEmployees]);
     const employees = useMemo(() => rawEmployees.filter((e) => {
         if (empTypeFilter !== "ALL" && e.employment?.employmentType !== empTypeFilter)
             return false;

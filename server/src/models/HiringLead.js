@@ -94,6 +94,16 @@ const HiringLeadSchema = new mongoose_1.Schema({
     },
     offerSentAt: { type: Date, default: null },
     offerError: { type: String, default: "" },
+    aptitudeTest: {
+        token: { type: String, default: "" },
+        linkSentAt: { type: Date, default: null },
+        questionIds: { type: [String], default: [] },
+        answers: { type: [Number], default: [] },
+        score: { type: Number, default: null },
+        total: { type: Number, default: 10 },
+        passed: { type: Boolean, default: null },
+        submittedAt: { type: Date, default: null },
+    },
     remarks: { type: String, default: "", trim: true, maxlength: 1000 },
     createdBy: { type: mongoose_1.Schema.Types.ObjectId, ref: "User", default: null },
     updatedBy: { type: mongoose_1.Schema.Types.ObjectId, ref: "User", default: null },
@@ -104,6 +114,7 @@ HiringLeadSchema.index({ deletedAt: 1, createdAt: -1 });
 HiringLeadSchema.index({ deletedAt: 1, callStatus: 1, finalStatus: 1 });
 HiringLeadSchema.index({ deletedAt: 1, "callLogs.date": 1 });
 HiringLeadSchema.index({ introToken: 1 }, { sparse: true });
+HiringLeadSchema.index({ "aptitudeTest.token": 1 }, { sparse: true });
 HiringLeadSchema.index({ deletedAt: 1, pipelineStage: 1, updatedAt: -1 });
 
 exports.HiringLead = mongoose_1.default.models.HiringLead ||

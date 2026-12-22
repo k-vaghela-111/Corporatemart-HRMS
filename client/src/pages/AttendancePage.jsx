@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckSquare, FileSpreadsheet, Lock, Search, Unlock, Upload, RotateCcw } from "lucide-react";
 import { BrandedLoader, Button, Card, ConfirmModal, Input, Label, Modal, Select } from "../components/ui/primitives";
 import { useToast } from "../components/providers";
-import { getCurrentMonth, getDaysInMonth, getTodayDate } from "../lib/utils";
+import { DEPARTMENTS, getCurrentMonth, getDaysInMonth, getTodayDate } from "../lib/utils";
 import { exportToExcel } from "../lib/export-excel";
 const STATUS_OPTIONS = [
     "PRESENT",
@@ -78,7 +78,7 @@ export default function AttendancePage() {
         }
         return m;
     }, [records, tab]);
-    const attDepartments = useMemo(() => Array.from(new Set(employees.map((e) => e.employment?.department).filter(Boolean))), [employees]);
+    const attDepartments = useMemo(() => Array.from(new Set([...DEPARTMENTS, ...employees.map((e) => e.employment?.department).filter(Boolean)])).sort(), [employees]);
     const filteredEmployees = useMemo(() => employees.filter((emp) => {
         if (deptFilter !== "ALL" && emp.employment?.department !== deptFilter)
             return false;

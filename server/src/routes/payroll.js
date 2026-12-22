@@ -23,6 +23,7 @@ const notify_1 = require("../lib/notify");
 const cache_1 = require("../lib/cache");
 const sunday_attendance_1 = require("../lib/sunday-attendance");
 const route_utils_1 = require("../lib/route-utils");
+const email_template_1 = require("../lib/email-template");
 exports.payrollRouter = (0, express_1.Router)();
 exports.accountsRouter = (0, express_1.Router)();
 exports.slipsRouter = (0, express_1.Router)();
@@ -820,8 +821,25 @@ exports.slipsRouter.post("/:itemId/send", (0, auth_1.requireRole)(["ADMIN", "HR"
         const pdfBuffer = await buildAndSaveSlipForItem(item, emp, settings, companyLogoBuffer);
         const mailRes = await mail_1.mailService.send({
             to: item.employeeEmail,
-            subject: `Salary Slip for ${item.month} - ${settings?.companyName || "CorporateMart"}`,
-            html: `<p>Dear <strong>${item.employeeName}</strong>,</p><p>Your salary for <strong>${item.month}</strong> has been paid and processed by CorporateMart.</p><p><strong>Net Salary Paid:</strong> ${(0, utils_1.formatINR)(item.netPayPaise)}<br/><strong>Payment Mode:</strong> ${item.paymentMode || "BANK_TRANSFER"}<br/><strong>Payment Date:</strong> ${item.paymentDate || "-"}<br/><strong>UTR / Transaction Ref:</strong> ${item.utrReference || "-"}</p><p>Please find your official PDF salary slip attached to this email.</p>`,
+            subject: `Salary Slip for ${item.month} · ${settings?.companyName || "corporate-mart"}`,
+            html: (0, email_template_1.buildBrandedEmail)({
+                companyName: settings?.companyName || "corporate-mart",
+                companyAddress: settings?.companyAddress || undefined,
+                title: "Monthly Salary Slip",
+                subtitle: `Pay Period: ${item.month}`,
+                greeting: `Dear <strong>${(0, email_template_1.escHtml)(item.employeeName)}</strong>,`,
+                intro: `Your salary for <strong>${(0, email_template_1.escHtml)(item.month)}</strong> has been processed and disbursed. Please find your official PDF Salary Slip attached to this email.`,
+                details: [
+                    { label: "Employee ID", value: item.employeeCode },
+                    { label: "Net Salary Paid", value: (0, utils_1.formatINR)(item.netPayPaise) },
+                    { label: "Payment Mode", value: item.paymentMode || "BANK_TRANSFER" },
+                    { label: "Payment Date", value: item.paymentDate || "-" },
+                    { label: "UTR / Transaction Ref", value: item.utrReference || "-" },
+                ],
+                bodyHtml: `<p style="margin:0;">You can also view and download all your monthly payslips anytime from the Employee Self-Service Portal.</p>`,
+                signOff: "Payroll & Accounts Team",
+                footerNote: "This is a confidential payroll communication. Please contact HR/Accounts if you notice any discrepancy.",
+            }),
             attachments: [
                 {
                     filename: `Payslip-${item.employeeCode}-${item.month}.pdf`,
@@ -923,8 +941,25 @@ exports.slipsRouter.post("/send-batch", (0, auth_1.requireRole)(["ADMIN", "HR"])
                 const pdfBuffer = await buildAndSaveSlipForItem(item, emp, settings, companyLogoBuffer);
                 await mail_1.mailService.send({
                     to: item.employeeEmail,
-                    subject: `Salary Slip for ${item.month} - ${settings?.companyName || "CorporateMart"}`,
-                    html: `<p>Dear <strong>${item.employeeName}</strong>,</p><p>Your salary for <strong>${item.month}</strong> has been paid and processed by CorporateMart.</p><p><strong>Net Salary Paid:</strong> ${(0, utils_1.formatINR)(item.netPayPaise)}<br/><strong>Payment Mode:</strong> ${item.paymentMode || "BANK_TRANSFER"}<br/><strong>Payment Date:</strong> ${item.paymentDate || "-"}<br/><strong>UTR / Transaction Ref:</strong> ${item.utrReference || "-"}</p><p>Please find your official PDF salary slip attached to this email.</p>`,
+                    subject: `Salary Slip for ${item.month} · ${settings?.companyName || "corporate-mart"}`,
+                    html: (0, email_template_1.buildBrandedEmail)({
+                        companyName: settings?.companyName || "corporate-mart",
+                        companyAddress: settings?.companyAddress || undefined,
+                        title: "Monthly Salary Slip",
+                        subtitle: `Pay Period: ${item.month}`,
+                        greeting: `Dear <strong>${(0, email_template_1.escHtml)(item.employeeName)}</strong>,`,
+                        intro: `Your salary for <strong>${(0, email_template_1.escHtml)(item.month)}</strong> has been processed and disbursed. Please find your official PDF Salary Slip attached to this email.`,
+                        details: [
+                            { label: "Employee ID", value: item.employeeCode },
+                            { label: "Net Salary Paid", value: (0, utils_1.formatINR)(item.netPayPaise) },
+                            { label: "Payment Mode", value: item.paymentMode || "BANK_TRANSFER" },
+                            { label: "Payment Date", value: item.paymentDate || "-" },
+                            { label: "UTR / Transaction Ref", value: item.utrReference || "-" },
+                        ],
+                        bodyHtml: `<p style="margin:0;">You can also view and download all your monthly payslips anytime from the Employee Self-Service Portal.</p>`,
+                        signOff: "Payroll & Accounts Team",
+                        footerNote: "This is a confidential payroll communication. Please contact HR/Accounts if you notice any discrepancy.",
+                    }),
                     attachments: [
                         {
                             filename: `Payslip-${item.employeeCode}-${item.month}.pdf`,

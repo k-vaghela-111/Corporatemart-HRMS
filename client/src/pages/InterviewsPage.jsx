@@ -1,6 +1,6 @@
 import React, { useDeferredValue, useMemo, useState } from "react";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CalendarClock, CheckCircle2, Mail, Play, RotateCcw, Search, Send, UserCheck, Video, XCircle } from "lucide-react";
+import { CalendarClock, CheckCircle2, ClipboardCheck, Mail, Play, RotateCcw, Search, Send, UserCheck, Video, XCircle } from "lucide-react";
 import { BrandedLoader, Button, Card, Input, Label, Modal, Select, StatusBadge, Textarea } from "../components/ui/primitives";
 import { useToast } from "../components/providers";
 import { getTodayDate } from "../lib/utils";
@@ -47,11 +47,42 @@ export default function InterviewsPage() {
     const [interviewDate, setInterviewDate] = useState("");
     const [interviewTime, setInterviewTime] = useState("");
     const [note, setNote] = useState("");
+    const [autoSendAptitude, setAutoSendAptitude] = useState(true);
     const [saving, setSaving] = useState(false);
 
     const [joiningLead, setJoiningLead] = useState(null);
     const [joiningDate, setJoiningDate] = useState("");
     const [sendingOffer, setSendingOffer] = useState(false);
+    const [sendingAptitudeId, setSendingAptitudeId] = useState("");
+
+    async function sendAptitudeLink(lead) {
+        setSendingAptitudeId(lead._id);
+        try {
+            const res = await fetch(`/api/leads/${lead._id}/send-aptitude-link`, {
+                method: "POST",
+                credentials: "include",
+            });
+            const d = await res.json().catch(() => ({}));
+            if (!res.ok) {
+                toast(d.error || "Failed to send aptitude exam link", "error");
+                return;
+            }
+            try {
+                if (d.aptitudeUrl)
+                    await navigator.clipboard.writeText(d.aptitudeUrl);
+            }
+            catch {
+                // Clipboard optional
+            }
+            toast(d.emailSent
+                ? `Aptitude exam link emailed to ${lead.email} & copied!`
+                : `Aptitude exam link copied! Share with ${lead.name}`, "success");
+            qc.invalidateQueries({ queryKey: ["interviews-pipeline"] });
+        }
+        finally {
+            setSendingAptitudeId("");
+        }
+    }
 
     const { data: meData } = useQuery({
         queryKey: ["auth-me"],
@@ -72,6 +103,7 @@ export default function InterviewsPage() {
         setActionTarget({ lead, stage, decision });
         setInterviewDate(lead.interviewDate || "");
         setInterviewTime(lead.interviewTime || "");
+        setAutoSendAptitude(Boolean(lead.email));
         setNote("");
     }
 
@@ -81,6 +113,7 @@ export default function InterviewsPage() {
             return;
         setSaving(true);
         try {
+            const sendAptitude = actionTarget.stage === "SCREENING" && actionTarget.decision === "SELECTED" && autoSendAptitude;
             const res = await fetch(`/api/leads/${actionTarget.lead._id}/interview`, {
                 method: "PATCH",
                 credentials: "include",
@@ -90,6 +123,7 @@ export default function InterviewsPage() {
                     decision: actionTarget.decision,
                     interviewDate: actionTarget.stage === "SCREENING" && actionTarget.decision === "SELECTED" ? interviewDate : undefined,
                     interviewTime: actionTarget.stage === "SCREENING" && actionTarget.decision === "SELECTED" ? interviewTime : undefined,
+                    sendAptitudeLink: sendAptitude,
                     note,
                 }),
             });
@@ -98,9 +132,22 @@ export default function InterviewsPage() {
                 toast(d.error || "Failed to update interview round", "error");
                 return;
             }
-            toast(actionTarget.decision === "REJECTED"
-                ? `${actionTarget.lead.name} marked Rejected`
-                : `${actionTarget.lead.name} selected for next stage!`, actionTarget.decision === "REJECTED" ? "info" : "success");
+            if (sendAptitude && d.aptitudeUrl) {
+                try {
+                    await navigator.clipboard.writeText(d.aptitudeUrl);
+                }
+                catch {
+                    // Clipboard optional
+                }
+                toast(d.aptitudeEmailSent
+                    ? `${actionTarget.lead.name} cleared Screening & Aptitude Test link emailed!`
+                    : `${actionTarget.lead.name} cleared Screening & Aptitude link copied!`, "success");
+            }
+            else {
+                toast(actionTarget.decision === "REJECTED"
+                    ? `${actionTarget.lead.name} marked Rejected`
+                    : `${actionTarget.lead.name} selected for next stage!`, actionTarget.decision === "REJECTED" ? "info" : "success");
+            }
             setActionTarget(null);
             qc.invalidateQueries({ queryKey: ["interviews-pipeline"] });
             qc.invalidateQueries({ queryKey: ["hiring-leads"] });
@@ -175,6 +222,7 @@ export default function InterviewsPage() {
             { label: "Screening Selected", value: src ? src.filter((l) => l.rounds?.screening?.status === "SELECTED").length : (funnel.screeningSelected ?? 0), color: "text-indigo-600" },
             { label: "Aptitude Cleared", value: src ? src.filter((l) => l.rounds?.aptitude?.status === "SELECTED").length : (funnel.aptitudeSelected ?? 0), color: "text-violet-600" },
             { label: "HR Cleared", value: src ? src.filter((l) => l.rounds?.hrRound?.status === "SELECTED").length : (funnel.hrSelected ?? 0), color: "text-amber-600" },
+            { label: "Manager Cleared", value: src ? src.filter((l) => l.rounds?.managerRound?.status === "SELECTED").length : (funnel.managerSelected ?? 0), color: "text-cyan-600" },
             { label: "Final Selected", value: src ? src.filter((l) => l.pipelineStage === "SELECTED" || l.rounds?.finalRound?.status === "SELECTED").length : (funnel.finalSelected ?? 0), color: "text-emerald-600" },
         ];
     }, [funnel, dayFilter, filteredLeads]);
@@ -194,7 +242,7 @@ export default function InterviewsPage() {
           </div>
         </div>
 
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3">
           {statsCards.map((s) => (
             <Card key={s.label} className="p-4">
               <p className="text-xs font-semibold text-slate-500">{s.label}</p>
@@ -262,8 +310,15 @@ export default function InterviewsPage() {
                             </span>
                           )}
                         </div>
-                        <p className="text-xs text-slate-500">
-                          {lead.phone} {lead.email ? `· ${lead.email}` : ""} {lead.interviewDate ? `· Interview: ${lead.interviewDate} ${lead.interviewTime || ""}` : ""}
+                        <p className="text-xs text-slate-500 flex flex-wrap items-center gap-x-2 gap-y-1">
+                          <span>{lead.phone} {lead.email ? `· ${lead.email}` : ""} {lead.interviewDate ? `· Interview: ${lead.interviewDate} ${lead.interviewTime || ""}` : ""}</span>
+                          {lead.aptitudeTest?.submittedAt && (
+                            <span className={`px-2 py-0.5 rounded-md font-semibold text-[11px] ${lead.aptitudeTest.passed
+                                ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300"
+                                : "bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300"}`}>
+                              Aptitude Exam: {lead.aptitudeTest.score}/{lead.aptitudeTest.total || 10} ({lead.aptitudeTest.passed ? "Pass" : "Fail"})
+                            </span>
+                          )}
                         </p>
                       </div>
 
@@ -271,6 +326,22 @@ export default function InterviewsPage() {
                         {lead.introVideoUrl && (
                           <Button type="button" size="sm" variant="outline" onClick={() => setVideoLead(lead)}>
                             <Play className="w-3.5 h-3.5 text-sky-600"/> Watch Intro Video
+                          </Button>
+                        )}
+                        {!isAdmin && lead.pipelineStage === "APTITUDE" && !lead.aptitudeTest?.submittedAt && (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            loading={sendingAptitudeId === lead._id}
+                            onClick={() => sendAptitudeLink(lead)}
+                          >
+                            <ClipboardCheck className="w-3.5 h-3.5 text-violet-600"/>
+                            {sendingAptitudeId === lead._id
+                              ? "Sending..."
+                              : lead.aptitudeTest?.linkSentAt
+                              ? "Resend Aptitude Link"
+                              : "Send Aptitude Link"}
                           </Button>
                         )}
                         {!isAdmin && currentRound && (
@@ -358,15 +429,26 @@ export default function InterviewsPage() {
           {actionTarget && (
             <form onSubmit={submitDecision} className="space-y-4">
               {actionTarget.stage === "SCREENING" && actionTarget.decision === "SELECTED" && (
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <Label required>Interview Date</Label>
-                    <Input type="date" value={interviewDate} onChange={(e) => setInterviewDate(e.target.value)} required/>
+                <div className="space-y-3">
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <Label required>Interview Date</Label>
+                      <Input type="date" value={interviewDate} onChange={(e) => setInterviewDate(e.target.value)} required/>
+                    </div>
+                    <div>
+                      <Label>Interview Time</Label>
+                      <Input type="time" value={interviewTime} onChange={(e) => setInterviewTime(e.target.value)}/>
+                    </div>
                   </div>
-                  <div>
-                    <Label>Interview Time</Label>
-                    <Input type="time" value={interviewTime} onChange={(e) => setInterviewTime(e.target.value)}/>
-                  </div>
+                  <label className="flex items-center gap-2.5 p-3 rounded-xl border border-violet-200 dark:border-violet-800/60 bg-violet-50/70 dark:bg-violet-950/30 text-xs font-semibold text-violet-900 dark:text-violet-200 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={autoSendAptitude}
+                      onChange={(e) => setAutoSendAptitude(e.target.checked)}
+                      className="accent-violet-600 w-4 h-4 rounded"
+                    />
+                    <span>Automatically email Round 1 Aptitude MCQ Test link (10 random questions) to candidate</span>
+                  </label>
                 </div>
               )}
               <div>

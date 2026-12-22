@@ -4,7 +4,7 @@ import { CalendarClock, Download, FileSpreadsheet, FileText, Mail, PhoneCall, Pl
 import { BrandedLoader, Button, Card, ConfirmModal, Input, Label, Modal, Select, StatusBadge, Textarea } from "../components/ui/primitives";
 import { useToast } from "../components/providers";
 import { exportToExcel } from "../lib/export-excel";
-import { getTodayDate } from "../lib/utils";
+import { getTodayDate, JOB_ROLES } from "../lib/utils";
 
 const CALL_STATUS_OPTIONS = [
     { value: "PENDING", label: "Pending Call" },
@@ -19,10 +19,7 @@ const CALL_STATUS_OPTIONS = [
 
 const ROLE_OPTIONS = [
     { value: "", label: "-- Select Role --" },
-    { value: "BDM", label: "BDM" },
-    { value: "CDM", label: "CDM" },
-    { value: "OPERATION", label: "Operation" },
-    { value: "BDE", label: "BDE" },
+    ...JOB_ROLES,
 ];
 
 const FINAL_STATUS_OPTIONS = [

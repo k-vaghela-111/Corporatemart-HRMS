@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, CheckCircle2, Eye, XCircle, AlertTriangle, FileText, ExternalLink, User, ShieldCheck, GraduationCap, HeartPulse, Landmark, } from "lucide-react";
 import { BrandedLoader, Button, Card, Input, Label, Modal, Select, StatusBadge, Textarea, } from "../components/ui/primitives";
 import { useToast } from "../components/providers";
+import { DEPARTMENTS, JOB_ROLES } from "../lib/utils";
 export default function OnboardingDetailPage() {
     const { id } = useParams();
     const navigate = useNavigate();
@@ -14,7 +15,7 @@ export default function OnboardingDetailPage() {
     const [actionModal, setActionModal] = useState(null);
     const [remarks, setRemarks] = useState("");
     const [submitting, setSubmitting] = useState(false);
-    const [department, setDepartment] = useState("Engineering");
+    const [department, setDepartment] = useState("BDE");
     const [designation, setDesignation] = useState("Software Engineer");
     const [dateOfJoining, setDateOfJoining] = useState(new Date().toISOString().slice(0, 10));
     const [employmentType, setEmploymentType] = useState("FULL_TIME");
@@ -427,16 +428,15 @@ export default function OnboardingDetailPage() {
             <div>
               <Label required>Department</Label>
               <Select value={department} onChange={(e) => setDepartment(e.target.value)} className="h-9">
-                <option value="Engineering">Engineering</option>
-                <option value="Sales">Sales</option>
-                <option value="Operations">Operations</option>
-                <option value="HR">HR</option>
-                <option value="Finance">Finance</option>
+                {DEPARTMENTS.map((d) => (<option key={d} value={d}>{d}</option>))}
               </Select>
             </div>
             <div>
               <Label required>Designation</Label>
-              <Input value={designation} onChange={(e) => setDesignation(e.target.value)} className="h-9" required/>
+              <Input list="job-roles-list" value={designation} onChange={(e) => setDesignation(e.target.value)} className="h-9" placeholder="Select or type role..." required/>
+              <datalist id="job-roles-list">
+                {JOB_ROLES.map((r) => (<option key={r.value} value={r.label}/>))}
+              </datalist>
             </div>
             <div>
               <Label required>Date of Joining</Label>

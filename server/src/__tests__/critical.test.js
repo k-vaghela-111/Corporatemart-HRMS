@@ -14,6 +14,7 @@ const { validateFileMagicBytes, validateFileMeta, storageService } = require("..
 const { signAuthToken, verifyAuthToken } = require("../lib/auth.js");
 const { approveOnboardingSchema, loginSchema } = require("../lib/validators.js");
 const { addDaysToDateStr } = require("../lib/onboarding-welcome.js");
+const { getDepartmentBank, pickRandom10QuestionIds, getPublicQuestionsByIds, gradeAptitudeAnswers } = require("../lib/aptitude-bank.js");
 
 describe("Payroll calculation engine", () => {
     const baseInput = {
@@ -177,5 +178,24 @@ describe("Security helpers & input sanitization", () => {
         await expect(storageService.deleteFile("")).resolves.toBeUndefined();
         await expect(storageService.deleteFile("../secret.txt")).resolves.toBeUndefined();
         await expect(storageService.deleteFile("/etc/passwd")).resolves.toBeUndefined();
+    });
+
+    it("provides 30 questions per department, draws 10 unique random questions, and grades >= 6/10 pass", () => {
+        for (const dept of ["BDE", "Ops Executive", "Financial Analyst", "Lawyer", "Developer", "Designer"]) {
+            expect(getDepartmentBank(dept)).toHaveLength(30);
+        }
+        const ids = pickRandom10QuestionIds("Developer");
+        expect(ids).toHaveLength(10);
+        expect(new Set(ids).size).toBe(10);
+        const pub = getPublicQuestionsByIds(ids);
+        expect(pub).toHaveLength(10);
+        expect(pub[0].correctIndex).toBeUndefined();
+        const bank = getDepartmentBank("Developer");
+        const correctAnswers = ids.map((id) => bank.find((q) => q.id === id).correctIndex);
+        expect(gradeAptitudeAnswers(ids, correctAnswers)).toEqual({ score: 10, total: 10, passed: true });
+        const sixCorrect = correctAnswers.map((ans, idx) => (idx < 6 ? ans : (ans + 1) % 4));
+        expect(gradeAptitudeAnswers(ids, sixCorrect)).toEqual({ score: 6, total: 10, passed: true });
+        const fiveCorrect = correctAnswers.map((ans, idx) => (idx < 5 ? ans : (ans + 1) % 4));
+        expect(gradeAptitudeAnswers(ids, fiveCorrect)).toEqual({ score: 5, total: 10, passed: false });
     });
 });

@@ -28,6 +28,7 @@ const LeadsPage = lazy(() => import("./pages/LeadsPage"));
 const InterviewsPage = lazy(() => import("./pages/InterviewsPage"));
 const AdminCallsPage = lazy(() => import("./pages/AdminCallsPage"));
 const IntroVideoPage = lazy(() => import("./pages/IntroVideoPage"));
+const AptitudeExamPage = lazy(() => import("./pages/AptitudeExamPage"));
 const LeaveRequestsPage = lazy(() => import("./pages/LeaveRequestsPage"));
 const HolidaysPage = lazy(() => import("./pages/HolidaysPage"));
 const ProfilePage = lazy(() => import("./pages/ProfilePage"));
@@ -112,6 +113,8 @@ export default function App() {
             <Route path="/join/*" element={<JoinPage />}/>
             <Route path="/intro/:token" element={<IntroVideoPage />}/>
             <Route path="/intro/:token/*" element={<IntroVideoPage />}/>
+            <Route path="/aptitude/:token" element={<AptitudeExamPage />}/>
+            <Route path="/aptitude/:token/*" element={<AptitudeExamPage />}/>
 
             <Route element={<ProtectedRoute>
                   <DashboardShell />

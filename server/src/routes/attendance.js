@@ -21,6 +21,7 @@ const birthday_wishes_1 = require("../lib/birthday-wishes");
 const onboarding_welcome_1 = require("../lib/onboarding-welcome");
 const storage_1 = require("../lib/storage");
 const route_utils_1 = require("../lib/route-utils");
+const email_template_1 = require("../lib/email-template");
 async function getLockedEmployeeSet(month) {
     const nonDraftRuns = await PayrollRun_1.PayrollRun.find({
         month,
@@ -773,8 +774,20 @@ exports.leavesRouter.patch("/:id", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0,
             (0, route_utils_1.waitUntilBackground)(
                 mail_1.mailService.send({
                     to: targetEmp.personal.email,
-                    subject: `Leave Request Rejected: ${leave.fromDate} to ${leave.toDate}`,
-                    html: `<p>Dear <strong>${empName}</strong>,</p><p>Your <strong>${leave.leaveType}</strong> leave request (${leave.fromDate} to ${leave.toDate}, ${leave.days} day(s)) was <strong>REJECTED</strong> by ${req.user.role}.</p>${leave.remarks ? `<p><strong>Remarks:</strong> ${leave.remarks}</p>` : ""}`,
+                    subject: `Leave Request Update: ${leave.fromDate} to ${leave.toDate}`,
+                    html: (0, email_template_1.buildBrandedEmail)({
+                        title: "Leave Request Declined",
+                        subtitle: `${leave.fromDate} to ${leave.toDate}`,
+                        greeting: `Dear <strong>${(0, email_template_1.escHtml)(empName)}</strong>,`,
+                        intro: `Your recent leave request has been reviewed and was <strong>not approved</strong> by ${(0, email_template_1.escHtml)(req.user.role)}.`,
+                        details: [
+                            { label: "Leave Type", value: leave.leaveType },
+                            { label: "Dates", value: leave.fromDate === leave.toDate ? leave.fromDate : `${leave.fromDate} to ${leave.toDate}` },
+                            { label: "Duration", value: `${leave.days} day(s)` },
+                            ...(leave.remarks ? [{ label: "Reviewer Remarks", value: leave.remarks }] : []),
+                        ],
+                        bodyHtml: `<p style="margin:0;">Please reach out to HR if you have any questions or wish to submit a revised request.</p>`,
+                    }),
                 })
             );
         }
@@ -857,11 +870,23 @@ exports.leavesRouter.patch("/:id", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0,
         details: { employeeName: empName, markAs: attStatus, fromDate: leave.fromDate, toDate: leave.toDate },
     });
     if (targetEmp?.personal?.email) {
+        const markLabel = attStatus === "PAID_LEAVE" ? "Paid Leave (No Salary Deduction)" : attStatus === "HALF_DAY" ? "Half Day" : "Leave (Unpaid)";
         (0, route_utils_1.waitUntilBackground)(
             mail_1.mailService.send({
                 to: targetEmp.personal.email,
                 subject: `Leave Request Approved: ${leave.fromDate} to ${leave.toDate}`,
-                html: `<p>Dear <strong>${empName}</strong>,</p><p>Your <strong>${leave.leaveType}</strong> leave request (${leave.fromDate} to ${leave.toDate}, ${leave.days} day(s)) has been <strong>APPROVED</strong> by HR and marked as <strong>${attStatus === "PAID_LEAVE" ? "Paid Leave" : attStatus === "HALF_DAY" ? "Half Day" : "Leave (Unpaid)"}</strong>.</p>`,
+                html: (0, email_template_1.buildBrandedEmail)({
+                    title: "Leave Request Approved",
+                    subtitle: `${leave.fromDate} to ${leave.toDate}`,
+                    greeting: `Dear <strong>${(0, email_template_1.escHtml)(empName)}</strong>,`,
+                    intro: `Your leave request has been <strong>approved</strong> by HR and updated in your attendance record.`,
+                    details: [
+                        { label: "Leave Type", value: leave.leaveType },
+                        { label: "Dates", value: leave.fromDate === leave.toDate ? leave.fromDate : `${leave.fromDate} to ${leave.toDate}` },
+                        { label: "Duration", value: `${leave.days} day(s)` },
+                        { label: "Attendance Mark", value: markLabel },
+                    ],
+                }),
             })
         );
     }

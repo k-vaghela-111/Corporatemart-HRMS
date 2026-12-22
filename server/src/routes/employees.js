@@ -19,6 +19,7 @@ const audit_1 = require("../lib/audit");
 const mail_1 = require("../lib/mail");
 const cache_1 = require("../lib/cache");
 const route_utils_1 = require("../lib/route-utils");
+const email_template_1 = require("../lib/email-template");
 const router = (0, express_1.Router)();
 const updateEmployeeSchema = zod_1.z.object({
     employment: zod_1.z.object({
@@ -234,7 +235,22 @@ router.post("/:id/portal-login", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, r
     await mail_1.mailService.send({
         to: loginEmail,
         subject: `${companyName} Employee Portal Login Credentials (${emp.employeeCode})`,
-        html: `<p>Dear <strong>${emp.personal.fullName}</strong>,</p><p>Your ${companyName} Employee Self-Service Portal login has been issued/reset for team <strong>${emp.employment.department}</strong> (${emp.employment.designation}).</p><p><strong>Portal URL:</strong> <a href="${portalUrl}">${portalUrl}</a><br/><strong>Email:</strong> ${loginEmail}<br/><strong>Password:</strong> <code>${tempPassword}</code></p><p>Please sign in and you can change your password anytime from your Profile.</p>`,
+        html: (0, email_template_1.buildBrandedEmail)({
+            companyName,
+            companyAddress: settingsDoc?.companyAddress || undefined,
+            title: "Employee Self-Service Portal Access",
+            subtitle: `Employee ID: ${emp.employeeCode}`,
+            greeting: `Dear <strong>${(0, email_template_1.escHtml)(emp.personal.fullName)}</strong>,`,
+            intro: `Your <strong>${(0, email_template_1.escHtml)(companyName)}</strong> Employee Self-Service Portal account has been activated for <strong>${(0, email_template_1.escHtml)(emp.employment.department)}</strong> (${(0, email_template_1.escHtml)(emp.employment.designation)}).`,
+            details: [
+                { label: "Employee ID", value: emp.employeeCode },
+                { label: "Login Email", value: loginEmail },
+                { label: "Password", value: `<code>${(0, email_template_1.escHtml)(tempPassword)}</code>`, rawHtml: true },
+            ],
+            bodyHtml: `<p style="margin:0;">For your security, please sign in using the button below and update your password anytime from your Profile page.</p>`,
+            ctaLabel: "Sign In to Employee Portal",
+            ctaUrl: portalUrl,
+        }),
     });
     await (0, audit_1.recordAuditLog)({
         actor: req.user,

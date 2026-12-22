@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Calculator, Send, Edit, AlertTriangle, CheckCircle2, Mail, Download, ExternalLink, FileSpreadsheet, Search, RotateCcw, Eye } from "lucide-react";
 import { BrandedLoader, Button, Card, ConfirmModal, Input, Label, Modal, Select, StatusBadge, } from "../components/ui/primitives";
 import { useToast } from "../components/providers";
-import { formatINR, getCurrentMonth } from "../lib/utils";
+import { DEPARTMENTS, formatINR, getCurrentMonth } from "../lib/utils";
 import { exportToExcel } from "../lib/export-excel";
 export default function PayrollPage() {
     const qc = useQueryClient();
@@ -61,7 +61,7 @@ export default function PayrollPage() {
         setPayFilter("ALL");
         setSlipFilter("ALL");
     }
-    const departments = Array.from(new Set(items.map((i) => i.department).filter(Boolean))).sort();
+    const departments = Array.from(new Set([...DEPARTMENTS, ...items.map((i) => i.department).filter(Boolean)])).sort();
     const toRs = (p) => Number(((Number(p) || 0) / 100).toFixed(2));
     function exportPayrollExcel() {
         exportToExcel(`payroll-${month}.xlsx`, `Payroll ${month}`, [

@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle, Download, ExternalLink, FileText, RotateCcw, Send, FileSpreadsheet, Eye, Search, } from "lucide-react";
 import { BrandedLoader, Button, Card, ConfirmModal, Input, Label, Modal, Select, StatusBadge, Textarea, } from "../components/ui/primitives";
 import { useToast } from "../components/providers";
-import { formatINR, getTodayDate } from "../lib/utils";
+import { DEPARTMENTS, formatINR, getTodayDate } from "../lib/utils";
 import { exportToExcel } from "../lib/export-excel";
 export default function AccountsPage() {
     const qc = useQueryClient();
@@ -47,7 +47,7 @@ export default function AccountsPage() {
     const hasPaidItems = items.some((i) => i.paymentStatus === "PAID");
     const unsentPaidItems = items.filter((i) => i.paymentStatus === "PAID" && !i.sentBackToHr);
     const unpaidItems = items.filter((i) => i.paymentStatus === "UNPAID");
-    const departments = Array.from(new Set(items.map((i) => i.department).filter(Boolean))).sort();
+    const departments = Array.from(new Set([...DEPARTMENTS, ...items.map((i) => i.department).filter(Boolean)])).sort();
     const filteredItems = items.filter((item) => {
         if (department !== "ALL" && item.department !== department)
             return false;

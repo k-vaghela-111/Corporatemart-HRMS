@@ -23,6 +23,7 @@ const notify_1 = require("../lib/notify");
 const storage_1 = require("../lib/storage");
 const audit_1 = require("../lib/audit");
 const cache_1 = require("../lib/cache");
+const email_template_1 = require("../lib/email-template");
 const onboarding_welcome_1 = require("../lib/onboarding-welcome");
 const route_utils_1 = require("../lib/route-utils");
 const router = (0, express_1.Router)();
@@ -261,8 +262,21 @@ router.post("/submit", async (req, res) => {
         (0, route_utils_1.waitUntilBackground)(
             mail_1.mailService.send({
                 to: emailLower,
-                subject: `Onboarding Form Received - Ref ${referenceNo}`,
-                html: `<p>Dear ${data.personal.fullName},</p><p>Thank you for submitting your onboarding details to <strong>${settings?.companyName || "our company"}</strong>.</p><p>Your Reference Number is: <strong>${referenceNo}</strong></p><p>Our HR team will review your submission shortly.</p>`,
+                subject: `Onboarding Form Received · Ref ${referenceNo}`,
+                html: (0, email_template_1.buildBrandedEmail)({
+                    companyName: settings?.companyName || "corporate-mart",
+                    companyAddress: settings?.companyAddress || undefined,
+                    title: "Onboarding Submission Received",
+                    subtitle: `Reference: ${referenceNo}`,
+                    greeting: `Dear <strong>${(0, email_template_1.escHtml)(data.personal.fullName)}</strong>,`,
+                    intro: `Thank you for submitting your digital onboarding form and KYC documents to <strong>${(0, email_template_1.escHtml)(settings?.companyName || "our company")}</strong>.`,
+                    details: [
+                        { label: "Reference Number", value: referenceNo },
+                        { label: "Applicant Name", value: data.personal.fullName },
+                        { label: "Status", value: "Pending HR Verification" },
+                    ],
+                    bodyHtml: `<p style="margin:0;">Our HR team is reviewing your details and will notify you once your employee profile is activated. Please keep your Reference Number safe for future reference.</p>`,
+                }),
             })
         );
         await Promise.all([
@@ -472,10 +486,23 @@ router.post("/:id/review", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route_u
             details: { referenceNo: sub.referenceNo, remarks },
         });
         if (action === "REQUEST_CORRECTION") {
+            const clientUrl = (process.env.CLIENT_URL || "http://localhost:5173").replace(/\/$/, "");
             await mail_1.mailService.send({
                 to: sub.personal.email,
-                subject: `Action Required: Onboarding Correction (${sub.referenceNo})`,
-                html: `<p>Dear ${sub.personal.fullName},</p><p>HR has requested corrections on your onboarding submission (<strong>${sub.referenceNo}</strong>):</p><blockquote>${remarks}</blockquote><p>Please reopen the onboarding link, choose <strong>Edit Correction</strong>, and enter your Reference Number and Phone Number to update your form.</p>`,
+                subject: `Action Required: Onboarding Correction · Ref ${sub.referenceNo}`,
+                html: (0, email_template_1.buildBrandedEmail)({
+                    title: "Onboarding Correction Requested",
+                    subtitle: `Reference: ${sub.referenceNo}`,
+                    greeting: `Dear <strong>${(0, email_template_1.escHtml)(sub.personal.fullName)}</strong>,`,
+                    intro: `Our HR team has reviewed your onboarding submission (<strong>${(0, email_template_1.escHtml)(sub.referenceNo)}</strong>) and requested the following update:`,
+                    details: [
+                        { label: "Reference Number", value: sub.referenceNo },
+                        { label: "HR Remarks", value: remarks },
+                    ],
+                    bodyHtml: `<p style="margin:0;">Please open the onboarding portal below, choose <strong>Edit Correction</strong>, and enter your Reference Number and Phone Number to update your form.</p>`,
+                    ctaLabel: "Update Onboarding Form",
+                    ctaUrl: `${clientUrl}/join`,
+                }),
             });
         }
         res.json({ status: sub.status });

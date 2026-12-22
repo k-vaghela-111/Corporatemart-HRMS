@@ -4,7 +4,7 @@ import { FileSpreadsheet, RotateCcw, Search, CalendarDays, CheckCircle2, XCircle
 import { BrandedLoader, Button, Card, Input, Select, StatusBadge } from "../components/ui/primitives";
 import { Pagination } from "../components/ui/pagination";
 import { MonthlyAttendanceGrid } from "../components/monthly-attendance-grid";
-import { getCurrentMonth, getTodayDate } from "../lib/utils";
+import { DEPARTMENTS, getCurrentMonth, getTodayDate } from "../lib/utils";
 import { exportToExcel } from "../lib/export-excel";
 
 export default function BdmAttendanceReportPage() {
@@ -65,7 +65,7 @@ export default function BdmAttendanceReportPage() {
     }, [allDailyLogs, rows, deferredSearch, isEmployee]);
     const empProfile = profileData?.employee;
 
-    const departments = useMemo(() => Array.from(new Set(allRows.map((r) => r.department).filter(Boolean))).sort(), [allRows]);
+    const departments = useMemo(() => Array.from(new Set([...DEPARTMENTS, ...allRows.map((r) => r.department).filter(Boolean)])).sort(), [allRows]);
 
     const filteredLogs = useMemo(() => dailyLogs.filter((l) => {
         if (dateFilter && l.date !== dateFilter)

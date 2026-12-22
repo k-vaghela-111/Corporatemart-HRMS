@@ -69,7 +69,7 @@ async function runSeed(reset = false) {
         $setOnInsert: {
             key: "default",
             companyName: "corporate-mart",
-            companyAddress: "42 Tech Park, Outer Ring Road, Bengaluru 560103",
+            companyAddress: "Office No. 405, Shivalik Abaise, Near Shivalik Square-01, Anand Nagar, Ahmedabad - 380051",
             companyEmail: "hr@corporate-mart.demo",
             companyPhone: "+91 80 4000 1234",
             weeklyOffDays: [0],

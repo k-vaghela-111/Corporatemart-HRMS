@@ -21,6 +21,7 @@ const storage_1 = require("../lib/storage");
 const cache_1 = require("../lib/cache");
 const crypto_2 = require("../lib/crypto");
 const birthday_wishes_1 = require("../lib/birthday-wishes");
+const email_template_1 = require("../lib/email-template");
 const router = (0, express_1.Router)();
 async function enrichUserBirthday(userPayload) {
     try {
@@ -435,8 +436,17 @@ router.post("/forgot-password", async (req, res) => {
         }
         await mail_1.mailService.send({
             to: user.email,
-            subject: "Password Reset Request - HR & Payroll System",
-            html: `<p>Hello ${user.name},</p><p>Click the link below to reset your password (valid for 30 minutes):</p><p><a href="${resetLink}">${resetLink}</a></p>`,
+            subject: "Password Reset Request · HR & Payroll Portal",
+            html: (0, email_template_1.buildBrandedEmail)({
+                title: "Password Reset Request",
+                subtitle: "Link Valid for 30 Minutes",
+                greeting: `Hello <strong>${(0, email_template_1.escHtml)(user.name)}</strong>,`,
+                intro: `We received a request to reset the password for your HR &amp; Payroll Portal account. Click the button below to choose a new password:`,
+                ctaLabel: "Reset Password",
+                ctaUrl: resetLink,
+                bodyHtml: `<p style="margin:0;font-size:13px;color:#475569;">If you did not request a password reset, you can safely ignore this email—your account remains secure.</p>`,
+                signOff: "IT & HR Support Team",
+            }),
         });
     }
     res.json({

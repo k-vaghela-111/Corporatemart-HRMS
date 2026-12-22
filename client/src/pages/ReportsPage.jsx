@@ -4,9 +4,8 @@ import { FileSpreadsheet, Search, RotateCcw } from "lucide-react";
 import { BrandedLoader, Button, Card, Input, Select, StatusBadge } from "../components/ui/primitives";
 import { Pagination } from "../components/ui/pagination";
 import { ATTENDANCE_SHORT_CODE, MonthlyAttendanceGrid } from "../components/monthly-attendance-grid";
-import { formatINR, getCurrentMonth, getDaysInMonth } from "../lib/utils";
+import { DEPARTMENTS, formatINR, getCurrentMonth, getDaysInMonth } from "../lib/utils";
 import { exportToExcel } from "../lib/export-excel";
-const DEFAULT_DEPARTMENTS = ["Engineering", "Sales", "Operations", "HR", "Finance"];
 
 export default function ReportsPage() {
     const [type, setType] = useState("payroll_register");
@@ -148,7 +147,7 @@ export default function ReportsPage() {
         ? filteredGridEmployees.length > 0
         : filteredRows.length > 0;
     const dynamicDepts = Array.from(new Set([
-        ...DEFAULT_DEPARTMENTS,
+        ...DEPARTMENTS,
         ...rawRows.map((r) => r.department).filter(Boolean),
         ...(gridEmpData?.employees || []).map((e) => e.employment?.department).filter(Boolean),
     ])).sort();

@@ -24,6 +24,8 @@ const notify_1 = require("../lib/notify");
 const rate_limit_1 = require("../lib/rate-limit");
 const utils_1 = require("../lib/utils");
 const route_utils_1 = require("../lib/route-utils");
+const aptitude_bank_1 = require("../lib/aptitude-bank");
+const email_template_1 = require("../lib/email-template");
 
 const router = (0, express_1.Router)();
 
@@ -47,6 +49,22 @@ const videoUpload = (0, multer_1.default)({
         }
     },
 });
+
+function getClientBaseUrl(req) {
+    if (process.env.CLIENT_URL && process.env.CLIENT_URL.trim()) {
+        return process.env.CLIENT_URL.trim().replace(/\/$/, "");
+    }
+    const origin = String(req.headers?.origin || "").trim();
+    if (origin && /^https?:\/\//i.test(origin)) {
+        return origin.replace(/\/$/, "");
+    }
+    const host = req.get?.("host");
+    if (host) {
+        const proto = req.headers?.["x-forwarded-proto"] || req.protocol || "https";
+        return `${String(proto).split(",")[0].trim()}://${host}`;
+    }
+    return "http://localhost:5173";
+}
 
 function normKey(k) {
     return String(k || "")
@@ -196,28 +214,24 @@ async function generateAndSendOfferForLead(lead, settings) {
         });
     }
 
-    const html = `
-      <div style="font-family:Segoe UI,Arial,sans-serif;max-width:620px;margin:0 auto;color:#0f172a;line-height:1.6;">
-        <div style="background:#0f172a;padding:24px;border-radius:14px 14px 0 0;text-align:center;">
-          ${emailLogoBuf ? `<img src="cid:corporatemart-logo" alt="${companyName}" style="height:34px;width:auto;margin-bottom:8px;" />` : `<h2 style="margin:0;color:#ffffff;">${companyName}</h2>`}
-          <p style="margin:4px 0 0 0;color:#93c5fd;font-size:12px;letter-spacing:0.12em;text-transform:uppercase;">Offer Letter &amp; Digital Onboarding</p>
-        </div>
-        <div style="background:#ffffff;border:1px solid #e2e8f0;border-top:none;padding:26px;border-radius:0 0 14px 14px;">
-          <p>Dear <strong>${lead.name}</strong>,</p>
-          <p>Congratulations! We are thrilled to welcome you to <strong>${companyName}</strong> as <strong>${roleLabel}</strong>.</p>
-          <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:15px;margin:16px 0;">
-            <p style="margin:4px 0;"><strong>Candidate Name:</strong> ${lead.name}</p>
-            <p style="margin:4px 0;"><strong>Selected Role:</strong> ${roleLabel}</p>
-            <p style="margin:4px 0;"><strong>Date of Joining:</strong> ${lead.dateOfJoining}</p>
-          </div>
-          <p>Your personalized <strong>Offer Letter PDF</strong> is attached to this email. To complete your joining formalities, please fill out our digital onboarding form using the button below:</p>
-          <div style="text-align:center;margin:22px 0;">
-            <a href="${onboardingUrl}" style="display:inline-block;background:#0284c7;color:#ffffff;text-decoration:none;font-weight:700;padding:12px 24px;border-radius:10px;font-size:14px;">Complete Onboarding Form</a>
-          </div>
-          <p style="font-size:12px;color:#64748b;">Or copy this link into your browser: <a href="${onboardingUrl}">${onboardingUrl}</a></p>
-          <p style="margin-top:18px;font-size:13px;color:#475569;">Warm regards,<br/><strong>Human Resources · ${companyName}</strong></p>
-        </div>
-      </div>`;
+    const html = (0, email_template_1.buildBrandedEmail)({
+        companyName,
+        companyAddress: settings?.companyAddress || undefined,
+        hasLogoCid: Boolean(emailLogoBuf),
+        title: "Offer Letter & Digital Onboarding",
+        subtitle: `${roleLabel} · Appointment Confirmation`,
+        greeting: `Dear <strong>${(0, email_template_1.escHtml)(lead.name)}</strong>,`,
+        intro: `Congratulations! Following our selection process, we are pleased to offer you the position of <strong>${(0, email_template_1.escHtml)(roleLabel)}</strong> at <strong>${(0, email_template_1.escHtml)(companyName)}</strong>.`,
+        details: [
+            { label: "Candidate Name", value: lead.name },
+            { label: "Selected Role / Designation", value: roleLabel },
+            { label: "Date of Joining", value: lead.dateOfJoining || "TBD" },
+            { label: "Reporting Location", value: settings?.companyAddress || "Ahmedabad Office" },
+        ],
+        bodyHtml: `<p style="margin:0 0 12px;">Your personalized <strong>Offer Letter PDF</strong> is attached to this email for your records. Before your joining date, please complete your digital onboarding and KYC verification (Photo, Aadhaar, PAN, and Bank details) using the button below.</p>`,
+        ctaLabel: "Complete Digital Onboarding Form",
+        ctaUrl: onboardingUrl,
+    });
 
     return mail_1.mailService.send({
         to: lead.email.trim(),
@@ -773,7 +787,7 @@ router.post("/:id/send-intro-link", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0
 
     const settings = await (0, cache_1.getCachedSettings)();
     const companyName = settings?.companyName || "CorporateMart";
-    const clientUrl = (process.env.CLIENT_URL || "http://localhost:5173").replace(/\/$/, "");
+    const clientUrl = getClientBaseUrl(req);
     const introUrl = `${clientUrl}/intro/${lead.introToken}`;
 
     let emailSent = false;
@@ -782,23 +796,18 @@ router.post("/:id/send-intro-link", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0
         try {
             await mail_1.mailService.send({
                 to: lead.email.trim(),
-                subject: `Self-Introduction Video Link · ${companyName}`,
-                html: `
-                  <div style="font-family:Segoe UI,Arial,sans-serif;max-width:600px;margin:0 auto;color:#0f172a;line-height:1.6;">
-                    <div style="background:#0f172a;color:#ffffff;padding:22px;border-radius:14px 14px 0 0;text-align:center;">
-                      <h2 style="margin:0;font-size:20px;">${companyName} · Candidate Screening</h2>
-                    </div>
-                    <div style="background:#ffffff;border:1px solid #e2e8f0;border-top:none;padding:24px;border-radius:0 0 14px 14px;">
-                      <p>Dear <strong>${lead.name}</strong>,</p>
-                      <p>Thank you for speaking with our HR team${lead.interestedRole ? ` regarding the <strong>${lead.interestedRole}</strong> role` : ""}.</p>
-                      <p>As the next step, please record and submit a short <strong>Face Introduction Video</strong> introducing yourself using the link below:</p>
-                      <div style="text-align:center;margin:22px 0;">
-                        <a href="${introUrl}" style="display:inline-block;background:#0284c7;color:#ffffff;text-decoration:none;font-weight:700;padding:12px 24px;border-radius:10px;font-size:14px;">Record &amp; Submit Intro Video</a>
-                      </div>
-                      <p style="font-size:12px;color:#64748b;">Or open this link: <a href="${introUrl}">${introUrl}</a></p>
-                      <p style="margin-top:16px;font-size:13px;color:#475569;">Regards,<br/><strong>Human Resources · ${companyName}</strong></p>
-                    </div>
-                  </div>`,
+                subject: `Self-Introduction Video Screening · ${companyName}`,
+                html: (0, email_template_1.buildBrandedEmail)({
+                    companyName,
+                    companyAddress: settings?.companyAddress || undefined,
+                    title: "Candidate Video Screening",
+                    subtitle: lead.interestedRole ? `Role: ${lead.interestedRole}` : "Initial Screening Step",
+                    greeting: `Dear <strong>${(0, email_template_1.escHtml)(lead.name)}</strong>,`,
+                    intro: `Thank you for speaking with our HR team${lead.interestedRole ? ` regarding the <strong>${(0, email_template_1.escHtml)(lead.interestedRole)}</strong> opportunity` : ""}.`,
+                    bodyHtml: `<p style="margin:0 0 12px;">As the next step in our hiring process, please record and submit a brief <strong>30–60 second Face Introduction Video</strong> covering your background, key experience, and interest in this role.</p>`,
+                    ctaLabel: "Record & Submit Intro Video",
+                    ctaUrl: introUrl,
+                }),
             });
             emailSent = true;
         }
@@ -818,6 +827,185 @@ router.post("/:id/send-intro-link", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0
     res.json({ lead, introUrl, emailSent, emailError });
 }));
 
+async function dispatchAptitudeLinkForLead(lead, req) {
+    if (!lead.aptitudeTest) {
+        lead.aptitudeTest = {};
+    }
+    if (!lead.aptitudeTest.token) {
+        lead.aptitudeTest.token = crypto_1.default.randomBytes(16).toString("hex");
+    }
+    if (!Array.isArray(lead.aptitudeTest.questionIds) || lead.aptitudeTest.questionIds.length === 0) {
+        lead.aptitudeTest.questionIds = (0, aptitude_bank_1.pickRandom10QuestionIds)(lead.interestedRole);
+    }
+    lead.aptitudeTest.linkSentAt = new Date();
+    lead.aptitudeTest.total = lead.aptitudeTest.questionIds.length || 10;
+    lead.updatedBy = req.user.userId;
+    await lead.save();
+
+    const settings = await (0, cache_1.getCachedSettings)();
+    const companyName = settings?.companyName || "corporate-mart";
+    const clientUrl = getClientBaseUrl(req);
+    const aptitudeUrl = `${clientUrl}/aptitude/${lead.aptitudeTest.token}`;
+
+    let emailSent = false;
+    let emailError = "";
+    if (lead.email && lead.email.trim()) {
+        try {
+            await mail_1.mailService.send({
+                to: lead.email.trim(),
+                subject: `Round 1 Aptitude Assessment · ${companyName}`,
+                html: (0, email_template_1.buildBrandedEmail)({
+                    companyName,
+                    companyAddress: settings?.companyAddress || undefined,
+                    title: "Round 1 · Aptitude Assessment",
+                    subtitle: lead.interestedRole ? `Role: ${lead.interestedRole}` : "Online MCQ Test",
+                    greeting: `Dear <strong>${(0, email_template_1.escHtml)(lead.name)}</strong>,`,
+                    intro: `Congratulations on clearing the initial screening! You have been shortlisted for the <strong>Round 1 Aptitude MCQ Assessment</strong>${lead.interestedRole ? ` for the <strong>${(0, email_template_1.escHtml)(lead.interestedRole)}</strong> role` : ""}.`,
+                    details: [
+                        { label: "Total Questions", value: "10 Multiple Choice Questions" },
+                        { label: "Passing Criteria", value: "6 / 10 Correct Answers" },
+                        { label: "Result Processing", value: "Automatic upon submission" },
+                    ],
+                    ctaLabel: "Start Aptitude Test",
+                    ctaUrl: aptitudeUrl,
+                }),
+            });
+            emailSent = true;
+        }
+        catch (err) {
+            emailError = err instanceof Error ? err.message : "Failed to send email";
+        }
+    }
+
+    await (0, audit_1.recordAuditLog)({
+        actor: req.user,
+        action: "LEAD_APTITUDE_LINK_SENT",
+        entityType: "HiringLead",
+        entityId: String(lead._id),
+        details: { name: lead.name, email: lead.email, emailSent },
+    });
+
+    return { aptitudeUrl, emailSent, emailError };
+}
+
+// Send Aptitude MCQ Exam Link (10 random questions from 30-question department bank; pass >= 6/10)
+router.post("/:id/send-aptitude-link", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route_utils_1.validateObjectIdParam)("id"), (0, route_utils_1.asyncHandler)(async (req, res) => {
+    await (0, db_1.connectDB)();
+    const lead = await HiringLead_1.HiringLead.findOne({ _id: req.params.id, deletedAt: null });
+    if (!lead) {
+        res.status(404).json({ error: "Lead not found" });
+        return;
+    }
+    if (lead.aptitudeTest?.submittedAt) {
+        res.status(400).json({ error: "Candidate has already submitted the aptitude exam" });
+        return;
+    }
+    const { aptitudeUrl, emailSent, emailError } = await dispatchAptitudeLinkForLead(lead, req);
+    res.json({ lead, aptitudeUrl, emailSent, emailError });
+}));
+
+// Public Candidate Aptitude MCQ Exam endpoints
+router.get("/aptitude/:token", (0, route_utils_1.asyncHandler)(async (req, res) => {
+    const token = String(req.params.token || "").trim();
+    if (!token || token.length < 12) {
+        res.status(404).json({ error: "Invalid aptitude exam link" });
+        return;
+    }
+    await (0, db_1.connectDB)();
+    const lead = await HiringLead_1.HiringLead.findOne({ "aptitudeTest.token": token, deletedAt: null });
+    if (!lead) {
+        res.status(404).json({ error: "This aptitude exam link is invalid or expired" });
+        return;
+    }
+    const alreadySubmitted = Boolean(lead.aptitudeTest?.submittedAt);
+    if (!alreadySubmitted && (!Array.isArray(lead.aptitudeTest?.questionIds) || lead.aptitudeTest.questionIds.length === 0)) {
+        lead.aptitudeTest.questionIds = (0, aptitude_bank_1.pickRandom10QuestionIds)(lead.interestedRole);
+        lead.aptitudeTest.total = lead.aptitudeTest.questionIds.length || 10;
+        await lead.save();
+    }
+    const settings = await (0, cache_1.getCachedSettings)();
+    res.json({
+        companyName: settings?.companyName || "corporate-mart",
+        candidate: {
+            name: lead.name,
+            interestedRole: lead.interestedRole || "Candidate",
+            alreadySubmitted,
+            score: lead.aptitudeTest?.score ?? null,
+            total: lead.aptitudeTest?.total || 10,
+            passed: lead.aptitudeTest?.passed ?? null,
+            submittedAt: lead.aptitudeTest?.submittedAt || null,
+        },
+        questions: alreadySubmitted ? [] : (0, aptitude_bank_1.getPublicQuestionsByIds)(lead.aptitudeTest?.questionIds || []),
+    });
+}));
+
+router.post("/aptitude/:token/submit", (0, route_utils_1.asyncHandler)(async (req, res) => {
+    const ip = (0, rate_limit_1.getClientIp)(req);
+    const rl = await (0, rate_limit_1.checkRateLimit)(`aptitude_sub:${ip}`, 20, 600);
+    if (!rl.allowed) {
+        res.status(429).json({ error: "Too many submissions. Please try again shortly." });
+        return;
+    }
+    const token = String(req.params.token || "").trim();
+    if (!token || token.length < 12) {
+        res.status(404).json({ error: "Invalid aptitude exam link" });
+        return;
+    }
+    const parsed = zod_1.z
+        .object({
+        answers: zod_1.z.array(zod_1.z.number().int().min(0).max(3)).min(1).max(20),
+    })
+        .safeParse(req.body);
+    if (!parsed.success) {
+        res.status(400).json({ error: "Please answer all questions before submitting." });
+        return;
+    }
+    await (0, db_1.connectDB)();
+    const lead = await HiringLead_1.HiringLead.findOne({ "aptitudeTest.token": token, deletedAt: null });
+    if (!lead) {
+        res.status(404).json({ error: "This aptitude exam link is invalid or expired" });
+        return;
+    }
+    if (lead.aptitudeTest?.submittedAt) {
+        res.status(400).json({ error: "You have already submitted this aptitude exam." });
+        return;
+    }
+    const qIds = lead.aptitudeTest?.questionIds || [];
+    if (!qIds.length || parsed.data.answers.length !== qIds.length) {
+        res.status(400).json({ error: `Please answer all ${qIds.length || 10} questions.` });
+        return;
+    }
+    const { score, total, passed } = (0, aptitude_bank_1.gradeAptitudeAnswers)(qIds, parsed.data.answers);
+    lead.aptitudeTest.answers = parsed.data.answers;
+    lead.aptitudeTest.score = score;
+    lead.aptitudeTest.total = total;
+    lead.aptitudeTest.passed = passed;
+    lead.aptitudeTest.submittedAt = new Date();
+
+    if (!lead.rounds)
+        lead.rounds = {};
+    lead.rounds.aptitude = {
+        status: passed ? "SELECTED" : "REJECTED",
+        updatedAt: new Date(),
+        note: `Aptitude MCQ Exam: ${score}/${total} (${passed ? "Passed" : "Failed"})`,
+    };
+    lead.pipelineStage = passed ? "HR_ROUND" : "REJECTED";
+    if (!passed) {
+        lead.finalStatus = "REJECTED";
+    }
+    await lead.save();
+
+    await (0, notify_1.createNotification)({
+        targetRole: "HR",
+        title: passed ? "Aptitude Exam Passed" : "Aptitude Exam Not Cleared",
+        message: `${lead.name} scored ${score}/${total} in the Aptitude MCQ Exam (${passed ? "Passed -> HR Round" : "Failed"}).`,
+        type: passed ? "SUCCESS" : "WARNING",
+        link: "/interviews",
+    });
+
+    res.json({ ok: true, score, total, passed });
+}));
+
 router.patch("/:id/interview", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route_utils_1.validateObjectIdParam)("id"), (0, route_utils_1.asyncHandler)(async (req, res) => {
     const parsed = zod_1.z
         .object({
@@ -826,6 +1014,7 @@ router.patch("/:id/interview", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, rou
         interviewDate: zod_1.z.string().trim().optional(),
         interviewTime: zod_1.z.string().trim().optional(),
         note: zod_1.z.string().trim().max(500).optional(),
+        sendAptitudeLink: zod_1.z.boolean().optional(),
     })
         .safeParse(req.body);
     if (!parsed.success) {
@@ -840,7 +1029,7 @@ router.patch("/:id/interview", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, rou
         return;
     }
 
-    const { stage, decision, interviewDate, interviewTime, note } = parsed.data;
+    const { stage, decision, interviewDate, interviewTime, note, sendAptitudeLink } = parsed.data;
     const roundKeyMap = {
         SCREENING: "screening",
         APTITUDE: "aptitude",
@@ -909,7 +1098,17 @@ router.patch("/:id/interview", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, rou
         details: { name: lead.name, stage, decision, pipelineStage: lead.pipelineStage },
     });
 
-    res.json({ lead });
+    let aptitudeUrl = "";
+    let aptitudeEmailSent = false;
+    let aptitudeEmailError = "";
+    if (stage === "SCREENING" && decision === "SELECTED" && sendAptitudeLink && !lead.aptitudeTest?.submittedAt) {
+        const dispatched = await dispatchAptitudeLinkForLead(lead, req);
+        aptitudeUrl = dispatched.aptitudeUrl;
+        aptitudeEmailSent = dispatched.emailSent;
+        aptitudeEmailError = dispatched.emailError;
+    }
+
+    res.json({ lead, aptitudeUrl, aptitudeEmailSent, aptitudeEmailError });
 }));
 
 router.patch("/:id", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route_utils_1.validateObjectIdParam)("id"), (0, route_utils_1.asyncHandler)(async (req, res) => {

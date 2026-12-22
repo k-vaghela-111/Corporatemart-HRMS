@@ -59,10 +59,16 @@ function getSmtpTransporter() {
     cachedSmtpKey = key;
     return cachedSmtpTransporter;
 }
+const DEMO_EMAIL_RE = /@(?:demo\.com|example\.com|test\.com|[^.]+\.(?:demo|local))$/i;
+
 exports.mailService = {
     async send(options) {
+        const toAddr = String(options.to || "").trim();
         const from = process.env.MAIL_FROM || (process.env.SMTP_USER ? `Corporate Mart <${process.env.SMTP_USER}>` : "HR Payroll <noreply@demo.local>");
         if (getMailDriver() === "smtp") {
+            if (DEMO_EMAIL_RE.test(toAddr)) {
+                return { messageId: `skipped-demo-${Date.now()}`, driver: "skipped-demo" };
+            }
             const transporter = getSmtpTransporter();
             const info = await transporter.sendMail({
                 from,

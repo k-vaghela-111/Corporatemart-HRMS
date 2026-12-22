@@ -40,7 +40,7 @@ const SettingsSchema = new mongoose_1.Schema({
     companyName: { type: String, default: "Acme Technologies Pvt. Ltd." },
     companyAddress: {
         type: String,
-        default: "42 Tech Park, Outer Ring Road, Bengaluru 560103",
+        default: "Office No. 405, Shivalik Abaise, Near Shivalik Square-01, Anand Nagar, Ahmedabad - 380051",
     },
     companyEmail: { type: String, default: "hr@acmetech.demo" },
     companyPhone: { type: String, default: "+91 80 4000 1234" },
