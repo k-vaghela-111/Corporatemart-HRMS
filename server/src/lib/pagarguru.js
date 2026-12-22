@@ -236,8 +236,38 @@ async function syncPagarGuruAttendance({ date, fromDate, endDate, actorUserId } 
     };
 }
 
+let lastAutoSyncDate = "";
+let autoSyncTimer = null;
+
+/**
+ * Automatically fetches today's PagarGuru attendance every day at 8:00 PM IST (20:00).
+ */
+function startPagarGuruDailyScheduler() {
+    if (autoSyncTimer)
+        return;
+    const tick = async () => {
+        if (!getApiKey())
+            return;
+        const ist = getISTDateTime();
+        if (ist.hour === 20 && ist.minute >= 0 && lastAutoSyncDate !== ist.dateStr) {
+            lastAutoSyncDate = ist.dateStr;
+            try {
+                const res = await syncPagarGuruAttendance({ date: ist.dateStr });
+                console.log(`[PagarGuru 8PM Sync] ${ist.dateStr}: synced ${res.syncedRecords} record(s) for ${res.matchedEmployees} employee(s)`);
+            }
+            catch (err) {
+                console.error("[PagarGuru 8PM Sync Error]", err instanceof Error ? err.message : err);
+            }
+        }
+    };
+    autoSyncTimer = setInterval(tick, 60_000);
+    if (typeof autoSyncTimer.unref === "function")
+        autoSyncTimer.unref();
+}
+
 module.exports = {
     getApiKey,
     mapPagarGuruLog,
     syncPagarGuruAttendance,
+    startPagarGuruDailyScheduler,
 };

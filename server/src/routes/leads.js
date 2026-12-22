@@ -78,7 +78,32 @@ function pickField(rowMap, candidates) {
             return String(rowMap[c]).trim();
         }
     }
+    const keys = Object.keys(rowMap);
+    for (const c of candidates) {
+        const matchKey = keys.find((k) => k.includes(c) && rowMap[k] !== undefined && String(rowMap[k]).trim() !== "");
+        if (matchKey) {
+            return String(rowMap[matchKey]).trim();
+        }
+    }
     return "";
+}
+
+function normalizeImportedRole(raw) {
+    const val = String(raw || "").trim();
+    if (!val)
+        return "";
+    const upperMap = {
+        bde: "BDE",
+        bdm: "BDM",
+        cdm: "CDM",
+        rsm: "RSM",
+        bm: "BM",
+        cs: "CS",
+        hr: "HR",
+        operation: "OPERATION",
+        operations: "OPERATION",
+    };
+    return upperMap[val.toLowerCase()] || val;
 }
 
 function extractDocxText(buffer) {
@@ -636,7 +661,7 @@ router.post("/import", (0, auth_1.requireRole)(["ADMIN", "HR"]), memUpload.singl
             const experience = pickField(rowMap, ["experience", "exp", "currentrole", "skills", "qualification"]);
             const source = pickField(rowMap, ["source", "leadsource", "platform", "channel"]);
             const remarks = pickField(rowMap, ["remarks", "notes", "comment", "comments"]);
-            const interestedRole = pickField(rowMap, ["role", "interestedrole", "position", "designation"]).toUpperCase();
+            const interestedRole = normalizeImportedRole(pickField(rowMap, ["interestedrole", "role", "position", "designation"]));
 
             docs.push({
                 name,

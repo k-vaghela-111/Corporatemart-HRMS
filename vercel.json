@@ -29,7 +29,7 @@
     },
     {
       "path": "/api/integrations/pagarguru/daily-cron",
-      "schedule": "0 14 * * *"
+      "schedule": "30 14 * * *"
     }
   ]
 }

@@ -489,6 +489,9 @@ export default function LeadsPage() {
                       className="h-8 py-1 text-xs"
                     >
                       {ROLE_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                      {lead.interestedRole && !ROLE_OPTIONS.some((o) => o.value === lead.interestedRole) && (
+                        <option value={lead.interestedRole}>{lead.interestedRole}</option>
+                      )}
                     </Select>
                   </div>
                 </div>
@@ -615,6 +618,9 @@ export default function LeadsPage() {
                         className="w-36 h-8 py-1 text-xs"
                       >
                         {ROLE_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                      {lead.interestedRole && !ROLE_OPTIONS.some((o) => o.value === lead.interestedRole) && (
+                        <option value={lead.interestedRole}>{lead.interestedRole}</option>
+                      )}
                       </Select>
                     </td>
 
