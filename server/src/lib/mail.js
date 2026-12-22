@@ -6,6 +6,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.mailService = void 0;
 const promises_1 = __importDefault(require("fs/promises"));
 const path_1 = __importDefault(require("path"));
+const crypto_1 = __importDefault(require("crypto"));
 const nodemailer_1 = __importDefault(require("nodemailer"));
 function getMailDriver() {
     if (process.env.MAIL_DRIVER === "smtp")
@@ -78,6 +79,9 @@ exports.mailService = {
                 subject: options.subject,
                 html: options.html,
                 text: options.text,
+                headers: {
+                    "X-Entity-Ref-ID": crypto_1.default.randomUUID(),
+                },
                 attachments: options.attachments?.map((a) => ({
                     filename: a.filename,
                     content: a.content,

@@ -18,6 +18,11 @@ export default function EmployeesPage() {
     useEffect(() => {
         setPage(1);
     }, [deferredSearch, department, status, empTypeFilter, docsFilter]);
+    const { data: meData } = useQuery({
+        queryKey: ["auth-me"],
+        queryFn: () => fetch("/api/auth/me", { credentials: "include" }).then((r) => r.json()),
+    });
+    const isAdmin = meData?.user?.role === "ADMIN";
     const { data, isLoading } = useQuery({
         queryKey: ["employees", deferredSearch, department, status],
         queryFn: () => fetch(`/api/employees?search=${encodeURIComponent(deferredSearch)}&department=${encodeURIComponent(department)}&status=${encodeURIComponent(status)}`, { credentials: "include" }).then((r) => r.json()),
@@ -69,9 +74,11 @@ export default function EmployeesPage() {
             View employee profiles, salary structures, document checklists, and exits.
           </p>
         </div>
-        <Button variant="outline" onClick={handleExportExcel} disabled={!employees.length}>
-          <FileSpreadsheet className="w-4 h-4 text-emerald-600"/> Export Excel
-        </Button>
+        {isAdmin && (
+          <Button variant="outline" onClick={handleExportExcel} disabled={!employees.length}>
+            <FileSpreadsheet className="w-4 h-4 text-emerald-600"/> Export Excel
+          </Button>
+        )}
       </div>
 
       <Card className="p-4 space-y-2.5">

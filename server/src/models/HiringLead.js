@@ -94,6 +94,7 @@ const HiringLeadSchema = new mongoose_1.Schema({
     },
     offerSentAt: { type: Date, default: null },
     offerError: { type: String, default: "" },
+    onboardingToken: { type: String, default: "" },
     aptitudeTest: {
         token: { type: String, default: "" },
         linkSentAt: { type: Date, default: null },
@@ -114,6 +115,7 @@ HiringLeadSchema.index({ deletedAt: 1, createdAt: -1 });
 HiringLeadSchema.index({ deletedAt: 1, callStatus: 1, finalStatus: 1 });
 HiringLeadSchema.index({ deletedAt: 1, "callLogs.date": 1 });
 HiringLeadSchema.index({ introToken: 1 }, { sparse: true });
+HiringLeadSchema.index({ onboardingToken: 1 }, { sparse: true });
 HiringLeadSchema.index({ "aptitudeTest.token": 1 }, { sparse: true });
 HiringLeadSchema.index({ deletedAt: 1, pipelineStage: 1, updatedAt: -1 });
 

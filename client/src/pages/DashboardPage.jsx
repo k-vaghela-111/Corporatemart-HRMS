@@ -1,11 +1,9 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import QRCode from "qrcode";
-import { Users, UserPlus, CalendarCheck, IndianRupee, Copy, Check, FileCheck, Landmark, Clock, CheckCircle2, ArrowRight, ShieldCheck, Settings, } from "lucide-react";
+import { Users, UserPlus, CalendarCheck, IndianRupee, FileCheck, Landmark, Clock, CheckCircle2, ArrowRight, ShieldCheck, Settings, } from "lucide-react";
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip, CartesianGrid, LabelList, Legend, } from "recharts";
 import { BrandedLoader, Button, Card, StatusBadge } from "../components/ui/primitives";
-import { OnboardingQrModal } from "../components/onboarding-qr-modal";
 import { useToast } from "../components/providers";
 import { formatINR } from "../lib/utils";
 const MONTHS_SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -62,27 +60,16 @@ const ACCOUNTS_PIPELINE = [
     { key: "RETURNED", label: "Returned to HR" },
 ];
 export default function DashboardPage() {
-    const { toast } = useToast();
-    const [qrUrl, setQrUrl] = useState("");
-    const [qrOpen, setQrOpen] = useState(false);
-    const [copied, setCopied] = useState(false);
-    const joinUrl = `${window.location.origin}/join`;
     const { data, isLoading } = useQuery({
         queryKey: ["dashboard"],
         queryFn: () => fetch("/api/dashboard", { credentials: "include" }).then((r) => r.json()),
     });
     const role = data?.role;
-    useEffect(() => {
-        if (qrOpen && !qrUrl && role && role !== "ACCOUNTS") {
-            QRCode.toDataURL(joinUrl, { width: 360, margin: 1 }).then(setQrUrl);
-        }
-    }, [joinUrl, role, qrOpen, qrUrl]);
     if (isLoading) {
         return <BrandedLoader label="Loading dashboard insights..."/>;
     }
     const kpis = data?.kpis || {};
     const charts = data?.charts || {};
-    const linkInfo = data?.onboardingLink || {};
     const pendingRuns = data?.pendingRuns || [];
     if (role === "ACCOUNTS") {
         const statusOrder = ["AWAITING_HR", "SENT_TO_ACCOUNTS", "UNDER_REVIEW", "PARTIALLY_PAID", "FULLY_PAID"];
@@ -105,7 +92,7 @@ export default function DashboardPage() {
           </Link>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className={`grid grid-cols-1 sm:grid-cols-2 ${role === "ADMIN" ? "lg:grid-cols-5" : "lg:grid-cols-4"} gap-4`}>
           <Card className="p-5 flex items-start justify-between">
             <div>
               <p className="text-xs font-medium text-slate-500">Pending Payroll Runs</p>
@@ -294,7 +281,7 @@ export default function DashboardPage() {
         </div>
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className={`grid grid-cols-1 sm:grid-cols-2 ${role === "ADMIN" ? "lg:grid-cols-5" : "lg:grid-cols-4"} gap-4`}>
         <Card className="p-5 flex items-start justify-between">
           <div>
             <p className="text-xs font-medium text-slate-500">Pending Onboarding</p>
@@ -359,10 +346,27 @@ export default function DashboardPage() {
             <IndianRupee className="w-5 h-5"/>
           </div>
         </Card>
+
+        {role === "ADMIN" && (
+          <Card className="p-5 flex items-start justify-between">
+            <div>
+              <p className="text-xs font-medium text-slate-500">Final Selected Candidates</p>
+              <p className="text-2xl font-bold mt-1 text-emerald-600 tabular-nums">
+                {kpis.finalSelectedCandidates ?? 0}
+              </p>
+              <Link to="/interviews" className="text-xs text-indigo-600 hover:underline mt-1 inline-block">
+                View interview pipeline →
+              </Link>
+            </div>
+            <div className="p-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600">
+              <CheckCircle2 className="w-5 h-5"/>
+            </div>
+          </Card>
+        )}
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <Card className="lg:col-span-2 p-5 space-y-4">
+      <div className="grid grid-cols-1 gap-6">
+        <Card className="p-5 space-y-4">
           <div className="flex items-center justify-between">
             <h2 className="text-sm font-bold uppercase text-slate-500">
               Monthly Payroll Pipeline ({kpis.currentMonth})
@@ -389,37 +393,7 @@ export default function DashboardPage() {
         })}
           </div>
         </Card>
-
-        <Card className="p-5 flex items-center justify-between gap-3">
-          <div className="space-y-2 min-w-0">
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-bold uppercase text-indigo-600">
-                Candidate Join Link
-              </span>
-              <StatusBadge status={linkInfo.enabled ? "ACTIVE" : "INACTIVE"}/>
-            </div>
-            <p className="text-xs text-slate-500 truncate">{joinUrl}</p>
-            <Button size="sm" onClick={async () => {
-            try {
-                await navigator.clipboard.writeText(joinUrl);
-                setCopied(true);
-                toast("Candidate onboarding link copied!", "success");
-                setTimeout(() => setCopied(false), 2000);
-            }
-            catch {
-                toast("Clipboard unavailable. Copy link manually: " + joinUrl, "error");
-            }
-        }}>
-              {copied ? <Check className="w-3.5 h-3.5"/> : <Copy className="w-3.5 h-3.5"/>}
-              Copy Link for Joiners
-            </Button>
-          </div>
-          {qrUrl && (<button type="button" onClick={() => setQrOpen(true)} title="Open QR, Copy & Share on WhatsApp" className="shrink-0 rounded-xl border border-slate-200 dark:border-slate-700 bg-white p-1 hover:ring-2 hover:ring-sky-500/40 transition-all cursor-pointer">
-              <img src={qrUrl} alt="QR" className="w-20 h-20 rounded-lg"/>
-            </button>)}
-        </Card>
       </div>
-      <OnboardingQrModal open={qrOpen} onClose={() => setQrOpen(false)} qrDataUrl={qrUrl} joinUrl={joinUrl} isActive={Boolean(linkInfo.enabled)}/>
 
       <div className={`grid grid-cols-1 ${role === "ADMIN" ? "lg:grid-cols-3" : "lg:grid-cols-2"} gap-6`}>
         <Card className="p-5">

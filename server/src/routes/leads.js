@@ -148,7 +148,7 @@ function getLogoBufferForEmail(settings, companyLogoBuffer) {
     }
 }
 
-async function generateAndSendOfferForLead(lead, settings) {
+async function generateAndSendOfferForLead(lead, settings, req) {
     if (!lead.email || !lead.email.trim()) {
         throw new Error("Candidate email is required to send the offer letter");
     }
@@ -161,9 +161,12 @@ async function generateAndSendOfferForLead(lead, settings) {
             companyLogoBuffer = null;
         }
     }
+    if (!lead.onboardingToken) {
+        lead.onboardingToken = crypto_1.default.randomBytes(16).toString("hex");
+    }
     const companyName = settings?.companyName || "corporate-mart";
-    const clientUrl = (process.env.CLIENT_URL || "http://localhost:5173").replace(/\/$/, "");
-    const onboardingUrl = `${clientUrl}/join`;
+    const clientUrl = req ? getClientBaseUrl(req) : (process.env.CLIENT_URL || "http://localhost:5173").replace(/\/$/, "");
+    const onboardingUrl = `${clientUrl}/join?token=${lead.onboardingToken}`;
     const roleLabel = lead.interestedRole || "Team Member";
 
     const offerPdfBuffer = await (0, pdf_1.generateOfferLetterPdf)({
@@ -226,7 +229,11 @@ async function generateAndSendOfferForLead(lead, settings) {
             { label: "Candidate Name", value: lead.name },
             { label: "Selected Role / Designation", value: roleLabel },
             { label: "Date of Joining", value: lead.dateOfJoining || "TBD" },
-            { label: "Reporting Location", value: settings?.companyAddress || "Ahmedabad Office" },
+            {
+                label: "Reporting Location",
+                value: (0, email_template_1.buildAddressLink)(settings?.companyAddress || "Office No. 405, Shivalik Abaise, Near Shivalik Square-01, Anand Nagar, Ahmedabad - 380051", "#0284c7"),
+                rawHtml: true,
+            },
         ],
         bodyHtml: `<p style="margin:0 0 12px;">Your personalized <strong>Offer Letter PDF</strong> is attached to this email for your records. Before your joining date, please complete your digital onboarding and KYC verification (Photo, Aadhaar, PAN, and Bank details) using the button below.</p>`,
         ctaLabel: "Complete Digital Onboarding Form",
@@ -1175,7 +1182,7 @@ router.patch("/:id", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route_utils_1
     if (shouldSendOffer) {
         try {
             const settings = await (0, cache_1.getCachedSettings)();
-            await generateAndSendOfferForLead(lead, settings);
+            await generateAndSendOfferForLead(lead, settings, req);
             lead.offerStatus = "SENT";
             lead.offerSentAt = new Date();
             lead.offerError = "";
@@ -1216,7 +1223,12 @@ router.get("/:id/offer-pdf", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route
             companyLogoBuffer = null;
         }
     }
-    const clientUrl = (process.env.CLIENT_URL || "http://localhost:5173").replace(/\/$/, "");
+    let onboardingToken = lead.onboardingToken;
+    if (!onboardingToken) {
+        onboardingToken = crypto_1.default.randomBytes(16).toString("hex");
+        await HiringLead_1.HiringLead.updateOne({ _id: lead._id }, { $set: { onboardingToken } });
+    }
+    const clientUrl = getClientBaseUrl(req);
     const buf = await (0, pdf_1.generateOfferLetterPdf)({
         companyName: settings?.companyName || "corporate-mart",
         companyAddress: settings?.companyAddress || "",
@@ -1226,7 +1238,7 @@ router.get("/:id/offer-pdf", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route
         candidatePhone: lead.phone,
         role: lead.interestedRole || "Team Member",
         dateOfJoining: lead.dateOfJoining || "TBD",
-        onboardingUrl: `${clientUrl}/join`,
+        onboardingUrl: `${clientUrl}/join?token=${onboardingToken}`,
         templateText: settings?.offerLetterTemplateText || "",
     });
     const safeName = lead.name.replace(/[^a-zA-Z0-9_-]/g, "_") || "Candidate";

@@ -10,6 +10,7 @@ exports.onboardingSubmitSchema = zod_1.z.object({
     passcode: zod_1.z.string().optional(),
     honeypot: zod_1.z.string().max(0, "Invalid submission").optional(),
     referenceNo: zod_1.z.string().optional(), // present when updating correction
+    onboardingToken: zod_1.z.string().trim().optional(),
     personal: zod_1.z.object({
         fullName: zod_1.z.string().min(2, "Full name is required"),
         dob: zod_1.z.string().min(4, "Date of birth is required"),

@@ -101,9 +101,6 @@ export default function LeaveRequestsPage() {
               Review employee advance leave requests by day or month and mark confirmed dates as Paid Leave or Leave (Unpaid).
             </p>
           </div>
-          <Button variant="outline" size="sm" disabled={!filteredLeaves.length} onClick={exportLeavesExcel}>
-            <FileSpreadsheet className="w-4 h-4 text-emerald-600"/> Export Excel
-          </Button>
         </div>
 
         <div className="flex gap-2 border-b border-slate-200 dark:border-slate-800 pb-2">

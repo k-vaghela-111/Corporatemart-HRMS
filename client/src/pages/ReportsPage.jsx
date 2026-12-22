@@ -24,6 +24,7 @@ export default function ReportsPage() {
         queryFn: () => fetch("/api/auth/me", { credentials: "include" }).then((r) => r.json()),
     });
     const isAccounts = meData?.user?.role === "ACCOUNTS";
+    const isAdmin = meData?.user?.role === "ADMIN";
 
     const { data, isLoading } = useQuery({
         queryKey: ["reports", type, month],
@@ -165,7 +166,9 @@ export default function ReportsPage() {
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Reports</h1>
-          <p className="text-sm text-slate-500">Filter and export payroll, department cost, statutory, and attendance reports to Excel.</p>
+          <p className="text-sm text-slate-500">
+            {isAdmin ? "Filter and export payroll, department cost, statutory, and attendance reports to Excel." : "Filter and view payroll, department cost, and statutory reports."}
+          </p>
         </div>
         <div className="flex flex-wrap items-center gap-2 shrink-0">
           <Select value={type} onChange={(e) => {
@@ -181,9 +184,11 @@ export default function ReportsPage() {
               </>)}
           </Select>
           <Input type="month" value={month} onChange={(e) => setMonth(e.target.value)} className="w-full sm:w-44 shrink-0"/>
-          <Button variant="outline" onClick={handleExportExcel} disabled={!canExport} className="whitespace-nowrap">
-            <FileSpreadsheet className="w-4 h-4 text-emerald-600"/> Export Excel
-          </Button>
+          {isAdmin && (
+            <Button variant="outline" onClick={handleExportExcel} disabled={!canExport} className="whitespace-nowrap">
+              <FileSpreadsheet className="w-4 h-4 text-emerald-600"/> Export Excel
+            </Button>
+          )}
         </div>
       </div>
 

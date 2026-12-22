@@ -15,6 +15,7 @@ const { signAuthToken, verifyAuthToken } = require("../lib/auth.js");
 const { approveOnboardingSchema, loginSchema } = require("../lib/validators.js");
 const { addDaysToDateStr } = require("../lib/onboarding-welcome.js");
 const { getDepartmentBank, pickRandom10QuestionIds, getPublicQuestionsByIds, gradeAptitudeAnswers } = require("../lib/aptitude-bank.js");
+const { mapPagarGuruLog } = require("../lib/pagarguru.js");
 
 describe("Payroll calculation engine", () => {
     const baseInput = {
@@ -197,5 +198,24 @@ describe("Security helpers & input sanitization", () => {
         expect(gradeAptitudeAnswers(ids, sixCorrect)).toEqual({ score: 6, total: 10, passed: true });
         const fiveCorrect = correctAnswers.map((ans, idx) => (idx < 5 ? ans : (ans + 1) % 4));
         expect(gradeAptitudeAnswers(ids, fiveCorrect)).toEqual({ score: 5, total: 10, passed: false });
+    });
+
+    it("maps PagarGuru attendance logs accurately to HRMS statuses", () => {
+        expect(mapPagarGuruLog({ fdate: "2026-12-22", fstatus: "Present", fstatus2: "Late Commers", fin_time: "2026-12-22 09:48:00", fout_time: "2026-12-22 18:35:00" })).toEqual({
+            date: "2026-12-22",
+            status: "PRESENT",
+            inTime: "09:48",
+            outTime: "18:35",
+            lateMark: true,
+            earlyGoing: false,
+        });
+        expect(mapPagarGuruLog({ fdate: "2026-12-22", fstatus: "Absent", fin_time: "0000-00-00 00:00:00", fout_time: "0000-00-00 00:00:00" })).toEqual({
+            date: "2026-12-22",
+            status: "ABSENT",
+            inTime: "",
+            outTime: "",
+            lateMark: false,
+            earlyGoing: false,
+        });
     });
 });

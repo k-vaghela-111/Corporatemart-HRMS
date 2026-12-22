@@ -379,33 +379,30 @@ export default function LeadsPage() {
       <div className="space-y-6">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
           <div>
-            <h1 className="text-2xl font-bold tracking-tight">Hiring Leads</h1>
+            <h1 className="text-2xl font-bold tracking-tight">Hiring Leads &amp; Calling</h1>
             <p className="text-sm text-slate-500 dark:text-slate-400">
-              Import Excel/CSV candidate leads, track calls &amp; interested roles, schedule interviews, and auto-send Offer Letters with the Onboarding Form link on joining date.
+              Add or import candidate leads, log calls, choose their interested role, send Face Intro Video links, and schedule interviews.
             </p>
           </div>
           <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-2 w-full lg:w-auto">
             <Button variant="outline" size="sm" onClick={() => setDailyCallsOpen(true)} className="w-full sm:w-auto">
-              <PhoneCall className="w-4 h-4 text-indigo-600"/> Daily Calls ({dailyCallsData?.totalCalls ?? 0})
+              <PhoneCall className="w-4 h-4 text-indigo-600"/> Daily Call Log ({dailyCallsData?.totalCalls ?? 0})
             </Button>
             <Button variant="outline" size="sm" onClick={openOfferSettings} className="w-full sm:w-auto">
-              <FileText className="w-4 h-4 text-sky-600"/> Offer Letter Settings
-            </Button>
-            <Button variant="outline" size="sm" onClick={handleExportExcel} disabled={!leads.length} className="w-full sm:w-auto">
-              <FileSpreadsheet className="w-4 h-4 text-emerald-600"/> Export Excel
+              <FileText className="w-4 h-4 text-sky-600"/> Offer Letter Template
             </Button>
             <Button variant="outline" size="sm" onClick={() => setImportOpen(true)} className="w-full sm:w-auto">
               <Upload className="w-4 h-4"/> Import Excel / CSV
             </Button>
             <Button size="sm" onClick={() => setAddOpen(true)} className="col-span-2 sm:col-span-1 w-full sm:w-auto">
-              <Plus className="w-4 h-4"/> Add Lead
+              <Plus className="w-4 h-4"/> Add Candidate
             </Button>
           </div>
         </div>
 
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
           <Card className="p-4">
-            <p className="text-xs font-semibold text-slate-500">Total Leads</p>
+            <p className="text-xs font-semibold text-slate-500">Active Leads</p>
             <p className="text-2xl font-extrabold mt-1">{stats.total}</p>
           </Card>
           <Card className="p-4">
@@ -417,7 +414,7 @@ export default function LeadsPage() {
             <p className="text-2xl font-extrabold mt-1">{stats.scheduled}</p>
           </Card>
           <Card className="p-4">
-            <p className="text-xs font-semibold text-emerald-600">Selected Candidates</p>
+            <p className="text-xs font-semibold text-emerald-600">Final Selected</p>
             <p className="text-2xl font-extrabold mt-1">{stats.selected}</p>
           </Card>
         </div>
@@ -938,23 +935,6 @@ export default function LeadsPage() {
                 <Label className="mb-0 whitespace-nowrap">Date</Label>
                 <Input type="date" value={dailyCallsDate} onChange={(e) => setDailyCallsDate(e.target.value || getTodayDate())} className="w-full sm:w-44 h-9 text-xs"/>
               </div>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={!(dailyCallsData?.calls?.length)}
-                onClick={() => exportToExcel(`daily-calls-${dailyCallsDate}.xlsx`, `Calls ${dailyCallsDate}`, [
-                  { header: "Time", value: (c) => new Date(c.calledAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) },
-                  { header: "Candidate Name", key: "name" },
-                  { header: "Phone", key: "phone" },
-                  { header: "Role", key: "interestedRole" },
-                  { header: "Outcome", key: "status" },
-                  { header: "Total Calls", key: "callCount" },
-                  { header: "Called By", key: "calledByName" },
-                ], dailyCallsData?.calls || [])}
-              >
-                <FileSpreadsheet className="w-4 h-4 text-emerald-600"/> Export Excel
-              </Button>
             </div>
 
             <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 text-center">

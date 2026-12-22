@@ -26,6 +26,10 @@
     {
       "path": "/api/attendance/sunday-auto-fill",
       "schedule": "30 3 * * *"
+    },
+    {
+      "path": "/api/integrations/pagarguru/daily-cron",
+      "schedule": "0 14 * * *"
     }
   ]
 }

@@ -12,6 +12,7 @@ const auth_1 = require("../lib/auth");
 const Settings_1 = require("../models/Settings");
 const OnboardingSubmission_1 = require("../models/OnboardingSubmission");
 const Employee_1 = require("../models/Employee");
+const HiringLead_1 = require("../models/HiringLead");
 const SalaryStructure_1 = require("../models/SalaryStructure");
 const User_1 = require("../models/User");
 const Announcement_1 = require("../models/Announcement");
@@ -27,12 +28,38 @@ const email_template_1 = require("../lib/email-template");
 const onboarding_welcome_1 = require("../lib/onboarding-welcome");
 const route_utils_1 = require("../lib/route-utils");
 const router = (0, express_1.Router)();
-router.get("/status", async (_req, res) => {
+router.get("/status", async (req, res) => {
     const settings = await (0, cache_1.getCachedSettings)();
+    const token = String(req.query.token || "").trim();
+    let inviteValid = false;
+    let inviteReason = "This onboarding form can only be opened using the personal link sent to your email by HR.";
+    let invitedCandidate = null;
+    if (token && token.length >= 12) {
+        await (0, db_1.connectDB)();
+        const lead = await HiringLead_1.HiringLead.findOne({ onboardingToken: token, deletedAt: null })
+            .select("name email phone interestedRole")
+            .lean();
+        if (lead) {
+            inviteValid = true;
+            inviteReason = "";
+            invitedCandidate = {
+                name: lead.name || "",
+                email: lead.email || "",
+                phone: lead.phone || "",
+                role: lead.interestedRole || "",
+            };
+        }
+        else {
+            inviteReason = "This onboarding invitation link is invalid or expired. Please contact HR.";
+        }
+    }
     res.json({
         enabled: settings.onboardingEnabled,
         passcodeRequired: settings.onboardingPasscodeEnabled,
         companyName: settings.companyName,
+        inviteValid,
+        inviteReason,
+        invitedCandidate,
     });
 });
 router.post("/verify-passcode", async (req, res) => {
@@ -187,6 +214,29 @@ router.post("/submit", async (req, res) => {
                 link: `/onboarding/${existing._id}`,
             });
             res.json({ referenceNo: existing.referenceNo, status: existing.status });
+            return;
+        }
+        const inviteToken = String(data.onboardingToken || "").trim();
+        if (!inviteToken || inviteToken.length < 12) {
+            res.status(403).json({
+                error: "This onboarding form can only be submitted via the personal link emailed to you by HR.",
+            });
+            return;
+        }
+        const invitedLead = await HiringLead_1.HiringLead.findOne({
+            onboardingToken: inviteToken,
+            deletedAt: null,
+        }).select("email").lean();
+        if (!invitedLead) {
+            res.status(403).json({
+                error: "Invalid or expired onboarding invitation link. Please contact HR.",
+            });
+            return;
+        }
+        if (invitedLead.email && invitedLead.email.toLowerCase().trim() !== emailLower) {
+            res.status(403).json({
+                error: `Please submit using the invited email address (${invitedLead.email}).`,
+            });
             return;
         }
         const dupEmp = await Employee_1.Employee.findOne({

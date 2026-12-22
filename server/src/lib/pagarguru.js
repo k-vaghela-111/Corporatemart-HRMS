@@ -1,0 +1,243 @@
+"use strict";
+
+const { connectDB } = require("./db");
+const { getISTDateTime } = require("./utils");
+const { Employee } = require("../models/Employee");
+const { Attendance } = require("../models/Attendance");
+const { PayrollRun } = require("../models/PayrollRun");
+const { PayrollItem } = require("../models/PayrollItem");
+
+const PAGARGURU_URL = "https://config.pagarguru.com/app_php/PagarGuru/requestAddAPI.php";
+
+function getApiKey() {
+    return String(process.env.PAGARGURU_API_KEY || "").trim();
+}
+
+async function callPagarGuru(requestOf, requestPara = {}) {
+    const apiKey = getApiKey();
+    if (!apiKey) {
+        throw new Error("PAGARGURU_API_KEY is not configured in server environment variables.");
+    }
+    const res = await fetch(PAGARGURU_URL, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+            request_of: requestOf,
+            request_para: {
+                api_key: apiKey,
+                ...requestPara,
+            },
+        }),
+    });
+    const json = await res.json().catch(() => null);
+    if (!res.ok || !json) {
+        throw new Error(`PagarGuru API error (${res.status})`);
+    }
+    if (Number(json.status) !== 1 && !Array.isArray(json.data)) {
+        throw new Error(json.message || `PagarGuru ${requestOf} failed`);
+    }
+    return Array.isArray(json.data) ? json.data : [];
+}
+
+function extractTime(dtStr) {
+    const s = String(dtStr || "").trim();
+    if (!s || s.startsWith("0000-00-00"))
+        return "";
+    const m = s.match(/\b(\d{2}:\d{2})/);
+    return m ? m[1] : "";
+}
+
+function mapPagarGuruStatus(fstatus, fdayType) {
+    const st = String(fstatus || "").trim().toLowerCase();
+    const dt = String(fdayType || "").trim().toLowerCase();
+    if (st.includes("half"))
+        return "HALF_DAY";
+    if (st.includes("present") || st.includes("overtime"))
+        return "PRESENT";
+    if (st.includes("wfh") || st.includes("work from home"))
+        return "WFH";
+    if (st.includes("paid leave"))
+        return "PAID_LEAVE";
+    if (st.includes("leave"))
+        return "UNPAID_LEAVE";
+    if (st.includes("week") || dt.includes("week"))
+        return "WEEKLY_OFF";
+    if (st.includes("holiday") || dt.includes("holiday"))
+        return "HOLIDAY";
+    return "ABSENT";
+}
+
+function mapPagarGuruLog(log) {
+    const status = mapPagarGuruStatus(log.fstatus, log.fday_type);
+    const detail = String(log.fstatus2 || "").toLowerCase();
+    return {
+        date: String(log.fdate || "").slice(0, 10),
+        status,
+        inTime: extractTime(log.fin_time),
+        outTime: extractTime(log.fout_time),
+        lateMark: detail.includes("late"),
+        earlyGoing: detail.includes("early"),
+    };
+}
+
+function normalizePhone(val) {
+    const digits = String(val || "").replace(/\D/g, "");
+    return digits.length > 10 ? digits.slice(-10) : digits;
+}
+
+function normalizeCodeNum(val) {
+    const digits = String(val || "").replace(/\D/g, "");
+    return digits ? String(Number(digits)) : "";
+}
+
+function buildEmployeeMatcher(employees) {
+    const byEmail = new Map();
+    const byPhone = new Map();
+    const byCode = new Map();
+    const byCodeNum = new Map();
+    const byName = new Map();
+
+    for (const emp of employees) {
+        const email = String(emp.personal?.email || "").toLowerCase().trim();
+        const phone = normalizePhone(emp.personal?.phone);
+        const code = String(emp.employeeCode || "").toUpperCase().trim();
+        const codeNum = normalizeCodeNum(code);
+        const name = String(emp.personal?.fullName || "").toLowerCase().trim();
+
+        if (email)
+            byEmail.set(email, emp);
+        if (phone)
+            byPhone.set(phone, emp);
+        if (code)
+            byCode.set(code, emp);
+        if (codeNum)
+            byCodeNum.set(codeNum, emp);
+        if (name && !byName.has(name))
+            byName.set(name, emp);
+    }
+
+    return function matchPgEmployee(pgEmp) {
+        const pgEmail = String(pgEmp.email_id || "").toLowerCase().trim();
+        const pgPhone = normalizePhone(pgEmp.employee_number);
+        const pgCode = String(pgEmp.employee_code || "").toUpperCase().trim();
+        const pgCodeNum = normalizeCodeNum(pgCode);
+        const pgName = String(pgEmp.employee_name || "").toLowerCase().trim();
+
+        return (
+            (pgEmail && byEmail.get(pgEmail)) ||
+            (pgPhone && byPhone.get(pgPhone)) ||
+            (pgCode && byCode.get(pgCode)) ||
+            (pgCodeNum && byCodeNum.get(pgCodeNum)) ||
+            (pgName && byName.get(pgName)) ||
+            null
+        );
+    };
+}
+
+async function getLockedEmployeeIdsForMonths(months) {
+    if (!months.length)
+        return new Set();
+    const runs = await PayrollRun.find({
+        month: { $in: months },
+        deletedAt: null,
+        status: { $ne: "HR_DRAFT" },
+    }).select("_id").lean();
+    if (!runs.length)
+        return new Set();
+    const items = await PayrollItem.find({
+        payrollRunId: { $in: runs.map((r) => r._id) },
+        deletedAt: null,
+    }).select("employeeId month").lean();
+    return new Set(items.map((i) => `${String(i.employeeId)}:${i.month}`));
+}
+
+async function syncPagarGuruAttendance({ date, fromDate, endDate, actorUserId } = {}) {
+    const today = getISTDateTime().dateStr;
+    const from = /^\d{4}-\d{2}-\d{2}$/.test(String(fromDate || date || "")) ? String(fromDate || date) : today;
+    const end = /^\d{4}-\d{2}-\d{2}$/.test(String(endDate || date || "")) ? String(endDate || date) : from;
+
+    await connectDB();
+    const [pgEmployees, hrmsEmployees] = await Promise.all([
+        callPagarGuru("PGA_EMPLOYEE_DETAILS_GET"),
+        Employee.find({ deletedAt: null, status: "ACTIVE" })
+            .select("_id employeeCode personal.fullName personal.email personal.phone")
+            .lean(),
+    ]);
+
+    const matchEmployee = buildEmployeeMatcher(hrmsEmployees);
+    const months = Array.from(new Set([from.slice(0, 7), end.slice(0, 7)]));
+    const lockedSet = await getLockedEmployeeIdsForMonths(months);
+
+    const ops = [];
+    let matchedEmployees = 0;
+    let skippedLocked = 0;
+    const unmatchedNames = [];
+
+    for (const pgEmp of pgEmployees) {
+        const emp = matchEmployee(pgEmp);
+        if (!emp) {
+            if (pgEmp.employee_name && unmatchedNames.length < 10) {
+                unmatchedNames.push(`${pgEmp.employee_name} (${pgEmp.employee_code || "-"})`);
+            }
+            continue;
+        }
+        matchedEmployees++;
+        const logs = await callPagarGuru("PGA_ATTENDANCE_LOG_GET", {
+            empl_code: String(pgEmp.employee_code || ""),
+            from_date: from,
+            end_date: end,
+        });
+
+        for (const raw of logs) {
+            const mapped = mapPagarGuruLog(raw);
+            if (!/^\d{4}-\d{2}-\d{2}$/.test(mapped.date))
+                continue;
+            const month = mapped.date.slice(0, 7);
+            if (lockedSet.has(`${String(emp._id)}:${month}`)) {
+                skippedLocked++;
+                continue;
+            }
+            ops.push({
+                updateOne: {
+                    filter: { employeeId: emp._id, date: mapped.date },
+                    update: {
+                        $set: {
+                            employeeId: emp._id,
+                            date: mapped.date,
+                            month,
+                            status: mapped.status,
+                            inTime: mapped.inTime,
+                            outTime: mapped.outTime,
+                            lateMark: mapped.lateMark,
+                            earlyGoing: mapped.earlyGoing,
+                            remarks: "Synced from PagarGuru",
+                            ...(actorUserId ? { updatedBy: actorUserId } : {}),
+                        },
+                    },
+                    upsert: true,
+                },
+            });
+        }
+    }
+
+    if (ops.length > 0) {
+        await Attendance.bulkWrite(ops, { ordered: false });
+    }
+
+    return {
+        ok: true,
+        fromDate: from,
+        endDate: end,
+        pagarGuruTotal: pgEmployees.length,
+        matchedEmployees,
+        syncedRecords: ops.length,
+        skippedLocked,
+        unmatchedNames,
+    };
+}
+
+module.exports = {
+    getApiKey,
+    mapPagarGuruLog,
+    syncPagarGuruAttendance,
+};

@@ -1,10 +1,8 @@
-import { useDeferredValue, useEffect, useMemo, useState } from "react";
+import { useDeferredValue, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import QRCode from "qrcode";
-import { Copy, Search, Eye, Check, FileSpreadsheet, RotateCcw, QrCode } from "lucide-react";
+import { Search, Eye, FileSpreadsheet, RotateCcw } from "lucide-react";
 import { BrandedLoader, Button, Card, Input, Select, StatusBadge, } from "../components/ui/primitives";
-import { OnboardingQrModal } from "../components/onboarding-qr-modal";
 import { useToast } from "../components/providers";
 import { exportToExcel } from "../lib/export-excel";
 import { getTodayDate } from "../lib/utils";
@@ -18,35 +16,16 @@ export default function OnboardingQueuePage() {
     const [search, setSearch] = useState("");
     const deferredSearch = useDeferredValue(search);
     const [dateFilter, setDateFilter] = useState("");
-    const [qrDataUrl, setQrDataUrl] = useState("");
-    const [qrOpen, setQrOpen] = useState(false);
-    const [copied, setCopied] = useState(false);
-    const joinUrl = `${window.location.origin}/join`;
-    useEffect(() => {
-        if (qrOpen && !qrDataUrl) {
-            QRCode.toDataURL(joinUrl, { width: 360, margin: 1 }).then(setQrDataUrl);
-        }
-    }, [joinUrl, qrOpen, qrDataUrl]);
-    const { data: statusData } = useQuery({
-        queryKey: ["onboarding-status"],
-        queryFn: () => fetch("/api/onboarding/status").then((r) => r.json()),
+    const { data: meData } = useQuery({
+        queryKey: ["auth-me"],
+        queryFn: () => fetch("/api/auth/me", { credentials: "include" }).then((r) => r.json()),
     });
+    const isAdmin = meData?.user?.role === "ADMIN";
     const { data, isLoading } = useQuery({
         queryKey: ["onboarding-list", status, deferredSearch],
         queryFn: () => fetch(`/api/onboarding?status=${encodeURIComponent(status)}&search=${encodeURIComponent(deferredSearch)}`, { credentials: "include" }).then((r) => r.json()),
         placeholderData: keepPreviousData,
     });
-    async function copyLink() {
-        try {
-            await navigator.clipboard.writeText(joinUrl);
-            setCopied(true);
-            toast("Public onboarding link copied! Share this with new joiners.", "success");
-            setTimeout(() => setCopied(false), 2000);
-        }
-        catch {
-            toast("Could not access clipboard. Copy URL manually: " + joinUrl, "error");
-        }
-    }
     const rawSubmissions = data?.submissions || [];
     const submissions = useMemo(() => (dateFilter
         ? rawSubmissions.filter((s) => toLocalDateStr(s.createdAt) === dateFilter)
@@ -75,20 +54,13 @@ export default function OnboardingQueuePage() {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <Button size="sm" variant="outline" onClick={copyLink}>
-            {copied ? <Check className="w-3.5 h-3.5 text-emerald-600"/> : <Copy className="w-3.5 h-3.5"/>}
-            {copied ? "Copied Link" : "Copy Join Link"}
-          </Button>
-          <Button size="sm" variant="outline" onClick={() => setQrOpen(true)}>
-            <QrCode className="w-3.5 h-3.5"/> QR
-          </Button>
-          <Button size="sm" variant="outline" onClick={handleExportExcel} disabled={!submissions.length}>
-            <FileSpreadsheet className="w-4 h-4 text-emerald-600"/> Export Excel
-          </Button>
+          {isAdmin && (
+            <Button size="sm" variant="outline" onClick={handleExportExcel} disabled={!submissions.length}>
+              <FileSpreadsheet className="w-4 h-4 text-emerald-600"/> Export Excel
+            </Button>
+          )}
         </div>
       </div>
-
-      <OnboardingQrModal open={qrOpen} onClose={() => setQrOpen(false)} qrDataUrl={qrDataUrl} joinUrl={joinUrl} isActive={Boolean(statusData?.enabled)}/>
 
       <Card className="p-4 space-y-2.5">
         <div className="flex flex-col lg:flex-row lg:items-center gap-3">

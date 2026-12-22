@@ -18,6 +18,7 @@ const PayrollItem_1 = require("../models/PayrollItem");
 const Settings_1 = require("../models/Settings");
 const Notification_1 = require("../models/Notification");
 const AuditLog_1 = require("../models/AuditLog");
+const HiringLead_1 = require("../models/HiringLead");
 const utils_1 = require("../lib/utils");
 const audit_1 = require("../lib/audit");
 const cache_1 = require("../lib/cache");
@@ -157,7 +158,7 @@ router.get("/dashboard", auth_1.requireAuth, async (req, res) => {
             },
         };
     }
-    const [empDocs, pendingOnboarding, monthAtt, recentRuns, monthItems, settings] = await Promise.all([
+    const [empDocs, pendingOnboarding, monthAtt, recentRuns, monthItems, settings, finalSelectedCandidates] = await Promise.all([
         Employee_1.Employee.find({ deletedAt: null })
             .select("status employment.department employment.dateOfJoining -_id")
             .lean(),
@@ -175,6 +176,10 @@ router.get("/dashboard", auth_1.requireAuth, async (req, res) => {
             .select("netPayPaise paymentStatus slipStatus sentBackToHr -_id")
             .lean(),
         (0, cache_1.getCachedSettings)(),
+        HiringLead_1.HiringLead.countDocuments({
+            deletedAt: null,
+            $or: [{ finalStatus: "SELECTED" }, { pipelineStage: "SELECTED" }],
+        }),
     ]);
     const totalEmployees = empDocs.length;
     let activeEmployees = 0;
@@ -244,6 +249,7 @@ router.get("/dashboard", auth_1.requireAuth, async (req, res) => {
             inactiveEmployees: totalEmployees - activeEmployees,
             newJoinersThisMonth,
             pendingOnboarding,
+            finalSelectedCandidates,
             todayPresent,
             todayAbsent,
             todayLeave,

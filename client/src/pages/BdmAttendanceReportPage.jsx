@@ -164,19 +164,21 @@ export default function BdmAttendanceReportPage() {
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
             <h1 className="text-2xl font-bold tracking-tight">
-              {isEmployee ? "My BDM Attendance Dashboard" : "BDM Attendance Report Dashboard"}
+              {isEmployee ? "My Attendance Dashboard" : "Employee Attendance Dashboard"}
             </h1>
             <p className="text-sm text-slate-500 dark:text-slate-400">
               {isEmployee && empProfile
                   ? `${empProfile.employeeCode} · ${empProfile.employment?.department} (${empProfile.employment?.designation}) · Shift 09:30 – 18:30`
-                  : "Track monthly attendance calendar, daily logs, WFH, half-days, and exceptions."}
+                  : "View day-wise attendance summary, monthly calendar, work-from-home, half-days, late marks, and early going."}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
             <Input type="month" value={month} onChange={(e) => setMonth(e.target.value)} className="w-full sm:w-44"/>
-            <Button variant="outline" size="sm" onClick={handleExportExcel} disabled={!rows.length}>
-              <FileSpreadsheet className="w-4 h-4 text-emerald-600"/> Export Excel
-            </Button>
+            {!isEmployee && (
+              <Button variant="outline" size="sm" onClick={handleExportExcel} disabled={!rows.length}>
+                <FileSpreadsheet className="w-4 h-4 text-emerald-600"/> Export Excel
+              </Button>
+            )}
           </div>
         </div>
 

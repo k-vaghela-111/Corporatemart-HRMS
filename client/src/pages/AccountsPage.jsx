@@ -316,14 +316,6 @@ export default function AccountsPage() {
                 }}>
                   Pay All Unpaid ({unpaidItems.length})
                 </Button>)}
-              <a href={`/api/accounts/${run._id}/bank-csv`}>
-                <Button size="sm" variant="outline">
-                  <FileSpreadsheet className="w-3.5 h-3.5"/> Bank Transfer CSV
-                </Button>
-              </a>
-              <Button size="sm" variant="outline" disabled={!filteredItems.length} onClick={exportAccountsExcel}>
-                <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600"/> Export Excel
-              </Button>
               {!hasPaidItems && (<Button size="sm" variant="danger" onClick={() => setReturnOpen(true)}>
                   <RotateCcw className="w-3.5 h-3.5"/> Return to HR
                 </Button>)}

@@ -63,8 +63,12 @@ const INITIAL_STATE = {
 };
 export default function JoinPage() {
     const { toast } = useToast();
+    const inviteToken = new URLSearchParams(window.location.search).get("token") || "";
     const [statusLoading, setStatusLoading] = useState(true);
     const [enabled, setEnabled] = useState(true);
+    const [inviteValid, setInviteValid] = useState(false);
+    const [inviteReason, setInviteReason] = useState("");
+    const [invitedEmail, setInvitedEmail] = useState("");
     const [passcodeRequired, setPasscodeRequired] = useState(false);
     const [passcodeVerified, setPasscodeVerified] = useState(false);
     const [passcode, setPasscode] = useState("");
@@ -81,15 +85,6 @@ export default function JoinPage() {
     const canvasRef = useRef(null);
     const drawingRef = useRef(false);
     useEffect(() => {
-        fetch("/api/onboarding/status")
-            .then((r) => r.json())
-            .then((d) => {
-            setEnabled(d.enabled ?? true);
-            setPasscodeRequired(Boolean(d.passcodeRequired));
-            setPasscodeVerified(!d.passcodeRequired);
-            setCompanyName(d.companyName || "Company");
-        })
-            .finally(() => setStatusLoading(false));
         const saved = localStorage.getItem(DRAFT_KEY);
         if (saved) {
             try {
@@ -99,7 +94,32 @@ export default function JoinPage() {
                 // Ignore
             }
         }
-    }, []);
+        fetch(`/api/onboarding/status?token=${encodeURIComponent(inviteToken)}`)
+            .then((r) => r.json())
+            .then((d) => {
+            setEnabled(d.enabled ?? true);
+            setInviteValid(Boolean(d.inviteValid));
+            setInviteReason(d.inviteReason || "This onboarding form can only be opened using the personal link sent to your email by HR.");
+            setPasscodeRequired(Boolean(d.passcodeRequired));
+            setPasscodeVerified(!d.passcodeRequired);
+            setCompanyName(d.companyName || "Company");
+            if (d.invitedCandidate) {
+                const ic = d.invitedCandidate;
+                if (ic.email)
+                    setInvitedEmail(ic.email);
+                setForm((prev) => ({
+                    ...prev,
+                    personal: {
+                        ...prev.personal,
+                        fullName: prev.personal.fullName || ic.name || "",
+                        email: ic.email || prev.personal.email || "",
+                        phone: prev.personal.phone || String(ic.phone || "").replace(/\D/g, "").slice(-10),
+                    },
+                }));
+            }
+        })
+            .finally(() => setStatusLoading(false));
+    }, [inviteToken]);
     useEffect(() => {
         if (!submittedRef) {
             localStorage.setItem(DRAFT_KEY, JSON.stringify(form));
@@ -270,6 +290,7 @@ export default function JoinPage() {
                     passcode: passcodeRequired ? passcode : undefined,
                     honeypot: form.honeypot,
                     referenceNo: form.referenceNo,
+                    onboardingToken: inviteToken || undefined,
                     personal: form.personal,
                     family: form.family,
                     education: form.education,
@@ -340,6 +361,24 @@ export default function JoinPage() {
           <p className="text-sm text-slate-500">
             {companyName} is not accepting new onboarding submissions right now.
           </p>
+        </Card>
+      </div>);
+    }
+    if (!inviteValid && !form.referenceNo && !lookupMode && !submittedRef) {
+        return (<div className="min-h-screen flex items-center justify-center p-4 bg-slate-50 dark:bg-slate-950">
+        <Card className="max-w-md w-full p-8 text-center space-y-4">
+          <div className="flex justify-center">
+            <img src="/corporate-mart-logo-dark.png" alt="CorporateMart" className="h-7 w-auto object-contain dark:hidden"/>
+            <img src="/corporate-mart-logo.png" alt="CorporateMart" className="h-7 w-auto object-contain hidden dark:block"/>
+          </div>
+          <Lock className="w-10 h-10 text-sky-600 mx-auto"/>
+          <h1 className="text-xl font-bold">Email Invitation Required</h1>
+          <p className="text-sm text-slate-500 dark:text-slate-400">
+            {inviteReason || "This onboarding form can only be opened using the personal link sent to your email by HR."}
+          </p>
+          <Button type="button" variant="outline" size="sm" onClick={() => setLookupMode(true)}>
+            <Edit3 className="w-3.5 h-3.5"/> Edit Existing Correction
+          </Button>
         </Card>
       </div>);
     }
@@ -496,7 +535,12 @@ export default function JoinPage() {
                     </div>
                     <div>
                       <Label required>Personal Email</Label>
-                      <Input type="email" value={form.personal.email} onChange={(e) => setForm((p) => ({
+                      <Input
+                        type="email"
+                        value={form.personal.email}
+                        readOnly={Boolean(invitedEmail)}
+                        className={invitedEmail ? "bg-slate-100 dark:bg-slate-800/80 cursor-not-allowed" : ""}
+                        onChange={(e) => setForm((p) => ({
                     ...p,
                     personal: { ...p.personal, email: e.target.value },
                 }))}/>

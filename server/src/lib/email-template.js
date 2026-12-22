@@ -9,6 +9,14 @@ function escHtml(val) {
         .replace(/'/g, "&#39;");
 }
 
+function buildAddressLink(address, color = "#0284c7") {
+    const clean = String(address || "").trim();
+    if (!clean)
+        return "";
+    const mapUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(clean)}`;
+    return `<a href="${escHtml(mapUrl)}" target="_blank" rel="noopener noreferrer" style="color:${color};text-decoration:underline;font-weight:600;">${escHtml(clean)}</a>`;
+}
+
 /**
  * Builds a clean, executive, responsive HTML email with consistent CorporateMart branding.
  */
@@ -80,7 +88,7 @@ function buildBrandedEmail({
           Warm regards,<br/>
           <strong style="color:#0f172a;">${escHtml(signOff)}</strong><br/>
           <span>${safeCompany}</span>
-          ${safeAddress ? `<div style="font-size:11.5px;color:#64748b;margin-top:4px;">${safeAddress}</div>` : ""}
+          ${safeAddress ? `<div style="font-size:11.5px;color:#64748b;margin-top:4px;">${buildAddressLink(companyAddress)}</div>` : ""}
         </div>
         ${footerNote ? `<p style="margin:14px 0 0;font-size:11px;color:#94a3b8;">${escHtml(footerNote)}</p>` : ""}
       </td>
@@ -92,5 +100,6 @@ function buildBrandedEmail({
 
 module.exports = {
     escHtml,
+    buildAddressLink,
     buildBrandedEmail,
 };

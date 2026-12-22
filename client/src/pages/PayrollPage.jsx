@@ -281,9 +281,6 @@ export default function PayrollPage() {
                     clearFilters();
                 }
             }} className="w-full sm:w-44 shrink-0"/>
-          {filteredItems.length > 0 && (<Button variant="outline" onClick={exportPayrollExcel} className="whitespace-nowrap">
-              <FileSpreadsheet className="w-4 h-4 text-emerald-600"/> Export Excel
-            </Button>)}
           {isDraft && (<Button onClick={() => run ? setConfirmAction({ type: "RECALCULATE" }) : handleCalculate()} disabled={calculating} className="whitespace-nowrap">
               <Calculator className="w-4 h-4"/>
               {calculating ? "Calculating..." : "Calculate Payroll"}

@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { CheckSquare, FileSpreadsheet, Lock, Search, Unlock, Upload, RotateCcw } from "lucide-react";
+import { CheckSquare, FileSpreadsheet, Lock, RefreshCw, Search, Unlock, Upload, RotateCcw } from "lucide-react";
 import { BrandedLoader, Button, Card, ConfirmModal, Input, Label, Modal, Select } from "../components/ui/primitives";
 import { useToast } from "../components/providers";
 import { DEPARTMENTS, getCurrentMonth, getDaysInMonth, getTodayDate } from "../lib/utils";
@@ -50,6 +50,32 @@ export default function AttendancePage() {
     const [deptFilter, setDeptFilter] = useState("ALL");
     const [statusFilter, setStatusFilter] = useState("ALL");
     const [confirmAction, setConfirmAction] = useState(null);
+    const [syncingPg, setSyncingPg] = useState(false);
+
+    async function syncPagarGuru() {
+        setSyncingPg(true);
+        try {
+            const body = tab === "daily"
+                ? { date }
+                : { fromDate: `${activeMonth}-01`, endDate: `${activeMonth}-${String(daysInMonth).padStart(2, "0")}` };
+            const res = await fetch("/api/integrations/pagarguru/sync", {
+                method: "POST",
+                credentials: "include",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(body),
+            });
+            const d = await res.json().catch(() => ({}));
+            if (!res.ok) {
+                toast(d.error || "PagarGuru sync failed", "error");
+                return;
+            }
+            toast(`PagarGuru synced ${d.syncedRecords ?? 0} record(s) across ${d.matchedEmployees ?? 0} employee(s)!`, "success");
+            qc.invalidateQueries({ queryKey: ["attendance"] });
+        }
+        finally {
+            setSyncingPg(false);
+        }
+    }
     const { data: meData } = useQuery({
         queryKey: ["auth-me"],
         queryFn: () => fetch("/api/auth/me", { credentials: "include" }).then((r) => r.json()),
@@ -245,8 +271,8 @@ export default function AttendancePage() {
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <Button variant="outline" size="sm" disabled={!filteredEmployees.length} onClick={exportAttendanceExcel}>
-            <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600"/> Export Excel
+          <Button variant="outline" size="sm" loading={syncingPg} onClick={syncPagarGuru}>
+            <RefreshCw className="w-3.5 h-3.5 text-sky-600"/> {syncingPg ? "Syncing..." : "Sync PagarGuru"}
           </Button>
           <Button variant="outline" size="sm" onClick={() => setImportOpen(true)}>
             <Upload className="w-3.5 h-3.5"/> Import CSV

@@ -176,7 +176,7 @@ export default function InterviewsPage() {
             });
             const d = await res.json().catch(() => ({}));
             if (!res.ok) {
-                toast(d.error || "Failed to send joining letter", "error");
+                toast(d.error || `Failed to send joining letter (HTTP ${res.status})`, "error");
                 return;
             }
             toast(d.offerEmailSent
@@ -347,10 +347,10 @@ export default function InterviewsPage() {
                         {!isAdmin && currentRound && (
                           <>
                             <Button type="button" size="sm" onClick={() => openDecisionModal(lead, currentRound, "SELECTED")}>
-                              <CheckCircle2 className="w-3.5 h-3.5"/> {currentRound === "SCREENING" ? "Accept & Schedule" : "Select Next"}
+                              <CheckCircle2 className="w-3.5 h-3.5"/> {currentRound === "SCREENING" ? "Pass Screening & Schedule" : "Pass & Move Next"}
                             </Button>
                             <Button type="button" size="sm" variant="danger" onClick={() => openDecisionModal(lead, currentRound, "REJECTED")}>
-                              <XCircle className="w-3.5 h-3.5"/> Reject
+                              <XCircle className="w-3.5 h-3.5"/> Reject Candidate
                             </Button>
                           </>
                         )}
