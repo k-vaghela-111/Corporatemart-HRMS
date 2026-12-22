@@ -197,6 +197,10 @@ export default function LeadsPage() {
     }
 
     async function sendIntroLink(lead) {
+        if (!lead.interestedRole) {
+            toast("Please select the candidate's Interested Role first", "error");
+            return;
+        }
         setSendingIntroId(lead._id);
         try {
             const res = await fetch(`/api/leads/${lead._id}/send-intro-link`, {
@@ -215,9 +219,15 @@ export default function LeadsPage() {
             catch {
                 // Clipboard optional
             }
-            toast(d.emailSent
-                ? `Intro video link emailed to ${lead.email} & copied!`
-                : `Intro video link copied! Share with ${lead.name}`, "success");
+            if (d.emailSent) {
+                toast(`Intro video link emailed to ${lead.email} & copied!`, "success");
+            }
+            else if (d.emailError) {
+                toast(`Intro link copied, but email failed: ${d.emailError}`, "error");
+            }
+            else {
+                toast(`Intro link copied! Add candidate email to auto-send (${lead.name}).`, "info");
+            }
             qc.invalidateQueries({ queryKey: ["hiring-leads"] });
             qc.invalidateQueries({ queryKey: ["interviews-pipeline"] });
         }
@@ -487,7 +497,7 @@ export default function LeadsPage() {
                 </div>
 
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex items-center gap-1.5 flex-wrap">
                     {lead.phone && (
                       <a
                         href={`tel:${String(lead.phone).replace(/[^\d+]/g, "")}`}
@@ -497,6 +507,9 @@ export default function LeadsPage() {
                         <PhoneCall className="w-3.5 h-3.5"/> Call
                       </a>
                     )}
+                    <Button size="sm" variant="outline" loading={sendingIntroId === lead._id} onClick={() => sendIntroLink(lead)} title="Send / Copy Intro Video Link">
+                      <Video className="w-3.5 h-3.5 text-indigo-600"/> {sendingIntroId === lead._id ? "Sending..." : lead.screeningStatus && lead.screeningStatus !== "NOT_SENT" ? "Intro Sent" : "Intro Link"}
+                    </Button>
                     {(lead.callCount || 0) > 0 && (
                       <span className="px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-semibold tabular-nums">
                         Called {lead.callCount}x
@@ -521,9 +534,6 @@ export default function LeadsPage() {
                     </Select>
                   </div>
                   <div className="flex flex-wrap items-center justify-end gap-1.5">
-                    <Button size="sm" variant="outline" loading={sendingIntroId === lead._id} onClick={() => sendIntroLink(lead)} title="Send / Copy Intro Video Link">
-                      <Video className="w-3.5 h-3.5 text-indigo-600"/> {sendingIntroId === lead._id ? "Sending..." : lead.screeningStatus && lead.screeningStatus !== "NOT_SENT" ? "Resend Intro" : "Send Intro"}
-                    </Button>
                     <button type="button" onClick={() => openScheduleModal(lead)} className="text-xs font-semibold text-emerald-700 dark:text-emerald-400 hover:underline cursor-pointer">
                       {lead.dateOfJoining ? `DOJ: ${lead.dateOfJoining}` : "+ Set Joining Date"}
                     </button>
@@ -545,6 +555,7 @@ export default function LeadsPage() {
                   <th className="px-4 py-3">Candidate</th>
                   <th className="px-4 py-3">Call Status</th>
                   <th className="px-4 py-3">Interested Role</th>
+                  <th className="px-4 py-3">Intro Video</th>
                   <th className="px-4 py-3">Schedule</th>
                   <th className="px-4 py-3">Final Status</th>
                   <th className="px-4 py-3">Joining &amp; Offer</th>
@@ -553,10 +564,10 @@ export default function LeadsPage() {
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                 {isLoading ? (
-                  <tr><td colSpan={7}><BrandedLoader label="Loading hiring leads..."/></td></tr>
+                  <tr><td colSpan={8}><BrandedLoader label="Loading hiring leads..."/></td></tr>
                 ) : leads.length === 0 ? (
                   <tr>
-                    <td colSpan={7} className="px-4 py-12 text-center text-slate-500">
+                    <td colSpan={8} className="px-4 py-12 text-center text-slate-500">
                       No leads found. Click <strong>Import Excel / CSV</strong> or <strong>Add Lead</strong> to begin.
                     </td>
                   </tr>
@@ -610,6 +621,18 @@ export default function LeadsPage() {
                       </Select>
                     </td>
 
+                    <td className="px-4 py-3.5 whitespace-nowrap">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        loading={sendingIntroId === lead._id}
+                        onClick={() => sendIntroLink(lead)}
+                        title="Send / Copy Face Intro Video Link"
+                      >
+                        <Video className="w-3.5 h-3.5 text-indigo-600"/> {sendingIntroId === lead._id ? "Sending..." : lead.screeningStatus && lead.screeningStatus !== "NOT_SENT" ? "Intro Sent" : "Intro Link"}
+                      </Button>
+                    </td>
+
                     <td className="px-4 py-3.5 text-xs whitespace-nowrap">
                       {lead.interviewDate ? (
                         <button type="button" onClick={() => openScheduleOnly(lead)} className="text-left hover:underline cursor-pointer">
@@ -656,15 +679,6 @@ export default function LeadsPage() {
                     </td>
 
                     <td className="px-4 py-3.5 text-right whitespace-nowrap space-x-1">
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        loading={sendingIntroId === lead._id}
-                        onClick={() => sendIntroLink(lead)}
-                        title="Send / Copy Face Intro Video Link"
-                      >
-                        <Video className="w-3.5 h-3.5 text-indigo-600"/> {sendingIntroId === lead._id ? "Sending..." : lead.screeningStatus && lead.screeningStatus !== "NOT_SENT" ? "Intro Sent" : "Intro Link"}
-                      </Button>
                       {lead.dateOfJoining && lead.email && (
                         <Button
                           size="sm"

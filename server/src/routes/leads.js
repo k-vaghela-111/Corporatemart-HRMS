@@ -865,6 +865,7 @@ async function dispatchAptitudeLinkForLead(lead, req) {
                         { label: "Total Questions", value: "10 Multiple Choice Questions" },
                         { label: "Passing Criteria", value: "6 / 10 Correct Answers" },
                         { label: "Result Processing", value: "Automatic upon submission" },
+                        ...(lead.interviewDate ? [{ label: "Scheduled Interview", value: `${lead.interviewDate}${lead.interviewTime ? ` at ${lead.interviewTime}` : ""}` }] : []),
                     ],
                     ctaLabel: "Start Aptitude Test",
                     ctaUrl: aptitudeUrl,

@@ -37,7 +37,9 @@ function getSmtpTransporter() {
     const secure = process.env.SMTP_SECURE
         ? process.env.SMTP_SECURE === "true"
         : port === 465;
-    const key = `${process.env.SMTP_HOST}:${port}:${secure}:${process.env.SMTP_USER}`;
+    const smtpUser = String(process.env.SMTP_USER || "").trim();
+    const smtpPass = String(process.env.SMTP_PASS || "").replace(/\s+/g, "");
+    const key = `${process.env.SMTP_HOST}:${port}:${secure}:${smtpUser}`;
     if (cachedSmtpTransporter && cachedSmtpKey === key) {
         return cachedSmtpTransporter;
     }
@@ -45,12 +47,12 @@ function getSmtpTransporter() {
         pool: true,
         maxConnections: 3,
         maxMessages: 100,
-        host: process.env.SMTP_HOST,
+        host: String(process.env.SMTP_HOST || "").trim(),
         port,
         secure,
         auth: {
-            user: process.env.SMTP_USER,
-            pass: process.env.SMTP_PASS,
+            user: smtpUser,
+            pass: smtpPass,
         },
         connectionTimeout: 15000,
         greetingTimeout: 15000,
