@@ -35,6 +35,25 @@ const SHORT_CODE = {
     WEEKLY_OFF: { code: "WO", cls: "bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400" },
     HOLIDAY: { code: "H", cls: "bg-purple-100 text-purple-800 dark:bg-purple-900/50 dark:text-purple-300" },
 };
+function calcTotalMinutes(inTime, outTime) {
+    const parse = (t) => {
+        const m = String(t || "").trim().match(/^(\d{1,2}):(\d{2})$/);
+        if (!m)
+            return null;
+        return Number(m[1]) * 60 + Number(m[2]);
+    };
+    const a = parse(inTime);
+    const b = parse(outTime);
+    if (a === null || b === null || b <= a)
+        return null;
+    return b - a;
+}
+function formatTotalHours(inTime, outTime) {
+    const mins = calcTotalMinutes(inTime, outTime);
+    if (mins === null)
+        return "";
+    return `${Math.floor(mins / 60)}h ${String(mins % 60).padStart(2, "0")}m`;
+}
 export default function AttendancePage() {
     const qc = useQueryClient();
     const { toast } = useToast();
@@ -55,9 +74,10 @@ export default function AttendancePage() {
     async function syncPagarGuru() {
         setSyncingPg(true);
         try {
+            const monthDays = getDaysInMonth(activeMonth);
             const body = tab === "daily"
                 ? { date }
-                : { fromDate: `${activeMonth}-01`, endDate: `${activeMonth}-${String(daysInMonth).padStart(2, "0")}` };
+                : { fromDate: `${activeMonth}-01`, endDate: `${activeMonth}-${String(monthDays).padStart(2, "0")}` };
             const res = await fetch("/api/integrations/pagarguru/sync", {
                 method: "POST",
                 credentials: "include",
@@ -69,8 +89,12 @@ export default function AttendancePage() {
                 toast(d.error || "PagarGuru sync failed", "error");
                 return;
             }
-            toast(`PagarGuru synced ${d.syncedRecords ?? 0} record(s) across ${d.matchedEmployees ?? 0} employee(s)!`, "success");
+            const failedNote = d.failedEmployees?.length ? ` (${d.failedEmployees.length} failed)` : "";
+            toast(`PagarGuru synced ${d.syncedRecords ?? 0} record(s) across ${d.matchedEmployees ?? 0} employee(s)${failedNote}!`, failedNote ? "info" : "success");
             qc.invalidateQueries({ queryKey: ["attendance"] });
+        }
+        catch (err) {
+            toast(err?.message || "Network error during PagarGuru sync", "error");
         }
         finally {
             setSyncingPg(false);
@@ -109,9 +133,20 @@ export default function AttendancePage() {
         if (deptFilter !== "ALL" && emp.employment?.department !== deptFilter)
             return false;
         if (tab === "daily" && statusFilter !== "ALL") {
-            const st = recMap.get(emp._id)?.status || "UNMARKED";
-            if (st !== statusFilter)
-                return false;
+            const rec = recMap.get(emp._id);
+            if (statusFilter === "EARLY_GOING") {
+                if (!rec?.earlyGoing)
+                    return false;
+            }
+            else if (statusFilter === "LATE_MARK") {
+                if (!rec?.lateMark)
+                    return false;
+            }
+            else {
+                const st = rec?.status || "UNMARKED";
+                if (st !== statusFilter)
+                    return false;
+            }
         }
         if (empSearch.trim()) {
             const q = empSearch.trim().toLowerCase();
@@ -128,7 +163,11 @@ export default function AttendancePage() {
                 { header: "Department", value: (e) => e.employment?.department || "" },
                 { header: "Date", value: () => date },
                 { header: "Status", value: (e) => STATUS_LABELS[recMap.get(e._id)?.status] || "Unmarked" },
+                { header: "In Time", value: (e) => recMap.get(e._id)?.inTime || "" },
+                { header: "Out Time", value: (e) => recMap.get(e._id)?.outTime || "" },
+                { header: "Total Hours", value: (e) => formatTotalHours(recMap.get(e._id)?.inTime, recMap.get(e._id)?.outTime) },
                 { header: "Late Mark", value: (e) => recMap.get(e._id)?.lateMark ? "Yes" : "No" },
+                { header: "Early Leaving", value: (e) => recMap.get(e._id)?.earlyGoing ? "Yes" : "No" },
             ], filteredEmployees);
             return;
         }
@@ -152,10 +191,22 @@ export default function AttendancePage() {
         qc.setQueryData(key, (old) => {
             if (!old)
                 return old;
+            const prevRec = (old.records || []).find((r) => String(r.employeeId) === String(employeeId));
             const existing = (old.records || []).filter((r) => String(r.employeeId) !== String(employeeId));
             return {
                 ...old,
-                records: [...existing, { employeeId, date, status: payload.status, lateMark: Boolean(payload.lateMark) }],
+                records: [
+                    ...existing,
+                    {
+                        employeeId,
+                        date,
+                        status: payload.status,
+                        inTime: payload.inTime !== undefined ? payload.inTime : (prevRec?.inTime || ""),
+                        outTime: payload.outTime !== undefined ? payload.outTime : (prevRec?.outTime || ""),
+                        lateMark: Boolean(payload.lateMark),
+                        earlyGoing: Boolean(payload.earlyGoing),
+                    },
+                ],
             };
         });
         try {
@@ -172,7 +223,11 @@ export default function AttendancePage() {
                 toast(d.error || "Failed to update attendance", "error");
                 return;
             }
-            toast(`Saved: ${STATUS_LABELS[payload.status] || payload.status}${payload.lateMark ? " (Late Mark)" : ""}`, "success");
+            const flags = [
+                payload.lateMark ? "Late Mark" : "",
+                payload.earlyGoing ? "Early Leaving" : "",
+            ].filter(Boolean).join(", ");
+            toast(`Saved: ${STATUS_LABELS[payload.status] || payload.status}${flags ? ` (${flags})` : ""}`, "success");
             qc.invalidateQueries({ queryKey: ["attendance"] });
         }
         catch {
@@ -315,6 +370,8 @@ export default function AttendancePage() {
                 <Select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="lg:w-44">
                   <option value="ALL">All Statuses</option>
                   <option value="UNMARKED">Unmarked</option>
+                  <option value="LATE_MARK">Late Mark</option>
+                  <option value="EARLY_GOING">Early Leaving</option>
                   {STATUS_OPTIONS.map((s) => (<option key={s} value={s}>{STATUS_LABELS[s] || s}</option>))}
                 </Select>
               </div>
@@ -366,21 +423,29 @@ export default function AttendancePage() {
                     <th className="px-4 py-3">Name</th>
                     <th className="px-4 py-3">Department</th>
                     <th className="px-4 py-3">Status</th>
+                    <th className="px-4 py-3 whitespace-nowrap">In Time</th>
+                    <th className="px-4 py-3 whitespace-nowrap">Out Time</th>
+                    <th className="px-4 py-3 whitespace-nowrap">Total Hours</th>
                     <th className="px-4 py-3">Late Mark</th>
+                    <th className="px-4 py-3">Early Leaving</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
                   {attLoading ? (<tr>
-                      <td colSpan={5}>
+                      <td colSpan={9}>
                         <BrandedLoader label="Loading attendance sheet..."/>
                       </td>
                     </tr>) : filteredEmployees.length === 0 ? (<tr>
-                      <td colSpan={5} className="px-4 py-10 text-center text-slate-500 dark:text-slate-400">
+                      <td colSpan={9} className="px-4 py-10 text-center text-slate-500 dark:text-slate-400">
                         No employees match your filters.
                       </td>
                     </tr>) : filteredEmployees.map((emp) => {
                 const rec = recMap.get(emp._id);
                 const status = rec?.status || "";
+                const inTimeVal = rec?.inTime || "";
+                const outTimeVal = rec?.outTime || "";
+                const totalMins = calcTotalMinutes(inTimeVal, outTimeVal);
+                const totalHoursLabel = formatTotalHours(inTimeVal, outTimeVal);
                 const isEmpLocked = isLocked || lockedEmpSet.has(String(emp._id));
                 const rowDisabled = isEmpLocked || isDateBlockedForHR;
                 return (<tr key={emp._id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/35 transition-colors">
@@ -403,18 +468,50 @@ export default function AttendancePage() {
                         <td className="px-4 py-2.5">
                           <Select value={status} disabled={rowDisabled} onChange={(e) => markSingle(emp._id, {
                         status: e.target.value,
+                        inTime: inTimeVal,
+                        outTime: outTimeVal,
                         lateMark: Boolean(rec?.lateMark),
-                    })} className="w-52 h-9 py-1.5 text-xs">
+                        earlyGoing: Boolean(rec?.earlyGoing),
+                    })} className="w-48 h-9 py-1.5 text-xs">
                             <option value="" disabled>-- Select Status --</option>
                             {STATUS_OPTIONS.map((s) => (<option key={s} value={s}>{STATUS_LABELS[s] || s.replace(/_/g, " ")}</option>))}
                           </Select>
                         </td>
+                        <td className="px-4 py-2.5 whitespace-nowrap font-mono text-xs tabular-nums text-slate-700 dark:text-slate-200">
+                          {inTimeVal || <span className="text-slate-400">-</span>}
+                        </td>
+                        <td className="px-4 py-2.5 whitespace-nowrap font-mono text-xs tabular-nums text-slate-700 dark:text-slate-200">
+                          {outTimeVal || <span className="text-slate-400">-</span>}
+                        </td>
+                        <td className="px-4 py-2.5 whitespace-nowrap">
+                          {totalHoursLabel ? (
+                            <span className={`inline-flex px-2 py-0.5 rounded-md text-xs font-semibold font-mono tabular-nums ${totalMins >= 540
+                                ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300"
+                                : "bg-amber-50 text-amber-700 dark:bg-amber-950/50 dark:text-amber-300"}`}>
+                              {totalHoursLabel}
+                            </span>
+                          ) : (
+                            <span className="text-xs text-slate-400">-</span>
+                          )}
+                        </td>
                         <td className="px-4 py-2.5">
-                          <label className={`inline-flex items-center justify-center select-none ${rowDisabled ? "opacity-50 cursor-not-allowed" : "cursor-pointer"}`}>
+                          <label className={`inline-flex items-center gap-1.5 select-none ${rowDisabled ? "opacity-50 cursor-not-allowed" : "cursor-pointer"}`}>
                             <input type="checkbox" aria-label="Late mark" disabled={rowDisabled} checked={Boolean(rec?.lateMark)} onChange={(e) => markSingle(emp._id, {
                         status: status || "PRESENT",
                         lateMark: e.target.checked,
+                        earlyGoing: Boolean(rec?.earlyGoing),
                     })} className="h-4 w-4 rounded border-slate-300 text-sky-600 focus:ring-sky-500 cursor-pointer disabled:cursor-not-allowed"/>
+                            {rec?.lateMark && (<span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300">Late</span>)}
+                          </label>
+                        </td>
+                        <td className="px-4 py-2.5">
+                          <label className={`inline-flex items-center gap-1.5 select-none ${rowDisabled ? "opacity-50 cursor-not-allowed" : "cursor-pointer"}`}>
+                            <input type="checkbox" aria-label="Early leaving" disabled={rowDisabled} checked={Boolean(rec?.earlyGoing)} onChange={(e) => markSingle(emp._id, {
+                        status: status || "PRESENT",
+                        lateMark: Boolean(rec?.lateMark),
+                        earlyGoing: e.target.checked,
+                    })} className="h-4 w-4 rounded border-slate-300 text-orange-600 focus:ring-orange-500 cursor-pointer disabled:cursor-not-allowed"/>
+                            {rec?.earlyGoing && (<span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-orange-100 text-orange-800 dark:bg-orange-900/40 dark:text-orange-300">Early Leaving</span>)}
                           </label>
                         </td>
                       </tr>);
@@ -441,6 +538,14 @@ export default function AttendancePage() {
                   <span>{meta.code}</span>
                   <span className="opacity-80 font-normal">{STATUS_LABELS[key] || key.replace(/_/g, " ")}</span>
                 </span>))}
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-semibold bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300">
+                <span>•</span>
+                <span className="opacity-80 font-normal">Late Mark</span>
+              </span>
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-semibold bg-orange-100 text-orange-800 dark:bg-orange-900/40 dark:text-orange-300">
+                <span>EL</span>
+                <span className="opacity-80 font-normal">Early Leaving</span>
+              </span>
             </div>
           </Card>
           <Card className="overflow-x-auto">
@@ -469,9 +574,18 @@ export default function AttendancePage() {
                     const dStr = `${month}-${String(i + 1).padStart(2, "0")}`;
                     const rec = recMap.get(`${emp._id}:${dStr}`);
                     const meta = rec ? SHORT_CODE[rec.status] : null;
+                    const flags = [
+                        rec?.lateMark ? "Late Mark" : "",
+                        rec?.earlyGoing ? "Early Leaving" : "",
+                    ].filter(Boolean).join(", ");
+                    const hrs = formatTotalHours(rec?.inTime, rec?.outTime);
+                    const timeMeta = rec?.inTime || rec?.outTime
+                        ? ` · ${rec?.inTime || "--:--"}–${rec?.outTime || "--:--"}${hrs ? ` (${hrs})` : ""}`
+                        : "";
+                    const tip = rec ? `${STATUS_LABELS[rec.status] || rec.status}${timeMeta}${flags ? ` (${flags})` : ""}` : "";
                     return (<td key={i} className="p-1 text-center">
-                          {meta ? (<span className={`inline-block w-6 py-0.5 rounded text-[10px] font-bold ${meta.cls}`}>
-                              {meta.code}
+                          {meta ? (<span title={tip} className={`inline-flex items-center justify-center min-w-6 px-1 py-0.5 rounded text-[10px] font-bold ${meta.cls} ${rec?.earlyGoing ? "ring-1 ring-orange-500" : rec?.lateMark ? "ring-1 ring-amber-500" : ""}`}>
+                              {meta.code}{rec?.earlyGoing ? "·EL" : rec?.lateMark ? "•" : ""}
                             </span>) : (<span className="text-slate-300 dark:text-slate-600">-</span>)}
                         </td>);
                 })}

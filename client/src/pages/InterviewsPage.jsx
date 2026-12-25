@@ -52,6 +52,13 @@ export default function InterviewsPage() {
 
     const [joiningLead, setJoiningLead] = useState(null);
     const [joiningDate, setJoiningDate] = useState("");
+    const [joiningSalary, setJoiningSalary] = useState({
+        basicMonthly: "",
+        hraMonthly: "",
+        variableMonthly: "",
+        otherAllowanceMonthly: "",
+        ptMonthly: "200",
+    });
     const [sendingOffer, setSendingOffer] = useState(false);
     const [sendingAptitudeId, setSendingAptitudeId] = useState("");
 
@@ -172,6 +179,14 @@ export default function InterviewsPage() {
                     dateOfJoining: joiningDate,
                     finalStatus: "SELECTED",
                     sendOffer: true,
+                    isJoiningLetter: true,
+                    joiningSalary: {
+                        basicMonthly: Number(joiningSalary.basicMonthly) || 0,
+                        hraMonthly: Number(joiningSalary.hraMonthly) || 0,
+                        variableMonthly: Number(joiningSalary.variableMonthly) || 0,
+                        otherAllowanceMonthly: Number(joiningSalary.otherAllowanceMonthly) || 0,
+                        ptMonthly: Number(joiningSalary.ptMonthly) || 0,
+                    },
                 }),
             });
             const d = await res.json().catch(() => ({}));
@@ -361,6 +376,14 @@ export default function InterviewsPage() {
                             onClick={() => {
                                 setJoiningLead(lead);
                                 setJoiningDate(lead.dateOfJoining || "");
+                                const s = lead.joiningSalary || {};
+                                setJoiningSalary({
+                                    basicMonthly: s.basicMonthly ? String(s.basicMonthly) : "",
+                                    hraMonthly: s.hraMonthly ? String(s.hraMonthly) : "",
+                                    variableMonthly: s.variableMonthly ? String(s.variableMonthly) : "",
+                                    otherAllowanceMonthly: s.otherAllowanceMonthly ? String(s.otherAllowanceMonthly) : "",
+                                    ptMonthly: s.ptMonthly !== undefined && s.ptMonthly !== null ? String(s.ptMonthly) : "200",
+                                });
                             }}
                           >
                             <Mail className="w-3.5 h-3.5"/> {lead.offerStatus === "SENT" ? "Resend Joining Letter" : "Send Joining Letter"}
@@ -466,24 +489,72 @@ export default function InterviewsPage() {
         </Modal>
 
         {/* Send Joining Letter Modal */}
-        <Modal open={Boolean(joiningLead)} onClose={() => setJoiningLead(null)} title={joiningLead ? `Send Joining Letter · ${joiningLead.name}` : ""} maxWidth="max-w-md">
-          {joiningLead && (
-            <form onSubmit={sendJoiningLetter} className="space-y-4">
-              <div>
-                <Label required>Date of Joining</Label>
-                <Input type="date" value={joiningDate} onChange={(e) => setJoiningDate(e.target.value)} required/>
-              </div>
-              <p className="text-xs text-slate-500">
-                This will generate the Joining / Offer Letter PDF with the onboarding form link and email it to <strong>{joiningLead.email || "candidate"}</strong>.
-              </p>
-              <div className="flex justify-end gap-2">
-                <Button type="button" variant="outline" onClick={() => setJoiningLead(null)}>Cancel</Button>
-                <Button type="submit" disabled={sendingOffer}>
-                  <Send className="w-3.5 h-3.5"/> {sendingOffer ? "Sending..." : "Send Joining Letter"}
-                </Button>
-              </div>
-            </form>
-          )}
+        <Modal open={Boolean(joiningLead)} onClose={() => setJoiningLead(null)} title={joiningLead ? `Send Joining Letter · ${joiningLead.name}` : ""} maxWidth="max-w-lg">
+          {joiningLead && (() => {
+            const b = Number(joiningSalary.basicMonthly) || 0;
+            const h = Number(joiningSalary.hraMonthly) || 0;
+            const v = Number(joiningSalary.variableMonthly) || 0;
+            const o = Number(joiningSalary.otherAllowanceMonthly) || 0;
+            const pt = Number(joiningSalary.ptMonthly) || 0;
+            const grossM = b + h + v + o;
+            const netM = Math.max(0, grossM - pt);
+            return (
+              <form onSubmit={sendJoiningLetter} className="space-y-4">
+                <div>
+                  <Label required>Date of Joining</Label>
+                  <Input type="date" value={joiningDate} onChange={(e) => setJoiningDate(e.target.value)} required/>
+                </div>
+                <div className="space-y-2.5 rounded-xl border border-slate-200 dark:border-slate-700 p-3.5 bg-slate-50/70 dark:bg-slate-800/40">
+                  <p className="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
+                    Salary Components (Monthly ₹)
+                  </p>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <Label required>Basic Salary (₹)</Label>
+                      <Input type="number" min="0" placeholder="e.g. 10000" value={joiningSalary.basicMonthly} onChange={(e) => setJoiningSalary((p) => ({ ...p, basicMonthly: e.target.value }))} required/>
+                    </div>
+                    <div>
+                      <Label>House Rent Allowance (₹)</Label>
+                      <Input type="number" min="0" placeholder="e.g. 5000" value={joiningSalary.hraMonthly} onChange={(e) => setJoiningSalary((p) => ({ ...p, hraMonthly: e.target.value }))}/>
+                    </div>
+                    <div>
+                      <Label>Bonus / Variable Pay (₹)</Label>
+                      <Input type="number" min="0" placeholder="e.g. 5000" value={joiningSalary.variableMonthly} onChange={(e) => setJoiningSalary((p) => ({ ...p, variableMonthly: e.target.value }))}/>
+                    </div>
+                    <div>
+                      <Label>Other Allowance (₹)</Label>
+                      <Input type="number" min="0" placeholder="e.g. 10000" value={joiningSalary.otherAllowanceMonthly} onChange={(e) => setJoiningSalary((p) => ({ ...p, otherAllowanceMonthly: e.target.value }))}/>
+                    </div>
+                    <div className="sm:col-span-2">
+                      <Label>Professional Tax (PT) Deduction (₹)</Label>
+                      <Input type="number" min="0" placeholder="e.g. 200" value={joiningSalary.ptMonthly} onChange={(e) => setJoiningSalary((p) => ({ ...p, ptMonthly: e.target.value }))}/>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2 pt-2 border-t border-slate-200 dark:border-slate-700 text-xs">
+                    <div>
+                      <span className="text-slate-500">Gross Salary:</span>{" "}
+                      <strong className="text-slate-900 dark:text-slate-100">₹{grossM.toLocaleString("en-IN")}/mo</strong>{" "}
+                      <span className="text-slate-500">(₹{(grossM * 12).toLocaleString("en-IN")}/yr)</span>
+                    </div>
+                    <div className="text-right">
+                      <span className="text-slate-500">Net Payable:</span>{" "}
+                      <strong className="text-emerald-700 dark:text-emerald-400">₹{netM.toLocaleString("en-IN")}/mo</strong>{" "}
+                      <span className="text-slate-500">(₹{(netM * 12).toLocaleString("en-IN")}/yr)</span>
+                    </div>
+                  </div>
+                </div>
+                <p className="text-xs text-slate-500">
+                  This will generate the Joining Letter PDF with this salary breakup &amp; onboarding form link and email it to <strong>{joiningLead.email || "candidate"}</strong>.
+                </p>
+                <div className="flex justify-end gap-2">
+                  <Button type="button" variant="outline" onClick={() => setJoiningLead(null)}>Cancel</Button>
+                  <Button type="submit" disabled={sendingOffer}>
+                    <Send className="w-3.5 h-3.5"/> {sendingOffer ? "Sending..." : "Send Joining Letter"}
+                  </Button>
+                </div>
+              </form>
+            );
+          })()}
         </Modal>
       </div>
     );

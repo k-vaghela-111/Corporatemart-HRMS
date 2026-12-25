@@ -18,17 +18,32 @@ async function callPagarGuru(requestOf, requestPara = {}) {
     if (!apiKey) {
         throw new Error("PAGARGURU_API_KEY is not configured in server environment variables.");
     }
-    const res = await fetch(PAGARGURU_URL, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-            request_of: requestOf,
-            request_para: {
-                api_key: apiKey,
-                ...requestPara,
-            },
-        }),
-    });
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 10000);
+    let res;
+    try {
+        res = await fetch(PAGARGURU_URL, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+                request_of: requestOf,
+                request_para: {
+                    api_key: apiKey,
+                    ...requestPara,
+                },
+            }),
+            signal: controller.signal,
+        });
+    }
+    catch (err) {
+        if (err?.name === "AbortError") {
+            throw new Error(`PagarGuru ${requestOf} request timed out`);
+        }
+        throw err;
+    }
+    finally {
+        clearTimeout(timer);
+    }
     const json = await res.json().catch(() => null);
     if (!res.ok || !json) {
         throw new Error(`PagarGuru API error (${res.status})`);
@@ -67,16 +82,65 @@ function mapPagarGuruStatus(fstatus, fdayType) {
     return "ABSENT";
 }
 
+function timeToMinutes(t) {
+    const m = String(t || "").trim().match(/^(\d{1,2}):(\d{2})$/);
+    if (!m)
+        return null;
+    const hh = Number(m[1]);
+    const mm = Number(m[2]);
+    if (hh < 0 || hh > 23 || mm < 0 || mm > 59)
+        return null;
+    return hh * 60 + mm;
+}
+
+function formatTotalHours(inTime, outTime) {
+    const inMin = timeToMinutes(inTime);
+    const outMin = timeToMinutes(outTime);
+    if (inMin === null || outMin === null)
+        return "";
+    let diff = outMin - inMin;
+    if (diff <= 0)
+        return "";
+    const hrs = Math.floor(diff / 60);
+    const mins = diff % 60;
+    return `${hrs}h ${String(mins).padStart(2, "0")}m`;
+}
+
+/**
+ * Late mark rule:
+ * - In-time after 09:35 (575 mins) is considered late unless the employee completes 9 hours (540 mins) by out-time.
+ */
+function computeLateMark({ inTime, outTime, explicitLate = false, pgLateHint = false }) {
+    const inMin = timeToMinutes(inTime);
+    const outMin = timeToMinutes(outTime);
+    if (inMin !== null) {
+        if (inMin > 9 * 60 + 35) {
+            if (outMin !== null && outMin - inMin >= 9 * 60) {
+                return false;
+            }
+            return true;
+        }
+        return Boolean(explicitLate);
+    }
+    return Boolean(explicitLate) || Boolean(pgLateHint);
+}
+
 function mapPagarGuruLog(log) {
     const status = mapPagarGuruStatus(log.fstatus, log.fday_type);
     const detail = String(log.fstatus2 || "").toLowerCase();
+    const inTime = extractTime(log.fin_time);
+    const outTime = extractTime(log.fout_time);
     return {
         date: String(log.fdate || "").slice(0, 10),
         status,
-        inTime: extractTime(log.fin_time),
-        outTime: extractTime(log.fout_time),
-        lateMark: detail.includes("late"),
-        earlyGoing: detail.includes("early"),
+        inTime,
+        outTime,
+        lateMark: computeLateMark({
+            inTime,
+            outTime,
+            pgLateHint: detail.includes("late"),
+        }),
+        earlyGoing: detail.includes("early") || (Boolean(outTime) && outTime < "18:30"),
     };
 }
 
@@ -145,8 +209,13 @@ async function getLockedEmployeeIdsForMonths(months) {
     if (!runs.length)
         return new Set();
     const items = await PayrollItem.find({
-        payrollRunId: { $in: runs.map((r) => r._id) },
+        runId: { $in: runs.map((r) => r._id) },
         deletedAt: null,
+        attendanceLocked: { $ne: false },
+        $or: [
+            { attendanceUnlockedReason: { $exists: false } },
+            { attendanceUnlockedReason: "" },
+        ],
     }).select("employeeId month").lean();
     return new Set(items.map((i) => `${String(i.employeeId)}:${i.month}`));
 }
@@ -172,7 +241,9 @@ async function syncPagarGuruAttendance({ date, fromDate, endDate, actorUserId } 
     let matchedEmployees = 0;
     let skippedLocked = 0;
     const unmatchedNames = [];
+    const failedEmployees = [];
 
+    const matchedPairs = [];
     for (const pgEmp of pgEmployees) {
         const emp = matchEmployee(pgEmp);
         if (!emp) {
@@ -182,41 +253,66 @@ async function syncPagarGuruAttendance({ date, fromDate, endDate, actorUserId } 
             continue;
         }
         matchedEmployees++;
-        const logs = await callPagarGuru("PGA_ATTENDANCE_LOG_GET", {
-            empl_code: String(pgEmp.employee_code || ""),
-            from_date: from,
-            end_date: end,
-        });
+        matchedPairs.push({ pgEmp, emp });
+    }
 
-        for (const raw of logs) {
-            const mapped = mapPagarGuruLog(raw);
-            if (!/^\d{4}-\d{2}-\d{2}$/.test(mapped.date))
-                continue;
-            const month = mapped.date.slice(0, 7);
-            if (lockedSet.has(`${String(emp._id)}:${month}`)) {
-                skippedLocked++;
+    // Fetch attendance logs in parallel batches (avoids serverless timeout with 30+ employees)
+    const CONCURRENCY = 8;
+    for (let i = 0; i < matchedPairs.length; i += CONCURRENCY) {
+        const batch = matchedPairs.slice(i, i + CONCURRENCY);
+        const results = await Promise.all(batch.map(async ({ pgEmp, emp }) => {
+            try {
+                const logs = await callPagarGuru("PGA_ATTENDANCE_LOG_GET", {
+                    empl_code: String(pgEmp.employee_code || ""),
+                    from_date: from,
+                    end_date: end,
+                });
+                return { emp, logs, error: null };
+            }
+            catch (err) {
+                return {
+                    emp,
+                    logs: [],
+                    error: `${pgEmp.employee_name || pgEmp.employee_code}: ${err instanceof Error ? err.message : "Failed"}`,
+                };
+            }
+        }));
+
+        for (const { emp, logs, error } of results) {
+            if (error) {
+                failedEmployees.push(error);
                 continue;
             }
-            ops.push({
-                updateOne: {
-                    filter: { employeeId: emp._id, date: mapped.date },
-                    update: {
-                        $set: {
-                            employeeId: emp._id,
-                            date: mapped.date,
-                            month,
-                            status: mapped.status,
-                            inTime: mapped.inTime,
-                            outTime: mapped.outTime,
-                            lateMark: mapped.lateMark,
-                            earlyGoing: mapped.earlyGoing,
-                            remarks: "Synced from PagarGuru",
-                            ...(actorUserId ? { updatedBy: actorUserId } : {}),
+            for (const raw of logs) {
+                const mapped = mapPagarGuruLog(raw);
+                if (!/^\d{4}-\d{2}-\d{2}$/.test(mapped.date))
+                    continue;
+                const month = mapped.date.slice(0, 7);
+                if (lockedSet.has(`${String(emp._id)}:${month}`)) {
+                    skippedLocked++;
+                    continue;
+                }
+                ops.push({
+                    updateOne: {
+                        filter: { employeeId: emp._id, date: mapped.date },
+                        update: {
+                            $set: {
+                                employeeId: emp._id,
+                                date: mapped.date,
+                                month,
+                                status: mapped.status,
+                                inTime: mapped.inTime,
+                                outTime: mapped.outTime,
+                                lateMark: mapped.lateMark,
+                                earlyGoing: mapped.earlyGoing,
+                                remarks: "Synced from PagarGuru",
+                                ...(actorUserId ? { updatedBy: actorUserId } : {}),
+                            },
                         },
+                        upsert: true,
                     },
-                    upsert: true,
-                },
-            });
+                });
+            }
         }
     }
 
@@ -233,6 +329,7 @@ async function syncPagarGuruAttendance({ date, fromDate, endDate, actorUserId } 
         syncedRecords: ops.length,
         skippedLocked,
         unmatchedNames,
+        failedEmployees,
     };
 }
 
@@ -267,6 +364,8 @@ function startPagarGuruDailyScheduler() {
 
 module.exports = {
     getApiKey,
+    computeLateMark,
+    formatTotalHours,
     mapPagarGuruLog,
     syncPagarGuruAttendance,
     startPagarGuruDailyScheduler,

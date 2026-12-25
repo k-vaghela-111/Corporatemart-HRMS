@@ -2,6 +2,7 @@ import React, { useDeferredValue, useMemo, useState } from "react";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CalendarClock, Download, FileSpreadsheet, FileText, Mail, PhoneCall, Plus, RotateCcw, Search, Send, Trash2, Upload, UserCheck, Video } from "lucide-react";
 import { BrandedLoader, Button, Card, ConfirmModal, Input, Label, Modal, Select, StatusBadge, Textarea } from "../components/ui/primitives";
+import { Pagination } from "../components/ui/pagination";
 import { useToast } from "../components/providers";
 import { exportToExcel } from "../lib/export-excel";
 import { getTodayDate, JOB_ROLES } from "../lib/utils";
@@ -41,15 +42,60 @@ const CALL_BADGE_CLS = {
     PENDING: "bg-sky-50 text-sky-700 dark:bg-sky-950/50 dark:text-sky-300",
 };
 
+const LEAD_TYPE_TABS = [
+    { value: "ALL", label: "All Leads" },
+    { value: "MASTER_DATA", label: "master_data" },
+    { value: "SELECTED_CANDIDATE", label: "selected_candidate" },
+];
+
+const LEAD_TYPE_BADGE = {
+    MASTER_DATA: { label: "master_data", cls: "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300" },
+    SELECTED_CANDIDATE: { label: "selected_candidate", cls: "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300" },
+};
+
+const SOURCE_BADGE_CLS = {
+    APNA: "bg-indigo-50 text-indigo-700 dark:bg-indigo-950/50 dark:text-indigo-300",
+    LINKEDIN: "bg-sky-50 text-sky-700 dark:bg-sky-950/50 dark:text-sky-300",
+    WORKINDIA: "bg-amber-50 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300",
+    REFRENCE: "bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300",
+    REFERENCE: "bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300",
+    META: "bg-blue-50 text-blue-700 dark:bg-blue-950/50 dark:text-blue-300",
+    INDEED: "bg-purple-50 text-purple-700 dark:bg-purple-950/50 dark:text-purple-300",
+};
+
+function getSourceBadgeCls(source) {
+    const up = String(source || "").trim().toUpperCase();
+    for (const key of Object.keys(SOURCE_BADGE_CLS)) {
+        if (up.includes(key))
+            return SOURCE_BADGE_CLS[key];
+    }
+    return "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300";
+}
+
+function formatLeadDate(lead) {
+    const raw = lead?.selectionDate || lead?.createdAt;
+    if (!raw)
+        return "-";
+    const d = new Date(raw);
+    if (isNaN(d.getTime()))
+        return String(raw).slice(0, 10);
+    return d.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric", timeZone: "UTC" });
+}
+
+const PAGE_SIZE = 20;
+
 export default function LeadsPage() {
     const qc = useQueryClient();
     const { toast } = useToast();
 
     const [search, setSearch] = useState("");
     const deferredSearch = useDeferredValue(search);
+    const [leadTypeFilter, setLeadTypeFilter] = useState("ALL");
     const [callFilter, setCallFilter] = useState("ALL");
     const [roleFilter, setRoleFilter] = useState("ALL");
     const [finalFilter, setFinalFilter] = useState("ALL");
+    const [selectedDate, setSelectedDate] = useState("");
+    const [page, setPage] = useState(1);
 
     const [addOpen, setAddOpen] = useState(false);
     const [newLead, setNewLead] = useState({ name: "", phone: "", email: "", city: "", experience: "", source: "", remarks: "" });
@@ -88,8 +134,8 @@ export default function LeadsPage() {
     const [dailyCallsDate, setDailyCallsDate] = useState(getTodayDate());
 
     const { data, isLoading } = useQuery({
-        queryKey: ["hiring-leads", callFilter, roleFilter, finalFilter, deferredSearch],
-        queryFn: () => fetch(`/api/leads?callStatus=${encodeURIComponent(callFilter)}&interestedRole=${encodeURIComponent(roleFilter)}&finalStatus=${encodeURIComponent(finalFilter)}&search=${encodeURIComponent(deferredSearch)}`, { credentials: "include" }).then((r) => r.json()),
+        queryKey: ["hiring-leads", leadTypeFilter, callFilter, roleFilter, finalFilter, selectedDate, deferredSearch, page],
+        queryFn: () => fetch(`/api/leads?leadType=${encodeURIComponent(leadTypeFilter)}&callStatus=${encodeURIComponent(callFilter)}&interestedRole=${encodeURIComponent(roleFilter)}&finalStatus=${encodeURIComponent(finalFilter)}&date=${encodeURIComponent(selectedDate)}&search=${encodeURIComponent(deferredSearch)}&page=${page}&limit=${PAGE_SIZE}`, { credentials: "include" }).then((r) => r.json()),
         placeholderData: keepPreviousData,
     });
 
@@ -99,13 +145,15 @@ export default function LeadsPage() {
     });
 
     const leads = data?.leads || [];
+    const totalLeads = data?.total ?? leads.length;
+    const typeCounts = data?.counts || { all: totalLeads, masterData: 0, selectedCandidate: 0 };
 
-    const stats = useMemo(() => ({
+    const stats = data?.stats || {
         total: leads.filter((l) => !["SELECTED", "REJECTED", "NOT_INTERESTED"].includes(l.finalStatus)).length,
         hot: leads.filter((l) => l.callStatus === "HOT").length,
         scheduled: leads.filter((l) => Boolean(l.interviewDate)).length,
         selected: leads.filter((l) => l.finalStatus === "SELECTED").length,
-    }), [leads]);
+    };
 
     async function patchLead(id, payload, successMsg) {
         const res = await fetch(`/api/leads/${id}`, {
@@ -364,6 +412,8 @@ export default function LeadsPage() {
             { header: "Email", key: "email" },
             { header: "City", key: "city" },
             { header: "Experience", key: "experience" },
+            { header: "Source", key: "source" },
+            { header: "Date", key: "leadDate" },
             { header: "Call Status", key: "callStatus" },
             { header: "Interested Role", key: "interestedRole" },
             { header: "Interview Date", key: "interviewDate" },
@@ -372,7 +422,7 @@ export default function LeadsPage() {
             { header: "Date of Joining", key: "dateOfJoining" },
             { header: "Offer Status", key: "offerStatus" },
             { header: "Remarks", key: "remarks" },
-        ], leads);
+        ], leads.map((l) => ({ ...l, leadDate: formatLeadDate(l) })));
     }
 
     return (
@@ -419,30 +469,73 @@ export default function LeadsPage() {
           </Card>
         </div>
 
+        <div className="flex flex-wrap items-center gap-2">
+          {LEAD_TYPE_TABS.map((tab) => {
+              const count = tab.value === "ALL" ? typeCounts.all : tab.value === "MASTER_DATA" ? typeCounts.masterData : typeCounts.selectedCandidate;
+              const active = leadTypeFilter === tab.value;
+              return (
+                <button
+                  key={tab.value}
+                  type="button"
+                  onClick={() => { setLeadTypeFilter(tab.value); setPage(1); }}
+                  className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold border transition-colors cursor-pointer ${active
+                      ? tab.value === "SELECTED_CANDIDATE"
+                          ? "bg-emerald-600 text-white border-emerald-600 shadow-sm"
+                          : "bg-sky-600 text-white border-sky-600 shadow-sm"
+                      : "bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/70"}`}
+                >
+                  <span>{tab.label}</span>
+                  <span className={`px-1.5 py-0.5 rounded-md text-[11px] tabular-nums ${active ? "bg-white/20 text-white" : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300"}`}>
+                    {count.toLocaleString("en-IN")}
+                  </span>
+                </button>
+              );
+          })}
+        </div>
+
         <Card className="p-4">
           <div className="flex flex-col xl:flex-row xl:items-center gap-3">
             <div className="relative flex-1 min-w-0">
               <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3 pointer-events-none"/>
-              <Input placeholder="Search name, phone, email, city, or role..." value={search} onChange={(e) => setSearch(e.target.value)} className="pl-10"/>
+              <Input placeholder="Search name, phone, email, city, role, or source..." value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }} className="pl-10"/>
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 xl:flex xl:items-center shrink-0">
-              <Select value={callFilter} onChange={(e) => setCallFilter(e.target.value)} className="xl:w-40">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 xl:flex xl:items-center shrink-0">
+              <Select value={leadTypeFilter} onChange={(e) => { setLeadTypeFilter(e.target.value); setPage(1); }} className="xl:w-44">
+                <option value="ALL">All Datasets</option>
+                <option value="MASTER_DATA">master_data</option>
+                <option value="SELECTED_CANDIDATE">selected_candidate</option>
+              </Select>
+              <Select value={callFilter} onChange={(e) => { setCallFilter(e.target.value); setPage(1); }} className="xl:w-40">
                 <option value="ALL">All Call Status</option>
                 {CALL_STATUS_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
               </Select>
-              <Select value={roleFilter} onChange={(e) => setRoleFilter(e.target.value)} className="xl:w-36">
+              <Select value={roleFilter} onChange={(e) => { setRoleFilter(e.target.value); setPage(1); }} className="xl:w-36">
                 <option value="ALL">All Roles</option>
                 {ROLE_OPTIONS.filter((r) => r.value).map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}
               </Select>
-              <Select value={finalFilter} onChange={(e) => setFinalFilter(e.target.value)} className="xl:w-40">
+              <Select value={finalFilter} onChange={(e) => { setFinalFilter(e.target.value); setPage(1); }} className="xl:w-40">
                 <option value="ALL">All Final Status</option>
                 {FINAL_STATUS_OPTIONS.filter((o) => o.value).map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
               </Select>
             </div>
-            {(search.trim() || callFilter !== "ALL" || roleFilter !== "ALL" || finalFilter !== "ALL") && (
-              <Button type="button" size="sm" variant="outline" onClick={() => { setSearch(""); setCallFilter("ALL"); setRoleFilter("ALL"); setFinalFilter("ALL"); }} className="h-10 shrink-0">
+            {(search.trim() || leadTypeFilter !== "ALL" || callFilter !== "ALL" || roleFilter !== "ALL" || finalFilter !== "ALL" || selectedDate) && (
+              <Button type="button" size="sm" variant="outline" onClick={() => { setSearch(""); setLeadTypeFilter("ALL"); setCallFilter("ALL"); setRoleFilter("ALL"); setFinalFilter("ALL"); setSelectedDate(""); setPage(1); }} className="h-10 shrink-0">
                 <RotateCcw className="w-3.5 h-3.5"/> Clear
               </Button>
+            )}
+          </div>
+          <div className="flex flex-wrap items-center gap-2.5 mt-3 pt-3 border-t border-slate-100 dark:border-slate-800">
+            <Label className="mb-0 text-xs font-semibold text-slate-500 dark:text-slate-400">Date:</Label>
+            <Input type="date" value={selectedDate} onChange={(e) => { setSelectedDate(e.target.value); setPage(1); }} className="h-9 w-44 text-xs"/>
+            <Button type="button" size="sm" variant="outline" onClick={() => { setSelectedDate(getTodayDate()); setPage(1); }} className="h-9 text-xs">
+              Today
+            </Button>
+            {selectedDate ? (
+              <Button type="button" size="sm" variant="ghost" onClick={() => { setSelectedDate(""); setPage(1); }} className="h-9 text-xs text-slate-500">
+                Show All Dates
+              </Button>
+            ) : (
+              <span className="text-xs text-slate-400">Showing all dates</span>
             )}
           </div>
         </Card>
@@ -459,9 +552,29 @@ export default function LeadsPage() {
               <div key={lead._id} className="p-4 space-y-3">
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <div className="font-semibold text-slate-900 dark:text-slate-100">{lead.name}</div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="font-semibold text-slate-900 dark:text-slate-100">{lead.name}</span>
+                      {lead.leadType && LEAD_TYPE_BADGE[lead.leadType] && (
+                        <span className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${LEAD_TYPE_BADGE[lead.leadType].cls}`}>
+                          {LEAD_TYPE_BADGE[lead.leadType].label}
+                        </span>
+                      )}
+                      {lead.candidateOutcome && (
+                        <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
+                          {lead.candidateOutcome}
+                        </span>
+                      )}
+                    </div>
                     <div className="text-xs text-slate-500">
                       {[lead.phone, lead.city, lead.experience].filter(Boolean).join(" · ") || "No contact info"}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5 mt-1 text-[11px]">
+                      {lead.source && (
+                        <span className={`px-1.5 py-0.5 rounded font-semibold ${getSourceBadgeCls(lead.source)}`}>
+                          {lead.source}
+                        </span>
+                      )}
+                      <span className="text-slate-500 dark:text-slate-400 font-mono">{formatLeadDate(lead)}</span>
                     </div>
                     {lead.email && <p className="text-xs text-sky-600 dark:text-sky-400 break-all">{lead.email}</p>}
                   </div>
@@ -553,6 +666,8 @@ export default function LeadsPage() {
               <thead className="bg-slate-50 dark:bg-slate-800/80 text-xs uppercase text-slate-500 dark:text-slate-300 border-b border-slate-200 dark:border-slate-800">
                 <tr>
                   <th className="px-4 py-3">Candidate</th>
+                  <th className="px-4 py-3 whitespace-nowrap">Date</th>
+                  <th className="px-4 py-3 whitespace-nowrap">Source</th>
                   <th className="px-4 py-3">Call Status</th>
                   <th className="px-4 py-3">Interested Role</th>
                   <th className="px-4 py-3">Intro Video</th>
@@ -564,17 +679,29 @@ export default function LeadsPage() {
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                 {isLoading ? (
-                  <tr><td colSpan={8}><BrandedLoader label="Loading hiring leads..."/></td></tr>
+                  <tr><td colSpan={10}><BrandedLoader label="Loading hiring leads..."/></td></tr>
                 ) : leads.length === 0 ? (
                   <tr>
-                    <td colSpan={8} className="px-4 py-12 text-center text-slate-500">
+                    <td colSpan={10} className="px-4 py-12 text-center text-slate-500">
                       No leads found. Click <strong>Import Excel / CSV</strong> or <strong>Add Lead</strong> to begin.
                     </td>
                   </tr>
                 ) : leads.map((lead) => (
                   <tr key={lead._id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/35 transition-colors">
-                    <td className="px-4 py-3.5 min-w-48">
-                      <p className="font-bold text-slate-900 dark:text-white">{lead.name}</p>
+                    <td className="px-4 py-3.5 min-w-52">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <p className="font-bold text-slate-900 dark:text-white">{lead.name}</p>
+                        {lead.leadType && LEAD_TYPE_BADGE[lead.leadType] && (
+                          <span className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${LEAD_TYPE_BADGE[lead.leadType].cls}`}>
+                            {LEAD_TYPE_BADGE[lead.leadType].label}
+                          </span>
+                        )}
+                        {lead.candidateOutcome && (
+                          <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
+                            {lead.candidateOutcome}
+                          </span>
+                        )}
+                      </div>
                       <p className="text-xs text-slate-500 dark:text-slate-400 flex items-center gap-1.5 flex-wrap">
                         <span>{lead.phone || "No phone"} {lead.city ? `· ${lead.city}` : ""}</span>
                         {lead.phone && (
@@ -589,7 +716,26 @@ export default function LeadsPage() {
                         )}
                       </p>
                       {lead.email && <p className="text-xs text-sky-600 dark:text-sky-400 truncate max-w-52">{lead.email}</p>}
-                      {lead.experience && <p className="text-[11px] text-slate-400 mt-0.5">{lead.experience}</p>}
+                      {(lead.experience || lead.offerSalaryFix) && (
+                        <p className="text-[11px] text-slate-400 mt-0.5">
+                          {[lead.experience, lead.offerSalaryFix ? `Offer: ${lead.offerSalaryFix}${lead.offerVariable ? ` + ${lead.offerVariable} var` : ""}` : ""].filter(Boolean).join(" · ")}
+                        </p>
+                      )}
+                      {lead.remarks && <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 truncate max-w-64" title={lead.remarks}>{lead.remarks}</p>}
+                    </td>
+
+                    <td className="px-4 py-3.5 text-xs font-mono text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                      {formatLeadDate(lead)}
+                    </td>
+
+                    <td className="px-4 py-3.5 whitespace-nowrap">
+                      {lead.source ? (
+                        <span className={`inline-flex px-2 py-0.5 rounded-md text-[11px] font-semibold ${getSourceBadgeCls(lead.source)}`}>
+                          {lead.source}
+                        </span>
+                      ) : (
+                        <span className="text-xs text-slate-400">-</span>
+                      )}
                     </td>
 
                     <td className="px-4 py-3.5">
@@ -702,6 +848,7 @@ export default function LeadsPage() {
               </tbody>
             </table>
           </div>
+          <Pagination page={page} totalItems={totalLeads} pageSize={PAGE_SIZE} onPageChange={setPage}/>
         </Card>
 
         {/* Add Lead Modal */}

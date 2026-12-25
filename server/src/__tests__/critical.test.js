@@ -217,5 +217,21 @@ describe("Security helpers & input sanitization", () => {
             lateMark: false,
             earlyGoing: false,
         });
+        expect(mapPagarGuruLog({ fdate: "2026-12-22", fstatus: "Present", fstatus2: "Late Commers", fin_time: "2026-12-22 09:50:00", fout_time: "2026-12-22 18:50:00" })).toEqual({
+            date: "2026-12-22",
+            status: "PRESENT",
+            inTime: "09:50",
+            outTime: "18:50",
+            lateMark: false,
+            earlyGoing: false,
+        });
+        expect(mapPagarGuruLog({ fdate: "2026-12-22", fstatus: "Present", fstatus2: "", fin_time: "2026-12-22 09:35:00", fout_time: "2026-12-22 18:35:00" })).toEqual({
+            date: "2026-12-22",
+            status: "PRESENT",
+            inTime: "09:35",
+            outTime: "18:35",
+            lateMark: false,
+            earlyGoing: false,
+        });
     });
 });

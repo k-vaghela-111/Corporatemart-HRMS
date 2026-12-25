@@ -17,6 +17,18 @@ const HiringLeadSchema = new mongoose_1.Schema({
     city: { type: String, default: "", trim: true, maxlength: 120 },
     experience: { type: String, default: "", trim: true, maxlength: 200 },
     source: { type: String, default: "", trim: true, maxlength: 120 },
+    leadType: {
+        type: String,
+        enum: ["MASTER_DATA", "SELECTED_CANDIDATE", ""],
+        default: "",
+        index: true,
+    },
+    sourceRowKey: { type: String, default: "", trim: true, maxlength: 120 },
+    department: { type: String, default: "", trim: true, maxlength: 80 },
+    selectionDate: { type: String, default: "", trim: true, maxlength: 40 },
+    offerSalaryFix: { type: String, default: "", trim: true, maxlength: 40 },
+    offerVariable: { type: String, default: "", trim: true, maxlength: 40 },
+    candidateOutcome: { type: String, default: "", trim: true, maxlength: 80 },
     callStatus: {
         type: String,
         enum: ["PENDING", "HOT", "WARM", "LOST", "NOT_PICKUP", "INTERESTED", "NOT_INTERESTED", "INTERVIEW_SCHEDULED"],
@@ -87,6 +99,13 @@ const HiringLeadSchema = new mongoose_1.Schema({
         index: true,
     },
     dateOfJoining: { type: String, default: "", trim: true },
+    joiningSalary: {
+        basicMonthly: { type: Number, default: 0 },
+        hraMonthly: { type: Number, default: 0 },
+        variableMonthly: { type: Number, default: 0 },
+        otherAllowanceMonthly: { type: Number, default: 0 },
+        ptMonthly: { type: Number, default: 0 },
+    },
     offerStatus: {
         type: String,
         enum: ["NOT_SENT", "SENT", "FAILED"],
@@ -112,6 +131,8 @@ const HiringLeadSchema = new mongoose_1.Schema({
 }, { timestamps: true });
 
 HiringLeadSchema.index({ deletedAt: 1, createdAt: -1 });
+HiringLeadSchema.index({ deletedAt: 1, leadType: 1, createdAt: -1 });
+HiringLeadSchema.index({ sourceRowKey: 1 }, { sparse: true });
 HiringLeadSchema.index({ deletedAt: 1, callStatus: 1, finalStatus: 1 });
 HiringLeadSchema.index({ deletedAt: 1, "callLogs.date": 1 });
 HiringLeadSchema.index({ introToken: 1 }, { sparse: true });

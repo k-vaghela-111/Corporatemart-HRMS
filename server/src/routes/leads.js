@@ -194,24 +194,41 @@ async function generateAndSendOfferForLead(lead, settings, req) {
     const onboardingUrl = `${clientUrl}/join?token=${lead.onboardingToken}`;
     const roleLabel = lead.interestedRole || "Team Member";
 
-    const offerPdfBuffer = await (0, pdf_1.generateOfferLetterPdf)({
-        companyName,
-        companyAddress: settings?.companyAddress || "",
-        companyLogoBuffer,
-        candidateName: lead.name,
-        candidateEmail: lead.email,
-        candidatePhone: lead.phone,
-        role: roleLabel,
-        dateOfJoining: lead.dateOfJoining,
-        onboardingUrl,
-        templateText: settings?.offerLetterTemplateText || "",
-    });
+    const sal = lead.joiningSalary || {};
+    const hasSalary = (Number(sal.basicMonthly) || 0) + (Number(sal.hraMonthly) || 0) + (Number(sal.variableMonthly) || 0) + (Number(sal.otherAllowanceMonthly) || 0) > 0;
+    const isJoining = Boolean(req?.body?.isJoiningLetter) || hasSalary;
+    const pdfBuffer = isJoining
+        ? await (0, pdf_1.generateJoiningLetterPdf)({
+            companyName,
+            companyAddress: settings?.companyAddress || "",
+            companyLogoBuffer,
+            candidateName: lead.name,
+            candidateEmail: lead.email,
+            candidatePhone: lead.phone,
+            role: roleLabel,
+            dateOfJoining: lead.dateOfJoining,
+            onboardingUrl,
+            salary: sal,
+            templateText: settings?.offerLetterTemplateText || "",
+        })
+        : await (0, pdf_1.generateOfferLetterPdf)({
+            companyName,
+            companyAddress: settings?.companyAddress || "",
+            companyLogoBuffer,
+            candidateName: lead.name,
+            candidateEmail: lead.email,
+            candidatePhone: lead.phone,
+            role: roleLabel,
+            dateOfJoining: lead.dateOfJoining,
+            onboardingUrl,
+            templateText: settings?.offerLetterTemplateText || "",
+        });
 
     const safeName = lead.name.replace(/[^a-zA-Z0-9_-]/g, "_") || "Candidate";
     const attachments = [
         {
-            filename: `Offer-Letter-${safeName}.pdf`,
-            content: offerPdfBuffer,
+            filename: `${isJoining ? "Joining-Letter" : "Offer-Letter"}-${safeName}.pdf`,
+            content: pdfBuffer,
             contentType: "application/pdf",
         },
     ];
@@ -242,14 +259,15 @@ async function generateAndSendOfferForLead(lead, settings, req) {
         });
     }
 
+    const docLabel = isJoining ? "Appointment / Joining Letter" : "Offer Letter";
     const html = (0, email_template_1.buildBrandedEmail)({
         companyName,
         companyAddress: settings?.companyAddress || undefined,
         hasLogoCid: Boolean(emailLogoBuf),
-        title: "Offer Letter & Digital Onboarding",
+        title: `${docLabel} & Digital Onboarding`,
         subtitle: `${roleLabel} · Appointment Confirmation`,
         greeting: `Dear <strong>${(0, email_template_1.escHtml)(lead.name)}</strong>,`,
-        intro: `Congratulations! Following our selection process, we are pleased to offer you the position of <strong>${(0, email_template_1.escHtml)(roleLabel)}</strong> at <strong>${(0, email_template_1.escHtml)(companyName)}</strong>.`,
+        intro: `Congratulations! Following our selection process, we are pleased to ${isJoining ? "confirm your appointment as" : "offer you the position of"} <strong>${(0, email_template_1.escHtml)(roleLabel)}</strong> at <strong>${(0, email_template_1.escHtml)(companyName)}</strong>.`,
         details: [
             { label: "Candidate Name", value: lead.name },
             { label: "Selected Role / Designation", value: roleLabel },
@@ -260,14 +278,14 @@ async function generateAndSendOfferForLead(lead, settings, req) {
                 rawHtml: true,
             },
         ],
-        bodyHtml: `<p style="margin:0 0 12px;">Your personalized <strong>Offer Letter PDF</strong> is attached to this email for your records. Before your joining date, please complete your digital onboarding and KYC verification (Photo, Aadhaar, PAN, and Bank details) using the button below.</p>`,
+        bodyHtml: `<p style="margin:0 0 12px;">Your personalized <strong>${docLabel} PDF</strong> is attached to this email for your records. Before your joining date, please complete your digital onboarding and KYC verification (Photo, Aadhaar, PAN, and Bank details) using the button below.</p>`,
         ctaLabel: "Complete Digital Onboarding Form",
         ctaUrl: onboardingUrl,
     });
 
     return mail_1.mailService.send({
         to: lead.email.trim(),
-        subject: `Offer Letter & Onboarding Form (${roleLabel}) - ${companyName}`,
+        subject: `${docLabel} & Onboarding Form (${roleLabel}) - ${companyName}`,
         html,
         attachments,
     });
@@ -277,10 +295,35 @@ router.get("/", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req, res) => {
     const callStatus = String(req.query.callStatus || "ALL");
     const finalStatus = String(req.query.finalStatus || "ALL");
     const interestedRole = String(req.query.interestedRole || "ALL");
+    const leadType = String(req.query.leadType || "ALL").trim().toUpperCase();
+    const fromDate = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.fromDate || "")) ? String(req.query.fromDate) : "";
+    const toDate = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.toDate || "")) ? String(req.query.toDate) : "";
+    const exactDate = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.date || "")) ? String(req.query.date) : "";
     const search = String(req.query.search || "").trim();
+    const pageRaw = Number.parseInt(String(req.query.page || "1"), 10);
+    const limitRaw = Number.parseInt(String(req.query.limit || "20"), 10);
+    const page = Number.isFinite(pageRaw) && pageRaw > 0 ? pageRaw : 1;
+    const limit = Number.isFinite(limitRaw) && limitRaw > 0 ? Math.min(limitRaw, 500) : 20;
 
     await (0, db_1.connectDB)();
-    const filter = { deletedAt: null };
+    const baseFilter = { deletedAt: null };
+    const filter = { ...baseFilter };
+    if (leadType === "MASTER_DATA" || leadType === "SELECTED_CANDIDATE") {
+        filter.leadType = leadType;
+    }
+    if (exactDate) {
+        filter.createdAt = {
+            $gte: new Date(`${exactDate}T00:00:00.000Z`),
+            $lte: new Date(`${exactDate}T23:59:59.999Z`),
+        };
+    }
+    else if (fromDate || toDate) {
+        filter.createdAt = {};
+        if (fromDate)
+            filter.createdAt.$gte = new Date(`${fromDate}T00:00:00.000Z`);
+        if (toDate)
+            filter.createdAt.$lte = new Date(`${toDate}T23:59:59.999Z`);
+    }
     if (callStatus && callStatus !== "ALL")
         filter.callStatus = callStatus;
     if (finalStatus && finalStatus !== "ALL")
@@ -295,16 +338,48 @@ router.get("/", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req, res) => {
             { email: { $regex: safeSearch, $options: "i" } },
             { city: { $regex: safeSearch, $options: "i" } },
             { interestedRole: { $regex: safeSearch, $options: "i" } },
+            { source: { $regex: safeSearch, $options: "i" } },
+            { department: { $regex: safeSearch, $options: "i" } },
+            { candidateOutcome: { $regex: safeSearch, $options: "i" } },
         ];
     }
 
-    const leads = await HiringLead_1.HiringLead.find(filter)
-        .select("-callLogs")
-        .sort({ createdAt: -1 })
-        .limit(500)
-        .lean();
+    const skip = (page - 1) * limit;
+    const [leads, total, allCount, masterDataCount, selectedCandidateCount, activeCount, hotCount, scheduledCount, selectedCount] = await Promise.all([
+        HiringLead_1.HiringLead.find(filter)
+            .select("-callLogs")
+            .sort({ createdAt: -1, _id: -1 })
+            .skip(skip)
+            .limit(limit)
+            .lean(),
+        HiringLead_1.HiringLead.countDocuments(filter),
+        HiringLead_1.HiringLead.countDocuments(baseFilter),
+        HiringLead_1.HiringLead.countDocuments({ ...baseFilter, leadType: "MASTER_DATA" }),
+        HiringLead_1.HiringLead.countDocuments({ ...baseFilter, leadType: "SELECTED_CANDIDATE" }),
+        HiringLead_1.HiringLead.countDocuments({ ...filter, finalStatus: { $nin: ["SELECTED", "REJECTED", "NOT_INTERESTED"] } }),
+        HiringLead_1.HiringLead.countDocuments({ ...filter, callStatus: "HOT" }),
+        HiringLead_1.HiringLead.countDocuments({ ...filter, interviewDate: { $ne: "" } }),
+        HiringLead_1.HiringLead.countDocuments({ ...filter, finalStatus: "SELECTED" }),
+    ]);
 
-    res.json({ leads });
+    res.json({
+        leads,
+        total,
+        page,
+        limit,
+        totalPages: Math.max(1, Math.ceil(total / limit)),
+        counts: {
+            all: allCount,
+            masterData: masterDataCount,
+            selectedCandidate: selectedCandidateCount,
+        },
+        stats: {
+            total: activeCount,
+            hot: hotCount,
+            scheduled: scheduledCount,
+            selected: selectedCount,
+        },
+    });
 });
 
 router.get("/daily-calls", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req, res) => {
@@ -607,6 +682,7 @@ router.post("/", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req, res) => {
         city: zod_1.z.string().trim().max(120).optional().default(""),
         experience: zod_1.z.string().trim().max(200).optional().default(""),
         source: zod_1.z.string().trim().max(120).optional().default(""),
+        leadType: zod_1.z.enum(["MASTER_DATA", "SELECTED_CANDIDATE", ""]).optional().default(""),
         remarks: zod_1.z.string().trim().max(1000).optional().default(""),
     })
         .safeParse(req.body);
@@ -1153,11 +1229,20 @@ router.patch("/:id", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route_utils_1
         city: zod_1.z.string().trim().max(120).optional(),
         experience: zod_1.z.string().trim().max(200).optional(),
         callStatus: zod_1.z.enum(["PENDING", "HOT", "WARM", "LOST", "NOT_PICKUP", "INTERESTED", "NOT_INTERESTED", "INTERVIEW_SCHEDULED"]).optional(),
+        leadType: zod_1.z.enum(["MASTER_DATA", "SELECTED_CANDIDATE", ""]).optional(),
         interestedRole: zod_1.z.string().trim().max(80).optional(),
         interviewDate: zod_1.z.string().trim().optional(),
         interviewTime: zod_1.z.string().trim().optional(),
         finalStatus: zod_1.z.enum(["PENDING", "SELECTED", "REJECTED", "HOLD", "NOT_INTERESTED"]).optional(),
         dateOfJoining: zod_1.z.string().trim().optional(),
+        joiningSalary: zod_1.z.object({
+            basicMonthly: zod_1.z.number().min(0).max(10000000).default(0),
+            hraMonthly: zod_1.z.number().min(0).max(10000000).default(0),
+            variableMonthly: zod_1.z.number().min(0).max(10000000).default(0),
+            otherAllowanceMonthly: zod_1.z.number().min(0).max(10000000).default(0),
+            ptMonthly: zod_1.z.number().min(0).max(100000).default(0),
+        }).optional(),
+        isJoiningLetter: zod_1.z.boolean().optional(),
         remarks: zod_1.z.string().trim().max(1000).optional(),
         sendOffer: zod_1.z.boolean().optional(),
         logCall: zod_1.z.boolean().optional(),
@@ -1176,7 +1261,7 @@ router.patch("/:id", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route_utils_1
         return;
     }
 
-    const { sendOffer, logCall, callNote, ...updates } = parsed.data;
+    const { sendOffer, logCall, callNote, isJoiningLetter: _isJoiningLetter, ...updates } = parsed.data;
     if (updates.email !== undefined)
         updates.email = updates.email.toLowerCase();
     const shouldLogCall = Boolean(logCall) || (updates.callStatus !== undefined && updates.callStatus !== "PENDING");
@@ -1254,7 +1339,8 @@ router.get("/:id/offer-pdf", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route
         await HiringLead_1.HiringLead.updateOne({ _id: lead._id }, { $set: { onboardingToken } });
     }
     const clientUrl = getClientBaseUrl(req);
-    const buf = await (0, pdf_1.generateOfferLetterPdf)({
+    const isJoining = req.query.type === "joining";
+    const pdfPayload = {
         companyName: settings?.companyName || "corporate-mart",
         companyAddress: settings?.companyAddress || "",
         companyLogoBuffer,
@@ -1264,11 +1350,15 @@ router.get("/:id/offer-pdf", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route
         role: lead.interestedRole || "Team Member",
         dateOfJoining: lead.dateOfJoining || "TBD",
         onboardingUrl: `${clientUrl}/join?token=${onboardingToken}`,
+        salary: lead.joiningSalary || {},
         templateText: settings?.offerLetterTemplateText || "",
-    });
+    };
+    const buf = isJoining
+        ? await (0, pdf_1.generateJoiningLetterPdf)(pdfPayload)
+        : await (0, pdf_1.generateOfferLetterPdf)(pdfPayload);
     const safeName = lead.name.replace(/[^a-zA-Z0-9_-]/g, "_") || "Candidate";
     res.setHeader("Content-Type", "application/pdf");
-    res.setHeader("Content-Disposition", `inline; filename="Offer-Letter-${safeName}.pdf"`);
+    res.setHeader("Content-Disposition", `inline; filename="${isJoining ? "Joining-Letter" : "Offer-Letter"}-${safeName}.pdf"`);
     res.send(buf);
 }));
 

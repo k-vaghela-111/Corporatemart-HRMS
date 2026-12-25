@@ -24,6 +24,7 @@ const EmployeeLeavesPage = lazy(() => import("./pages/EmployeeLeavesPage"));
 const EmployeeHolidaysPage = lazy(() => import("./pages/EmployeeHolidaysPage"));
 const EmployeeSlipsPage = lazy(() => import("./pages/EmployeeSlipsPage"));
 const AnnouncementsPage = lazy(() => import("./pages/AnnouncementsPage"));
+const PoliciesPage = lazy(() => import("./pages/PoliciesPage"));
 const LeadsPage = lazy(() => import("./pages/LeadsPage"));
 const InterviewsPage = lazy(() => import("./pages/InterviewsPage"));
 const AdminCallsPage = lazy(() => import("./pages/AdminCallsPage"));
@@ -184,6 +185,9 @@ export default function App() {
                   </ProtectedRoute>}/>
               <Route path="/announcements" element={<ProtectedRoute allowedRoles={ALL_ROLES}>
                     <AnnouncementsPage />
+                  </ProtectedRoute>}/>
+              <Route path="/policies" element={<ProtectedRoute allowedRoles={ALL_ROLES}>
+                    <PoliciesPage />
                   </ProtectedRoute>}/>
               <Route path="/profile" element={<ProtectedRoute allowedRoles={ALL_ROLES}>
                     <ProfilePage />

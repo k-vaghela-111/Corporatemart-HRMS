@@ -22,6 +22,7 @@ const onboarding_welcome_1 = require("../lib/onboarding-welcome");
 const storage_1 = require("../lib/storage");
 const route_utils_1 = require("../lib/route-utils");
 const email_template_1 = require("../lib/email-template");
+const pagarguru_1 = require("../lib/pagarguru");
 async function getLockedEmployeeSet(month) {
     const nonDraftRuns = await PayrollRun_1.PayrollRun.find({
         month,
@@ -96,7 +97,7 @@ exports.attendanceRouter.get("/", (0, auth_1.requireRole)(["ADMIN", "HR", "EMPLO
             .sort({ employeeCode: 1 })
             .lean(),
         Attendance_1.Attendance.find(attFilter)
-            .select("employeeId date month status overtimeHours lateMark earlyGoing remarks")
+            .select("employeeId date month status inTime outTime overtimeHours lateMark earlyGoing remarks")
             .lean(),
         Attendance_1.AttendanceLock.findOne({ month }).lean(),
         Holiday_1.Holiday.find({ date: { $regex: `^${month}` } }).select("date name optional").lean(),
@@ -176,12 +177,13 @@ exports.attendanceRouter.post("/", (0, auth_1.requireRole)(["ADMIN", "HR"]), asy
         });
         return;
     }
-    const finalInTime = inTime !== undefined ? inTime : (existingRec?.inTime || "");
-    const finalOutTime = outTime !== undefined ? outTime : (existingRec?.outTime || "");
-    const computedLate = Boolean(lateMark) || (Boolean(finalInTime) && finalInTime > "09:35");
+    // In-time and out-time are read-only from PagarGuru sync / webhook
+    const finalInTime = existingRec?.inTime || "";
+    const finalOutTime = existingRec?.outTime || "";
+    const computedLate = Boolean(lateMark);
     const computedEarly = earlyGoing !== undefined
         ? Boolean(earlyGoing)
-        : (Boolean(existingRec?.earlyGoing) || (Boolean(finalOutTime) && finalOutTime < "18:30"));
+        : Boolean(existingRec?.earlyGoing);
     const record = await Attendance_1.Attendance.findOneAndUpdate({ employeeId, date }, {
         $set: {
             month,
@@ -344,6 +346,9 @@ exports.attendanceRouter.get("/bdm-report", (0, auth_1.requireRole)(["ADMIN", "E
             department: emp?.employment?.department || "",
             date: r.date,
             status: r.status,
+            inTime: r.inTime || "",
+            outTime: r.outTime || "",
+            totalHours: (0, pagarguru_1.formatTotalHours)(r.inTime, r.outTime),
             remarks: r.remarks || "",
             ...flags,
         };
@@ -545,7 +550,7 @@ exports.attendanceRouter.get("/export", (0, auth_1.requireRole)(["ADMIN", "HR"])
     ]);
     const empMap = new Map(employees.map((e) => [String(e._id), e]));
     const rows = [
-        ["EmployeeCode", "EmployeeName", "Date", "Status", "LateMark"].join(","),
+        ["EmployeeCode", "EmployeeName", "Date", "Status", "InTime", "OutTime", "TotalHours", "LateMark", "EarlyLeaving"].join(","),
     ];
     for (const r of records) {
         const emp = empMap.get(String(r.employeeId));
@@ -556,7 +561,11 @@ exports.attendanceRouter.get("/export", (0, auth_1.requireRole)(["ADMIN", "HR"])
             `"${emp.personal.fullName.replace(/"/g, '""')}"`,
             r.date,
             r.status,
+            r.inTime || "",
+            r.outTime || "",
+            (0, pagarguru_1.formatTotalHours)(r.inTime, r.outTime),
             r.lateMark ? "YES" : "NO",
+            r.earlyGoing ? "YES" : "NO",
         ].join(","));
     }
     res.setHeader("Content-Type", "text/csv; charset=utf-8");

@@ -1,11 +1,11 @@
 import React, { useState } from "react";
 import { Link, useLocation, useParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, Download, Edit3, ExternalLink, Eye, KeyRound, UserX } from "lucide-react";
-import { BrandedLoader, Button, Card, ConfirmModal, Input, Label, Modal, StatusBadge, Textarea, } from "../components/ui/primitives";
+import { ArrowLeft, Camera, Download, Edit3, ExternalLink, Eye, KeyRound, Loader2, Upload, UserX } from "lucide-react";
+import { BrandedLoader, Button, Card, ConfirmModal, Input, Label, Modal, Select, StatusBadge, Textarea, } from "../components/ui/primitives";
 import { FileUpload } from "../components/ui/file-upload";
 import { useToast } from "../components/providers";
-import { formatINR, getTodayDate } from "../lib/utils";
+import { DEPARTMENTS, formatINR, getTodayDate } from "../lib/utils";
 export default function EmployeeProfilePage() {
     const { id } = useParams();
     const location = useLocation();
@@ -35,6 +35,16 @@ export default function EmployeeProfilePage() {
     const [docsOpen, setDocsOpen] = useState(false);
     const [docEdits, setDocEdits] = useState({});
     const [savingDocs, setSavingDocs] = useState(false);
+    const [uploadingDocField, setUploadingDocField] = useState("");
+    const [personalOpen, setPersonalOpen] = useState(false);
+    const [personalForm, setPersonalForm] = useState({});
+    const [savingPersonal, setSavingPersonal] = useState(false);
+    const [workOpen, setWorkOpen] = useState(false);
+    const [workForm, setWorkForm] = useState({});
+    const [savingWork, setSavingWork] = useState(false);
+    const [idBankOpen, setIdBankOpen] = useState(false);
+    const [idBankForm, setIdBankForm] = useState({});
+    const [savingIdBank, setSavingIdBank] = useState(false);
     const { data, isLoading } = useQuery({
         queryKey: ["employee-detail", id],
         queryFn: () => fetch(`/api/employees/${id}`, { credentials: "include" }).then((r) => r.json()),
@@ -148,7 +158,9 @@ export default function EmployeeProfilePage() {
     }
     function openEditDocs() {
         setDocEdits({
+            profilePhoto: keys.profilePhoto || "",
             aadhaar: keys.aadhaar || "",
+            aadhaarBack: keys.aadhaarBack || "",
             panDoc: keys.panDoc || "",
             cheque: keys.cheque || "",
             certificate: keys.certificate || "",
@@ -157,6 +169,226 @@ export default function EmployeeProfilePage() {
             experienceLetter: keys.experienceLetter || "",
         });
         setDocsOpen(true);
+    }
+    function openEditPersonal() {
+        setPersonalForm({
+            fullName: emp.personal?.fullName || "",
+            email: emp.personal?.email || "",
+            phone: emp.personal?.phone || "",
+            dob: emp.personal?.dob || "",
+            gender: emp.personal?.gender || "Male",
+            emergencyContactName: emp.personal?.emergencyContactName || "",
+            emergencyContactRelation: emp.personal?.emergencyContactRelation || "",
+            emergencyContactPhone: emp.personal?.emergencyContactPhone || "",
+            currentAddress: emp.personal?.currentAddress || "",
+            permanentAddress: emp.personal?.permanentAddress || "",
+            profilePhotoKey: emp.personal?.profilePhotoKey || "",
+        });
+        setPersonalOpen(true);
+    }
+    async function savePersonalDetails(e) {
+        e.preventDefault();
+        setSavingPersonal(true);
+        try {
+            const res = await fetch(`/api/employees/${id}`, {
+                method: "PATCH",
+                credentials: "include",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ personal: personalForm }),
+            });
+            const d = await res.json().catch(() => ({}));
+            if (!res.ok) {
+                toast(d.error || "Failed to update personal details", "error");
+                return;
+            }
+            toast("Personal & contact details updated!", "success");
+            setPersonalOpen(false);
+            qc.invalidateQueries({ queryKey: ["employee-detail", id] });
+            qc.invalidateQueries({ queryKey: ["employees"] });
+        }
+        finally {
+            setSavingPersonal(false);
+        }
+    }
+    function openEditWork() {
+        setWorkForm({
+            department: emp.employment?.department || "",
+            designation: emp.employment?.designation || "",
+            dateOfJoining: emp.employment?.dateOfJoining || "",
+            employmentType: emp.employment?.employmentType || "FULL_TIME",
+            reportingManager: emp.employment?.reportingManager || "",
+            fatherName: emp.family?.fatherName || "",
+            fatherPhone: emp.family?.fatherPhone || "",
+            motherName: emp.family?.motherName || "",
+            spouseName: emp.family?.spouseName || "",
+            highestQualification: emp.education?.highestQualification || emp.documents?.highestQualification || "",
+            institution: emp.education?.institution || "",
+            passingYear: emp.education?.passingYear || "",
+            percentage: emp.education?.percentage || "",
+            healthStatus: emp.health?.status || "FIT",
+            healthDescription: emp.health?.description || "",
+            uan: emp.documents?.uan || "",
+            lastSalary: emp.documents?.lastSalary || "",
+        });
+        setWorkOpen(true);
+    }
+    async function saveWorkDetails(e) {
+        e.preventDefault();
+        setSavingWork(true);
+        try {
+            const payload = {
+                employment: {
+                    department: workForm.department,
+                    designation: workForm.designation,
+                    employmentType: workForm.employmentType,
+                    reportingManager: workForm.reportingManager,
+                    ...(workForm.dateOfJoining ? { dateOfJoining: workForm.dateOfJoining } : {}),
+                },
+                family: {
+                    fatherName: workForm.fatherName,
+                    fatherPhone: workForm.fatherPhone,
+                    motherName: workForm.motherName,
+                    spouseName: workForm.spouseName,
+                },
+                education: {
+                    highestQualification: workForm.highestQualification,
+                    institution: workForm.institution,
+                    passingYear: workForm.passingYear,
+                    percentage: workForm.percentage,
+                },
+                health: {
+                    status: workForm.healthStatus,
+                    description: workForm.healthDescription,
+                },
+                documents: {
+                    uan: workForm.uan,
+                    lastSalary: workForm.lastSalary,
+                    highestQualification: workForm.highestQualification,
+                },
+            };
+            const res = await fetch(`/api/employees/${id}`, {
+                method: "PATCH",
+                credentials: "include",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(payload),
+            });
+            const d = await res.json().catch(() => ({}));
+            if (!res.ok) {
+                toast(d.error || "Failed to update employment, family & education details", "error");
+                return;
+            }
+            toast("Employment, family & education details updated!", "success");
+            setWorkOpen(false);
+            qc.invalidateQueries({ queryKey: ["employee-detail", id] });
+            qc.invalidateQueries({ queryKey: ["employees"] });
+        }
+        finally {
+            setSavingWork(false);
+        }
+    }
+    function openEditIdBank() {
+        setIdBankForm({
+            aadhaarNumber: "",
+            panNumber: "",
+            holderName: emp.bank?.holderName || "",
+            bankName: emp.bank?.bankName || "",
+            accountNumber: "",
+            ifsc: emp.bank?.ifsc || "",
+            branch: emp.bank?.branch || "",
+        });
+        setIdBankOpen(true);
+    }
+    async function saveIdBankDetails(e) {
+        e.preventDefault();
+        setSavingIdBank(true);
+        try {
+            const payload = {
+                identity: {
+                    ...(idBankForm.aadhaarNumber?.trim() ? { aadhaarNumber: idBankForm.aadhaarNumber.trim() } : {}),
+                    ...(idBankForm.panNumber?.trim() ? { panNumber: idBankForm.panNumber.trim().toUpperCase() } : {}),
+                },
+                bank: {
+                    holderName: idBankForm.holderName,
+                    bankName: idBankForm.bankName,
+                    ifsc: idBankForm.ifsc?.trim().toUpperCase() || "",
+                    branch: idBankForm.branch,
+                    ...(idBankForm.accountNumber?.trim() ? { accountNumber: idBankForm.accountNumber.trim() } : {}),
+                },
+            };
+            const res = await fetch(`/api/employees/${id}`, {
+                method: "PATCH",
+                credentials: "include",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(payload),
+            });
+            const d = await res.json().catch(() => ({}));
+            if (!res.ok) {
+                toast(d.error || "Failed to update identity & bank details", "error");
+                return;
+            }
+            toast("Identity & bank details updated!", "success");
+            setRevealed({});
+            setIdBankOpen(false);
+            qc.invalidateQueries({ queryKey: ["employee-detail", id] });
+            qc.invalidateQueries({ queryKey: ["employees"] });
+        }
+        finally {
+            setSavingIdBank(false);
+        }
+    }
+    async function uploadSingleDoc(docField, file, label, { folder = "onboarding", acceptPdfOnly = false } = {}) {
+        if (!file)
+            return;
+        if (file.size > 5 * 1024 * 1024) {
+            toast(`${label} exceeds 5 MB limit`, "error");
+            return;
+        }
+        const allowed = folder === "avatars"
+            ? ["image/jpeg", "image/jpg", "image/png"]
+            : acceptPdfOnly
+                ? ["application/pdf"]
+                : ["application/pdf", "image/jpeg", "image/jpg", "image/png"];
+        if (!allowed.includes(file.type)) {
+            toast(folder === "avatars"
+                ? "Profile photo must be JPG or PNG"
+                : acceptPdfOnly
+                    ? "Bank proof must be a PDF file"
+                    : "Only PDF, JPG, and PNG files are allowed", "error");
+            return;
+        }
+        setUploadingDocField(docField);
+        try {
+            const fd = new FormData();
+            fd.append("folder", folder);
+            fd.append("file", file);
+            const upRes = await fetch("/api/files/upload", {
+                method: "POST",
+                credentials: "include",
+                body: fd,
+            });
+            const upData = await upRes.json().catch(() => ({}));
+            if (!upRes.ok || !upData.key) {
+                toast(upData.error || `Failed to upload ${label}`, "error");
+                return;
+            }
+            const patchRes = await fetch(`/api/employees/${id}`, {
+                method: "PATCH",
+                credentials: "include",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ docKeys: { [docField]: upData.key } }),
+            });
+            const patchData = await patchRes.json().catch(() => ({}));
+            if (!patchRes.ok) {
+                toast(patchData.error || `Failed to save ${label}`, "error");
+                return;
+            }
+            toast(`${label} uploaded & saved!`, "success");
+            qc.invalidateQueries({ queryKey: ["employee-detail", id] });
+            qc.invalidateQueries({ queryKey: ["employees"] });
+        }
+        finally {
+            setUploadingDocField("");
+        }
     }
     function handleSaveDocs(e) {
         e.preventDefault();
@@ -279,20 +511,40 @@ export default function EmployeeProfilePage() {
       </div>
 
       <Card className="p-5">
-        <div className="flex flex-col sm:flex-row sm:items-center gap-5">
-          {data?.docUrls?.profilePhoto ? (
-            <div className="w-24 h-32 rounded-2xl border-2 border-slate-200 dark:border-slate-700 shadow-sm overflow-hidden shrink-0 bg-slate-100 dark:bg-slate-900">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-5">
+          <div className="flex flex-col sm:flex-row sm:items-center gap-5 min-w-0">
+          <div className="relative w-24 h-32 rounded-2xl border-2 border-slate-200 dark:border-slate-700 shadow-sm overflow-hidden shrink-0 bg-slate-100 dark:bg-slate-900 group">
+            {data?.docUrls?.profilePhoto ? (
               <img
                 src={data.docUrls.profilePhoto}
                 alt={emp.personal.fullName}
                 className="w-full h-full object-cover object-top"
               />
-            </div>
-          ) : (
-            <div className="w-24 h-32 rounded-2xl bg-sky-500/10 border-2 border-sky-500/20 flex items-center justify-center text-sky-600 dark:text-sky-400 font-bold text-3xl shrink-0">
-              {emp.personal.fullName?.charAt(0)?.toUpperCase() || "E"}
-            </div>
-          )}
+            ) : (
+              <div className="w-full h-full bg-sky-500/10 flex items-center justify-center text-sky-600 dark:text-sky-400 font-bold text-3xl">
+                {emp.personal.fullName?.charAt(0)?.toUpperCase() || "E"}
+              </div>
+            )}
+            <label className="absolute inset-x-0 bottom-0 bg-slate-900/70 hover:bg-slate-900/85 text-white text-[10px] font-semibold py-1.5 flex items-center justify-center gap-1 cursor-pointer transition-colors">
+              {uploadingDocField === "profilePhoto" ? (
+                <Loader2 className="w-3 h-3 animate-spin"/>
+              ) : (
+                <Camera className="w-3 h-3"/>
+              )}
+              <span>{data?.docUrls?.profilePhoto ? "Change" : "Upload"}</span>
+              <input
+                type="file"
+                accept="image/jpeg,image/png"
+                disabled={uploadingDocField === "profilePhoto"}
+                className="hidden"
+                onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    e.target.value = "";
+                    uploadSingleDoc("profilePhoto", f, "Profile Photo", { folder: "avatars" });
+                }}
+              />
+            </label>
+          </div>
           <div className="space-y-1.5 min-w-0">
             <div className="flex flex-wrap items-center gap-2.5">
               <h1 className="text-2xl font-bold tracking-tight">{emp.personal.fullName}</h1>
@@ -306,6 +558,15 @@ export default function EmployeeProfilePage() {
               <span>Joined: <strong className="text-slate-700 dark:text-slate-200">{emp.employment.dateOfJoining}</strong></span>
               <span>Type: <strong className="text-slate-700 dark:text-slate-200">{emp.employment.employmentType?.replace(/_/g, " ") || "-"}</strong></span>
             </div>
+          </div>
+          </div>
+          <div className="flex flex-wrap gap-2 shrink-0">
+            <Button size="sm" variant="outline" onClick={openEditPersonal}>
+              <Edit3 className="w-3.5 h-3.5"/> Edit Details
+            </Button>
+            <Button size="sm" variant="outline" onClick={openEditDocs}>
+              <Upload className="w-3.5 h-3.5 text-sky-600"/> Upload Docs
+            </Button>
           </div>
         </div>
       </Card>
@@ -325,9 +586,14 @@ export default function EmployeeProfilePage() {
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <Card className="p-4 sm:p-5 space-y-5 lg:col-span-2 min-w-0">
           <div>
-            <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-3">
-              Personal &amp; Contact Details
-            </h2>
+            <div className="flex items-center justify-between gap-2 mb-3">
+              <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                Personal &amp; Contact Details
+              </h2>
+              <Button size="sm" variant="outline" onClick={openEditPersonal}>
+                <Edit3 className="w-3.5 h-3.5"/> Edit
+              </Button>
+            </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4 text-sm">
               <div>
                 <p className="text-xs text-slate-400">Full Name</p>
@@ -374,9 +640,14 @@ export default function EmployeeProfilePage() {
           </div>
 
           <div className="pt-4 border-t border-slate-200 dark:border-slate-800">
-            <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-3">
-              Employment, Family &amp; Education
-            </h2>
+            <div className="flex items-center justify-between gap-2 mb-3">
+              <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                Employment, Family &amp; Education
+              </h2>
+              <Button size="sm" variant="outline" onClick={openEditWork}>
+                <Edit3 className="w-3.5 h-3.5"/> Edit
+              </Button>
+            </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4 text-sm">
               <div>
                 <p className="text-xs text-slate-400">Department &amp; Role</p>
@@ -430,9 +701,14 @@ export default function EmployeeProfilePage() {
           </div>
 
           <div className="pt-4 border-t border-slate-200 dark:border-slate-800">
-            <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-3">
-              Identity &amp; Bank Details
-            </h2>
+            <div className="flex items-center justify-between gap-2 mb-3">
+              <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                Identity &amp; Bank Details
+              </h2>
+              <Button size="sm" variant="outline" onClick={openEditIdBank}>
+                <Edit3 className="w-3.5 h-3.5"/> Edit
+              </Button>
+            </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4 text-sm">
               <div>
                 <p className="text-xs text-slate-400">Aadhaar</p>
@@ -479,25 +755,59 @@ export default function EmployeeProfilePage() {
           <div className="pt-3 border-t border-slate-200 dark:border-slate-800">
             <div className="flex items-center justify-between mb-2">
               <p className="text-xs font-bold uppercase text-slate-400">
-                Uploaded Documents (Click to Open)
+                Documents &amp; Uploads
               </p>
               <Button size="sm" variant="outline" onClick={openEditDocs}>
-                Update Docs
+                <Upload className="w-3.5 h-3.5"/> Upload / Update All
               </Button>
             </div>
             <div className="divide-y divide-slate-100 dark:divide-slate-800 rounded-xl border border-slate-200/80 dark:border-slate-800 overflow-hidden">
               {[
-            ["Aadhaar Document", keys.aadhaar || emp.identity?.aadhaarFrontKey || emp.identity?.aadhaarBackKey, urls.aadhaar],
-            ["PAN Document", keys.panDoc || emp.identity?.panDocKey, urls.panDoc],
-            ["Bank Account Proof PDF", keys.cheque || emp.bank?.chequeKey, urls.cheque],
-            ["Last Salary Slip", keys.lastSlip || emp.documents?.lastSlipKey, urls.lastSlip],
-            ["Joining Letter (Last Company)", keys.joiningLetter || emp.documents?.joiningLetterKey, urls.joiningLetter],
-            ["Experience Letter", keys.experienceLetter || emp.documents?.experienceLetterKey, urls.experienceLetter],
-            ["Qualification Certificate", keys.certificate || emp.documents?.certificateKey, urls.certificate],
-        ].filter(([, key, url]) => Boolean(key || url)).map(([label, key, url]) => (<button type="button" key={label} onClick={() => openDocFile(key, url, label)} className="w-full text-left flex items-center justify-between px-3 py-2.5 text-xs bg-white dark:bg-slate-900 hover:bg-sky-50/70 dark:hover:bg-slate-800/70 transition-colors cursor-pointer">
-                    <span className="font-medium text-slate-700 dark:text-slate-200">{label}</span>
-                    <span className="font-semibold text-sky-600 dark:text-sky-400">Open ↗</span>
-                  </button>))}
+            { field: "profilePhoto", label: "Profile Photo (JPG/PNG)", key: keys.profilePhoto || emp.personal?.profilePhotoKey, url: urls.profilePhoto, folder: "avatars", accept: "image/jpeg,image/png" },
+            { field: "aadhaar", label: "Aadhaar Front", key: keys.aadhaar || emp.identity?.aadhaarFrontKey, url: urls.aadhaar, folder: "onboarding", accept: "application/pdf,image/jpeg,image/png" },
+            { field: "aadhaarBack", label: "Aadhaar Back", key: keys.aadhaarBack || emp.identity?.aadhaarBackKey, url: urls.aadhaarBack, folder: "onboarding", accept: "application/pdf,image/jpeg,image/png" },
+            { field: "panDoc", label: "PAN Document", key: keys.panDoc || emp.identity?.panDocKey, url: urls.panDoc, folder: "onboarding", accept: "application/pdf,image/jpeg,image/png" },
+            { field: "cheque", label: "Bank Account Proof PDF", key: keys.cheque || emp.bank?.chequeKey, url: urls.cheque, folder: "onboarding", accept: "application/pdf", acceptPdfOnly: true },
+            { field: "certificate", label: "Qualification Certificate", key: keys.certificate || emp.documents?.certificateKey || emp.education?.certificateKey, url: urls.certificate, folder: "onboarding", accept: "application/pdf,image/jpeg,image/png" },
+            { field: "lastSlip", label: "Last Salary Slip", key: keys.lastSlip || emp.documents?.lastSlipKey, url: urls.lastSlip, folder: "onboarding", accept: "application/pdf,image/jpeg,image/png" },
+            { field: "joiningLetter", label: "Joining Letter (Last Company)", key: keys.joiningLetter || emp.documents?.joiningLetterKey, url: urls.joiningLetter, folder: "onboarding", accept: "application/pdf,image/jpeg,image/png" },
+            { field: "experienceLetter", label: "Experience / Relieving Letter", key: keys.experienceLetter || emp.documents?.experienceLetterKey, url: urls.experienceLetter, folder: "onboarding", accept: "application/pdf,image/jpeg,image/png" },
+        ].map((doc) => {
+                const hasDoc = Boolean(doc.key || doc.url);
+                const busy = uploadingDocField === doc.field;
+                return (<div key={doc.field} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 text-xs bg-white dark:bg-slate-900">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="font-medium text-slate-700 dark:text-slate-200">{doc.label}</span>
+                      <span className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${hasDoc
+                          ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300"
+                          : "bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300"}`}>
+                        {hasDoc ? "Uploaded" : "Pending"}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      {hasDoc && (<button type="button" onClick={() => openDocFile(doc.key, doc.url, doc.label)} className="font-semibold text-sky-600 dark:text-sky-400 hover:underline cursor-pointer">
+                          Open ↗
+                        </button>)}
+                      <label className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition-colors ${busy
+                          ? "opacity-60 cursor-wait border-slate-200 text-slate-500"
+                          : "cursor-pointer border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200"}`}>
+                        {busy ? <Loader2 className="w-3 h-3 animate-spin"/> : <Upload className="w-3 h-3 text-sky-600"/>}
+                        <span>{busy ? "Uploading..." : hasDoc ? "Replace" : "Upload"}</span>
+                        <input
+                          type="file"
+                          accept={doc.accept}
+                          disabled={busy}
+                          className="hidden"
+                          onChange={(e) => {
+                              const f = e.target.files?.[0];
+                              e.target.value = "";
+                              uploadSingleDoc(doc.field, f, doc.label, { folder: doc.folder, acceptPdfOnly: doc.acceptPdfOnly });
+                          }}
+                        />
+                      </label>
+                    </div>
+                  </div>);
+            })}
             </div>
           </div>
         </Card>
@@ -634,9 +944,123 @@ export default function EmployeeProfilePage() {
         </form>
       </Modal>
 
+      <Modal open={personalOpen} onClose={() => setPersonalOpen(false)} title={`Edit Personal & Contact Details · ${emp.personal.fullName}`} maxWidth="max-w-2xl">
+        <form onSubmit={savePersonalDetails} className="space-y-4 max-h-[75vh] overflow-y-auto pr-1">
+          <FileUpload label="Profile Photo (JPG / PNG)" folder="avatars" accept="image/jpeg,image/png" value={personalForm.profilePhotoKey || ""} onChange={(k) => setPersonalForm((p) => ({ ...p, profilePhotoKey: k }))}/>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div><Label required>Full Name</Label><Input value={personalForm.fullName || ""} onChange={(e) => setPersonalForm((p) => ({ ...p, fullName: e.target.value }))} required/></div>
+            <div><Label required>Email</Label><Input type="email" value={personalForm.email || ""} onChange={(e) => setPersonalForm((p) => ({ ...p, email: e.target.value }))} required/></div>
+            <div><Label>Phone</Label><Input value={personalForm.phone || ""} onChange={(e) => setPersonalForm((p) => ({ ...p, phone: e.target.value }))}/></div>
+            <div><Label>Date of Birth</Label><Input type="date" value={personalForm.dob || ""} onChange={(e) => setPersonalForm((p) => ({ ...p, dob: e.target.value }))}/></div>
+            <div>
+              <Label>Gender</Label>
+              <Select value={personalForm.gender || "Male"} onChange={(e) => setPersonalForm((p) => ({ ...p, gender: e.target.value }))}>
+                <option value="Male">Male</option>
+                <option value="Female">Female</option>
+                <option value="Other">Other</option>
+              </Select>
+            </div>
+            <div><Label>Emergency Contact Name</Label><Input value={personalForm.emergencyContactName || ""} onChange={(e) => setPersonalForm((p) => ({ ...p, emergencyContactName: e.target.value }))}/></div>
+            <div><Label>Emergency Relation</Label><Input value={personalForm.emergencyContactRelation || ""} onChange={(e) => setPersonalForm((p) => ({ ...p, emergencyContactRelation: e.target.value }))}/></div>
+            <div><Label>Emergency Phone</Label><Input value={personalForm.emergencyContactPhone || ""} onChange={(e) => setPersonalForm((p) => ({ ...p, emergencyContactPhone: e.target.value }))}/></div>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div><Label>Current Address</Label><Textarea rows={2} value={personalForm.currentAddress || ""} onChange={(e) => setPersonalForm((p) => ({ ...p, currentAddress: e.target.value }))}/></div>
+            <div><Label>Permanent Address</Label><Textarea rows={2} value={personalForm.permanentAddress || ""} onChange={(e) => setPersonalForm((p) => ({ ...p, permanentAddress: e.target.value }))}/></div>
+          </div>
+          <div className="flex justify-end gap-2 pt-2">
+            <Button type="button" variant="outline" onClick={() => setPersonalOpen(false)}>Cancel</Button>
+            <Button type="submit" disabled={savingPersonal}>{savingPersonal ? "Saving..." : "Save Personal Details"}</Button>
+          </div>
+        </form>
+      </Modal>
+
+      <Modal open={workOpen} onClose={() => setWorkOpen(false)} title={`Edit Employment, Family & Education · ${emp.personal.fullName}`} maxWidth="max-w-2xl">
+        <form onSubmit={saveWorkDetails} className="space-y-4 max-h-[75vh] overflow-y-auto pr-1">
+          <p className="text-xs font-bold uppercase text-slate-400">Employment Details</p>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <Label required>Department</Label>
+              <Select value={workForm.department || ""} onChange={(e) => setWorkForm((p) => ({ ...p, department: e.target.value }))}>
+                {DEPARTMENTS.map((d) => <option key={d} value={d}>{d}</option>)}
+                {workForm.department && !DEPARTMENTS.includes(workForm.department) && (
+                  <option value={workForm.department}>{workForm.department}</option>
+                )}
+              </Select>
+            </div>
+            <div><Label required>Designation</Label><Input value={workForm.designation || ""} onChange={(e) => setWorkForm((p) => ({ ...p, designation: e.target.value }))} required/></div>
+            <div><Label>Date of Joining</Label><Input type="date" value={workForm.dateOfJoining || ""} onChange={(e) => setWorkForm((p) => ({ ...p, dateOfJoining: e.target.value }))}/></div>
+            <div>
+              <Label>Employment Type</Label>
+              <Select value={workForm.employmentType || "FULL_TIME"} onChange={(e) => setWorkForm((p) => ({ ...p, employmentType: e.target.value }))}>
+                <option value="FULL_TIME">Full Time</option>
+                <option value="PART_TIME">Part Time</option>
+                <option value="CONTRACT">Contract</option>
+                <option value="INTERN">Intern</option>
+              </Select>
+            </div>
+            <div className="sm:col-span-2"><Label>Reporting Manager</Label><Input value={workForm.reportingManager || ""} onChange={(e) => setWorkForm((p) => ({ ...p, reportingManager: e.target.value }))}/></div>
+          </div>
+
+          <p className="text-xs font-bold uppercase text-slate-400 pt-2 border-t border-slate-100 dark:border-slate-800">Family Details</p>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div><Label>Father&apos;s Name</Label><Input value={workForm.fatherName || ""} onChange={(e) => setWorkForm((p) => ({ ...p, fatherName: e.target.value }))}/></div>
+            <div><Label>Father&apos;s Phone</Label><Input value={workForm.fatherPhone || ""} onChange={(e) => setWorkForm((p) => ({ ...p, fatherPhone: e.target.value }))}/></div>
+            <div><Label>Mother&apos;s Name</Label><Input value={workForm.motherName || ""} onChange={(e) => setWorkForm((p) => ({ ...p, motherName: e.target.value }))}/></div>
+            <div><Label>Spouse Name</Label><Input value={workForm.spouseName || ""} onChange={(e) => setWorkForm((p) => ({ ...p, spouseName: e.target.value }))}/></div>
+          </div>
+
+          <p className="text-xs font-bold uppercase text-slate-400 pt-2 border-t border-slate-100 dark:border-slate-800">Education, Health &amp; Previous Job</p>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div><Label>Highest Qualification</Label><Input value={workForm.highestQualification || ""} onChange={(e) => setWorkForm((p) => ({ ...p, highestQualification: e.target.value }))}/></div>
+            <div><Label>Institution / University</Label><Input value={workForm.institution || ""} onChange={(e) => setWorkForm((p) => ({ ...p, institution: e.target.value }))}/></div>
+            <div><Label>Passing Year</Label><Input value={workForm.passingYear || ""} onChange={(e) => setWorkForm((p) => ({ ...p, passingYear: e.target.value }))}/></div>
+            <div><Label>Percentage / CGPA</Label><Input value={workForm.percentage || ""} onChange={(e) => setWorkForm((p) => ({ ...p, percentage: e.target.value }))}/></div>
+            <div><Label>UAN</Label><Input value={workForm.uan || ""} onChange={(e) => setWorkForm((p) => ({ ...p, uan: e.target.value }))}/></div>
+            <div><Label>Last Salary</Label><Input value={workForm.lastSalary || ""} onChange={(e) => setWorkForm((p) => ({ ...p, lastSalary: e.target.value }))}/></div>
+            <div>
+              <Label>Health Status</Label>
+              <Select value={workForm.healthStatus || "FIT"} onChange={(e) => setWorkForm((p) => ({ ...p, healthStatus: e.target.value }))}>
+                <option value="FIT">Fit</option>
+                <option value="HAS_CONCERN">Has Concern</option>
+              </Select>
+            </div>
+            <div><Label>Health Description</Label><Input value={workForm.healthDescription || ""} onChange={(e) => setWorkForm((p) => ({ ...p, healthDescription: e.target.value }))} placeholder="Optional notes"/></div>
+          </div>
+
+          <div className="flex justify-end gap-2 pt-2">
+            <Button type="button" variant="outline" onClick={() => setWorkOpen(false)}>Cancel</Button>
+            <Button type="submit" disabled={savingWork}>{savingWork ? "Saving..." : "Save Details"}</Button>
+          </div>
+        </form>
+      </Modal>
+
+      <Modal open={idBankOpen} onClose={() => setIdBankOpen(false)} title={`Edit Identity & Bank Details · ${emp.personal.fullName}`} maxWidth="max-w-xl">
+        <form onSubmit={saveIdBankDetails} className="space-y-4">
+          <p className="text-xs text-slate-500">Leave Aadhaar, PAN, or Bank Account Number blank to keep the existing saved encrypted value.</p>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div><Label>New Aadhaar Number (12 digits)</Label><Input value={idBankForm.aadhaarNumber || ""} onChange={(e) => setIdBankForm((p) => ({ ...p, aadhaarNumber: e.target.value }))} placeholder={emp.identity?.aadhaarMasked || "12 digits"} maxLength={12}/></div>
+            <div><Label>New PAN Number</Label><Input value={idBankForm.panNumber || ""} onChange={(e) => setIdBankForm((p) => ({ ...p, panNumber: e.target.value.toUpperCase() }))} placeholder={emp.identity?.panMasked || "ABCDE1234F"} maxLength={10}/></div>
+          </div>
+          <div className="pt-3 border-t border-slate-100 dark:border-slate-800 grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div><Label>Account Holder Name</Label><Input value={idBankForm.holderName || ""} onChange={(e) => setIdBankForm((p) => ({ ...p, holderName: e.target.value }))}/></div>
+            <div><Label>Bank Name</Label><Input value={idBankForm.bankName || ""} onChange={(e) => setIdBankForm((p) => ({ ...p, bankName: e.target.value }))}/></div>
+            <div><Label>New Account Number</Label><Input value={idBankForm.accountNumber || ""} onChange={(e) => setIdBankForm((p) => ({ ...p, accountNumber: e.target.value }))} placeholder={emp.bank?.accountMasked || "9-18 digits"} maxLength={18}/></div>
+            <div><Label>IFSC Code</Label><Input value={idBankForm.ifsc || ""} onChange={(e) => setIdBankForm((p) => ({ ...p, ifsc: e.target.value.toUpperCase() }))} placeholder="HDFC0001234" maxLength={11}/></div>
+            <div className="sm:col-span-2"><Label>Branch</Label><Input value={idBankForm.branch || ""} onChange={(e) => setIdBankForm((p) => ({ ...p, branch: e.target.value }))}/></div>
+          </div>
+          <div className="flex justify-end gap-2 pt-2">
+            <Button type="button" variant="outline" onClick={() => setIdBankOpen(false)}>Cancel</Button>
+            <Button type="submit" disabled={savingIdBank}>{savingIdBank ? "Saving..." : "Save Identity & Bank"}</Button>
+          </div>
+        </form>
+      </Modal>
+
       <Modal open={docsOpen} onClose={() => setDocsOpen(false)} title={`Update Documents · ${emp.personal.fullName}`} maxWidth="max-w-lg">
         <form onSubmit={handleSaveDocs} className="space-y-4 max-h-[75vh] overflow-y-auto pr-1">
-          <FileUpload label="Aadhaar Document" value={docEdits.aadhaar || ""} onChange={(k) => setDocEdits((p) => ({ ...p, aadhaar: k }))}/>
+          <FileUpload label="Profile Photo (JPG / PNG)" folder="avatars" accept="image/jpeg,image/png" value={docEdits.profilePhoto || ""} onChange={(k) => setDocEdits((p) => ({ ...p, profilePhoto: k }))}/>
+          <FileUpload label="Aadhaar Front" value={docEdits.aadhaar || ""} onChange={(k) => setDocEdits((p) => ({ ...p, aadhaar: k }))}/>
+          <FileUpload label="Aadhaar Back" value={docEdits.aadhaarBack || ""} onChange={(k) => setDocEdits((p) => ({ ...p, aadhaarBack: k }))}/>
           <FileUpload label="PAN Document" value={docEdits.panDoc || ""} onChange={(k) => setDocEdits((p) => ({ ...p, panDoc: k }))}/>
           <FileUpload label="Bank Account Proof PDF" accept="application/pdf" value={docEdits.cheque || ""} onChange={(k) => setDocEdits((p) => ({ ...p, cheque: k }))}/>
           <FileUpload label="Qualification Certificate (Optional)" value={docEdits.certificate || ""} onChange={(k) => setDocEdits((p) => ({ ...p, certificate: k }))}/>

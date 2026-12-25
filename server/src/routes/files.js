@@ -34,11 +34,17 @@ router.post("/upload", upload.single("file"), async (req, res) => {
         }
         const folder = req.body.folder === "company"
             ? "company"
-            : req.body.folder === "avatars"
-                ? "avatars"
-                : "onboarding";
+            : req.body.folder === "policies"
+                ? "policies"
+                : req.body.folder === "avatars"
+                    ? "avatars"
+                    : "onboarding";
         const user = (0, auth_1.getOptionalUser)(req);
         if (folder === "company" && (!user || user.role !== "ADMIN")) {
+            res.status(403).json({ error: "Forbidden" });
+            return;
+        }
+        if (folder === "policies" && (!user || !["ADMIN", "HR"].includes(user.role))) {
             res.status(403).json({ error: "Forbidden" });
             return;
         }
@@ -104,6 +110,7 @@ router.get("/*", async (req, res) => {
         if (!hasValidSig && user) {
             if (user.role === "EMPLOYEE" &&
                 !key.startsWith("company/") &&
+                !key.startsWith("policies/") &&
                 (!user.employeeId || !key.includes(user.employeeId))) {
                 res.status(403).json({ error: "Forbidden" });
                 return;

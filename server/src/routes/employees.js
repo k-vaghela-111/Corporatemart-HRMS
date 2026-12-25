@@ -21,7 +21,54 @@ const cache_1 = require("../lib/cache");
 const route_utils_1 = require("../lib/route-utils");
 const email_template_1 = require("../lib/email-template");
 const router = (0, express_1.Router)();
+const optionalTrimmed = (max = 200) => zod_1.z.string().trim().max(max).optional();
 const updateEmployeeSchema = zod_1.z.object({
+    personal: zod_1.z.object({
+        fullName: zod_1.z.string().trim().min(2).max(160).optional(),
+        dob: optionalTrimmed(40),
+        gender: zod_1.z.enum(["Male", "Female", "Other"]).optional(),
+        phone: optionalTrimmed(30),
+        email: zod_1.z.string().trim().email("Valid email address is required").max(160).optional(),
+        emergencyContactName: optionalTrimmed(160),
+        emergencyContactRelation: optionalTrimmed(80),
+        emergencyContactPhone: optionalTrimmed(30),
+        currentAddress: optionalTrimmed(500),
+        permanentAddress: optionalTrimmed(500),
+        profilePhotoKey: optionalTrimmed(400),
+    }).optional(),
+    family: zod_1.z.object({
+        fatherName: optionalTrimmed(160),
+        fatherPhone: optionalTrimmed(30),
+        motherName: optionalTrimmed(160),
+        spouseName: optionalTrimmed(160),
+    }).optional(),
+    education: zod_1.z.object({
+        highestQualification: optionalTrimmed(160),
+        institution: optionalTrimmed(240),
+        passingYear: optionalTrimmed(20),
+        percentage: optionalTrimmed(30),
+        certificateKey: optionalTrimmed(400),
+    }).optional(),
+    health: zod_1.z.object({
+        status: zod_1.z.enum(["FIT", "HAS_CONCERN"]).optional(),
+        description: optionalTrimmed(500),
+    }).optional(),
+    documents: zod_1.z.object({
+        uan: optionalTrimmed(60),
+        lastSalary: optionalTrimmed(60),
+        highestQualification: optionalTrimmed(160),
+    }).optional(),
+    identity: zod_1.z.object({
+        aadhaarNumber: zod_1.z.string().trim().refine((v) => !v || /^\d{12}$/.test(v), "Aadhaar must be exactly 12 digits").optional(),
+        panNumber: zod_1.z.string().trim().toUpperCase().refine((v) => !v || /^[A-Z]{5}[0-9]{4}[A-Z]{1}$/.test(v), "PAN must match format ABCDE1234F").optional(),
+    }).optional(),
+    bank: zod_1.z.object({
+        holderName: optionalTrimmed(160),
+        bankName: optionalTrimmed(160),
+        accountNumber: zod_1.z.string().trim().refine((v) => !v || /^\d{9,18}$/.test(v), "Account number must be 9-18 digits").optional(),
+        ifsc: zod_1.z.string().trim().toUpperCase().refine((v) => !v || /^[A-Z]{4}0[A-Z0-9]{6}$/.test(v), "Invalid IFSC code (e.g. HDFC0001234)").optional(),
+        branch: optionalTrimmed(160),
+    }).optional(),
     employment: zod_1.z.object({
         department: zod_1.z.string().trim().min(2).max(120).optional(),
         designation: zod_1.z.string().trim().min(2).max(120).optional(),
@@ -30,7 +77,9 @@ const updateEmployeeSchema = zod_1.z.object({
         reportingManager: zod_1.z.string().trim().max(120).optional(),
     }).optional(),
     docKeys: zod_1.z.object({
+        profilePhoto: zod_1.z.string().max(400).optional(),
         aadhaar: zod_1.z.string().max(400).optional(),
+        aadhaarBack: zod_1.z.string().max(400).optional(),
         panDoc: zod_1.z.string().max(400).optional(),
         cheque: zod_1.z.string().max(400).optional(),
         lastSlip: zod_1.z.string().max(400).optional(),
@@ -158,7 +207,8 @@ router.get("/:id", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route_utils_1.v
             .lean(),
         Promise.all([
             safeSign(emp.personal?.profilePhotoKey),
-            safeSign(emp.identity?.aadhaarFrontKey || emp.identity?.aadhaarBackKey),
+            safeSign(emp.identity?.aadhaarFrontKey),
+            safeSign(emp.identity?.aadhaarBackKey),
             safeSign(emp.identity?.panDocKey),
             safeSign(emp.bank?.chequeKey),
             safeSign(emp.documents?.lastSlipKey),
@@ -167,10 +217,11 @@ router.get("/:id", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route_utils_1.v
             safeSign(emp.documents?.certificateKey || emp.education?.certificateKey),
         ]),
     ]);
-    const [profilePhoto, aadhaar, panDoc, cheque, lastSlip, joiningLetter, experienceLetter, certificate] = signedList;
+    const [profilePhoto, aadhaar, aadhaarBack, panDoc, cheque, lastSlip, joiningLetter, experienceLetter, certificate] = signedList;
     const docUrls = {
         profilePhoto,
         aadhaar,
+        aadhaarBack,
         panDoc,
         cheque,
         lastSlip,
@@ -179,7 +230,9 @@ router.get("/:id", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route_utils_1.v
         certificate,
     };
     const docKeys = {
-        aadhaar: emp.identity?.aadhaarFrontKey || emp.identity?.aadhaarBackKey || "",
+        profilePhoto: emp.personal?.profilePhotoKey || "",
+        aadhaar: emp.identity?.aadhaarFrontKey || "",
+        aadhaarBack: emp.identity?.aadhaarBackKey || "",
         panDoc: emp.identity?.panDocKey || "",
         cheque: emp.bank?.chequeKey || "",
         lastSlip: emp.documents?.lastSlipKey || "",
@@ -274,26 +327,102 @@ router.patch("/:id", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route_utils_1
         res.status(404).json({ error: "Employee not found" });
         return;
     }
+    const updatedSections = [];
+    let shouldInvalidateBirthday = false;
+    if (parsed.data.personal) {
+        const p = parsed.data.personal;
+        for (const [k, v] of Object.entries(p)) {
+            if (v !== undefined) {
+                if (k === "email") {
+                    emp.personal.email = String(v).toLowerCase();
+                }
+                else {
+                    emp.personal[k] = v;
+                }
+                if (k === "dob")
+                    shouldInvalidateBirthday = true;
+            }
+        }
+        updatedSections.push("personal");
+    }
+    if (parsed.data.family) {
+        emp.family = { ...(emp.family?.toObject?.() || emp.family || {}), ...parsed.data.family };
+        updatedSections.push("family");
+    }
+    if (parsed.data.education) {
+        emp.education = { ...(emp.education?.toObject?.() || emp.education || {}), ...parsed.data.education };
+        if (parsed.data.education.highestQualification !== undefined) {
+            emp.documents.highestQualification = parsed.data.education.highestQualification;
+        }
+        updatedSections.push("education");
+    }
+    if (parsed.data.health) {
+        emp.health = { ...(emp.health?.toObject?.() || emp.health || {}), ...parsed.data.health };
+        updatedSections.push("health");
+    }
+    if (parsed.data.documents) {
+        emp.documents = { ...(emp.documents?.toObject?.() || emp.documents || {}), ...parsed.data.documents };
+        updatedSections.push("documents");
+    }
+    if (parsed.data.identity) {
+        const idf = parsed.data.identity;
+        if (idf.aadhaarNumber) {
+            emp.identity.aadhaarEnc = (0, crypto_2.encryptField)(idf.aadhaarNumber);
+            emp.identity.aadhaarHash = (0, crypto_2.hashField)(idf.aadhaarNumber);
+            emp.identity.aadhaarMasked = (0, crypto_2.maskAadhaar)(idf.aadhaarNumber);
+        }
+        if (idf.panNumber) {
+            emp.identity.panEnc = (0, crypto_2.encryptField)(idf.panNumber);
+            emp.identity.panHash = (0, crypto_2.hashField)(idf.panNumber);
+            emp.identity.panMasked = (0, crypto_2.maskPan)(idf.panNumber);
+        }
+        updatedSections.push("identity");
+    }
+    if (parsed.data.bank) {
+        const bk = parsed.data.bank;
+        if (bk.holderName !== undefined && bk.holderName !== "")
+            emp.bank.holderName = bk.holderName;
+        if (bk.bankName !== undefined && bk.bankName !== "")
+            emp.bank.bankName = bk.bankName;
+        if (bk.ifsc !== undefined && bk.ifsc !== "")
+            emp.bank.ifsc = bk.ifsc.toUpperCase();
+        if (bk.branch !== undefined)
+            emp.bank.branch = bk.branch;
+        if (bk.accountNumber) {
+            emp.bank.accountEnc = (0, crypto_2.encryptField)(bk.accountNumber);
+            emp.bank.accountMasked = `XXXX-XXXX-${bk.accountNumber.slice(-4)}`;
+        }
+        updatedSections.push("bank");
+    }
     if (parsed.data.employment) {
-        emp.employment = { ...emp.employment, ...parsed.data.employment };
-        await emp.save();
+        emp.employment = { ...(emp.employment?.toObject?.() || emp.employment || {}), ...parsed.data.employment };
+        updatedSections.push("employment");
     }
     if (parsed.data.docKeys) {
         const dk = parsed.data.docKeys;
-        if (dk.aadhaar)
+        if (dk.profilePhoto !== undefined && dk.profilePhoto !== "")
+            emp.personal.profilePhotoKey = String(dk.profilePhoto);
+        if (dk.aadhaar !== undefined && dk.aadhaar !== "")
             emp.identity.aadhaarFrontKey = String(dk.aadhaar);
-        if (dk.panDoc)
+        if (dk.aadhaarBack !== undefined && dk.aadhaarBack !== "")
+            emp.identity.aadhaarBackKey = String(dk.aadhaarBack);
+        if (dk.panDoc !== undefined && dk.panDoc !== "")
             emp.identity.panDocKey = String(dk.panDoc);
-        if (dk.cheque)
+        if (dk.cheque !== undefined && dk.cheque !== "")
             emp.bank.chequeKey = String(dk.cheque);
-        if (dk.lastSlip)
+        if (dk.lastSlip !== undefined && dk.lastSlip !== "")
             emp.documents.lastSlipKey = String(dk.lastSlip);
-        if (dk.joiningLetter)
+        if (dk.joiningLetter !== undefined && dk.joiningLetter !== "")
             emp.documents.joiningLetterKey = String(dk.joiningLetter);
-        if (dk.experienceLetter)
+        if (dk.experienceLetter !== undefined && dk.experienceLetter !== "")
             emp.documents.experienceLetterKey = String(dk.experienceLetter);
-        if (dk.certificate)
+        if (dk.certificate !== undefined && dk.certificate !== "") {
             emp.documents.certificateKey = String(dk.certificate);
+            emp.education.certificateKey = String(dk.certificate);
+        }
+        updatedSections.push("docKeys");
+    }
+    if (updatedSections.length > 0) {
         await emp.save();
     }
     if (parsed.data.salary) {
@@ -329,6 +458,10 @@ router.patch("/:id", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route_utils_1
             isActive: true,
             createdBy: req.user.userId,
         });
+        updatedSections.push("salary");
+    }
+    if (shouldInvalidateBirthday) {
+        (0, cache_1.invalidateBirthdayCache)();
     }
     (0, cache_1.invalidateDashboardCache)();
     await (0, audit_1.recordAuditLog)({
@@ -336,6 +469,7 @@ router.patch("/:id", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route_utils_1
         action: "EMPLOYEE_UPDATED",
         entityType: "Employee",
         entityId: String(id),
+        details: { sections: updatedSections },
     });
     res.json({ ok: true });
 }));
