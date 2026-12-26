@@ -14,16 +14,25 @@ router.get("/status", requireRole(["ADMIN", "HR"]), (_req, res) => {
     res.json({ configured: Boolean(getApiKey()) });
 });
 
-router.post("/sync", requireRole(["ADMIN", "HR"]), asyncHandler(async (req, res) => {
-    const { date, fromDate, endDate } = req.body || {};
-    const result = await syncPagarGuruAttendance({
-        date,
-        fromDate,
-        endDate,
-        actorUserId: req.user.userId,
-    });
-    res.json(result);
-}));
+router.post("/sync", requireRole(["ADMIN", "HR"]), async (req, res) => {
+    try {
+        const { date, fromDate, endDate } = req.body || {};
+        const result = await syncPagarGuruAttendance({
+            date,
+            fromDate,
+            endDate,
+            actorUserId: req.user.userId,
+        });
+        res.json(result);
+    }
+    catch (err) {
+        console.error("[PagarGuru Sync Error]", err);
+        const status = Number(err?.status || err?.statusCode) || 502;
+        res.status(status).json({
+            error: err instanceof Error ? err.message : "PagarGuru sync failed",
+        });
+    }
+});
 
 router.get("/daily-cron", asyncHandler(async (req, res) => {
     const cronSecret = process.env.CRON_SECRET;
@@ -67,7 +76,8 @@ router.post("/webhook", asyncHandler(async (req, res) => {
         if (!/^\d{4}-\d{2}-\d{2}$/.test(mapped.date))
             continue;
         const pgCode = String(raw.fempl_code || "").toUpperCase().trim();
-        const emp = codeMap.get(pgCode) || codeMap.get(String(Number(pgCode.replace(/\D/g, "") || 0)));
+        const pgDigits = pgCode.replace(/\D/g, "");
+        const emp = (pgCode && codeMap.get(pgCode)) || (pgDigits && codeMap.get(String(Number(pgDigits))));
         if (!emp)
             continue;
         ops.push({

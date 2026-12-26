@@ -90,7 +90,8 @@ export default function AttendancePage() {
                 return;
             }
             const failedNote = d.failedEmployees?.length ? ` (${d.failedEmployees.length} failed)` : "";
-            toast(`PagarGuru synced ${d.syncedRecords ?? 0} record(s) across ${d.matchedEmployees ?? 0} employee(s)${failedNote}!`, failedNote ? "info" : "success");
+            const partialNote = d.partial ? ` — partial sync (${d.processedEmployees}/${d.matchedEmployees} employees before timeout)` : "";
+            toast(`PagarGuru synced ${d.syncedRecords ?? 0} record(s) across ${d.matchedEmployees ?? 0} employee(s)${failedNote}${partialNote}!`, (failedNote || partialNote) ? "info" : "success");
             qc.invalidateQueries({ queryKey: ["attendance"] });
         }
         catch (err) {

@@ -13,13 +13,20 @@ function getApiKey() {
     return String(process.env.PAGARGURU_API_KEY || "").trim();
 }
 
-async function callPagarGuru(requestOf, requestPara = {}) {
+function createHttpError(message, status = 502) {
+    const err = new Error(message);
+    err.status = status;
+    err.statusCode = status;
+    return err;
+}
+
+async function callPagarGuru(requestOf, requestPara = {}, timeoutMs = 7000) {
     const apiKey = getApiKey();
     if (!apiKey) {
-        throw new Error("PAGARGURU_API_KEY is not configured in server environment variables.");
+        throw createHttpError("PAGARGURU_API_KEY is not configured in Vercel environment variables.", 503);
     }
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 10000);
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
     let res;
     try {
         res = await fetch(PAGARGURU_URL, {
@@ -37,19 +44,29 @@ async function callPagarGuru(requestOf, requestPara = {}) {
     }
     catch (err) {
         if (err?.name === "AbortError") {
-            throw new Error(`PagarGuru ${requestOf} request timed out`);
+            throw createHttpError(`PagarGuru ${requestOf} request timed out`, 504);
         }
-        throw err;
+        throw createHttpError(`Could not reach PagarGuru (${err?.message || "network error"})`, 502);
     }
     finally {
         clearTimeout(timer);
     }
-    const json = await res.json().catch(() => null);
-    if (!res.ok || !json) {
-        throw new Error(`PagarGuru API error (${res.status})`);
+    const rawText = await res.text().catch(() => "");
+    let json = null;
+    try {
+        json = rawText ? JSON.parse(rawText) : null;
+    }
+    catch {
+        json = null;
+    }
+    if (!res.ok) {
+        throw createHttpError(`PagarGuru API returned HTTP ${res.status}`, 502);
+    }
+    if (!json) {
+        throw createHttpError(`PagarGuru returned an invalid non-JSON response for ${requestOf}`, 502);
     }
     if (Number(json.status) !== 1 && !Array.isArray(json.data)) {
-        throw new Error(json.message || `PagarGuru ${requestOf} failed`);
+        throw createHttpError(json.message || `PagarGuru ${requestOf} failed`, 502);
     }
     return Array.isArray(json.data) ? json.data : [];
 }
@@ -222,12 +239,21 @@ async function getLockedEmployeeIdsForMonths(months) {
 
 async function syncPagarGuruAttendance({ date, fromDate, endDate, actorUserId } = {}) {
     const today = getISTDateTime().dateStr;
-    const from = /^\d{4}-\d{2}-\d{2}$/.test(String(fromDate || date || "")) ? String(fromDate || date) : today;
-    const end = /^\d{4}-\d{2}-\d{2}$/.test(String(endDate || date || "")) ? String(endDate || date) : from;
+    let from = /^\d{4}-\d{2}-\d{2}$/.test(String(fromDate || date || "")) ? String(fromDate || date) : today;
+    let end = /^\d{4}-\d{2}-\d{2}$/.test(String(endDate || date || "")) ? String(endDate || date) : from;
+    if (end < from) {
+        const tmp = from;
+        from = end;
+        end = tmp;
+    }
+    const validActorId = actorUserId && /^[0-9a-fA-F]{24}$/.test(String(actorUserId))
+        ? String(actorUserId)
+        : null;
+    const deadlineMs = Date.now() + 22_000;
 
     await connectDB();
     const [pgEmployees, hrmsEmployees] = await Promise.all([
-        callPagarGuru("PGA_EMPLOYEE_DETAILS_GET"),
+        callPagarGuru("PGA_EMPLOYEE_DETAILS_GET", {}, 8000),
         Employee.find({ deletedAt: null, status: "ACTIVE" })
             .select("_id employeeCode personal.fullName personal.email personal.phone")
             .lean(),
@@ -240,6 +266,8 @@ async function syncPagarGuruAttendance({ date, fromDate, endDate, actorUserId } 
     const ops = [];
     let matchedEmployees = 0;
     let skippedLocked = 0;
+    let processedEmployees = 0;
+    let partial = false;
     const unmatchedNames = [];
     const failedEmployees = [];
 
@@ -256,9 +284,15 @@ async function syncPagarGuruAttendance({ date, fromDate, endDate, actorUserId } 
         matchedPairs.push({ pgEmp, emp });
     }
 
-    // Fetch attendance logs in parallel batches (avoids serverless timeout with 30+ employees)
+    // Fetch attendance logs in parallel batches within Vercel's 30s serverless budget
     const CONCURRENCY = 8;
     for (let i = 0; i < matchedPairs.length; i += CONCURRENCY) {
+        const remainingMs = deadlineMs - Date.now();
+        if (remainingMs < 2500) {
+            partial = true;
+            break;
+        }
+        const batchTimeout = Math.max(2500, Math.min(7000, remainingMs - 500));
         const batch = matchedPairs.slice(i, i + CONCURRENCY);
         const results = await Promise.all(batch.map(async ({ pgEmp, emp }) => {
             try {
@@ -266,7 +300,7 @@ async function syncPagarGuruAttendance({ date, fromDate, endDate, actorUserId } 
                     empl_code: String(pgEmp.employee_code || ""),
                     from_date: from,
                     end_date: end,
-                });
+                }, batchTimeout);
                 return { emp, logs, error: null };
             }
             catch (err) {
@@ -279,6 +313,7 @@ async function syncPagarGuruAttendance({ date, fromDate, endDate, actorUserId } 
         }));
 
         for (const { emp, logs, error } of results) {
+            processedEmployees++;
             if (error) {
                 failedEmployees.push(error);
                 continue;
@@ -306,7 +341,7 @@ async function syncPagarGuruAttendance({ date, fromDate, endDate, actorUserId } 
                                 lateMark: mapped.lateMark,
                                 earlyGoing: mapped.earlyGoing,
                                 remarks: "Synced from PagarGuru",
-                                ...(actorUserId ? { updatedBy: actorUserId } : {}),
+                                ...(validActorId ? { updatedBy: validActorId } : {}),
                             },
                         },
                         upsert: true,
@@ -326,6 +361,8 @@ async function syncPagarGuruAttendance({ date, fromDate, endDate, actorUserId } 
         endDate: end,
         pagarGuruTotal: pgEmployees.length,
         matchedEmployees,
+        processedEmployees,
+        partial,
         syncedRecords: ops.length,
         skippedLocked,
         unmatchedNames,
