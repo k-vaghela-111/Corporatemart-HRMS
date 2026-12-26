@@ -4,12 +4,13 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Search, Eye, AlertCircle, FileSpreadsheet, RotateCcw } from "lucide-react";
 import { BrandedLoader, Button, Card, Input, Select, StatusBadge, } from "../components/ui/primitives";
 import { Pagination } from "../components/ui/pagination";
-import { DEPARTMENTS, formatINR } from "../lib/utils";
+import { DEPARTMENTS, DEPARTMENT_ROLES, formatINR } from "../lib/utils";
 import { exportToExcel } from "../lib/export-excel";
 export default function EmployeesPage() {
     const [search, setSearch] = useState("");
     const deferredSearch = useDeferredValue(search);
     const [department, setDepartment] = useState("ALL");
+    const [roleFilter, setRoleFilter] = useState("ALL");
     const [status, setStatus] = useState("ACTIVE");
     const [empTypeFilter, setEmpTypeFilter] = useState("ALL");
     const [docsFilter, setDocsFilter] = useState("ALL");
@@ -17,7 +18,7 @@ export default function EmployeesPage() {
     const PAGE_SIZE = 10;
     useEffect(() => {
         setPage(1);
-    }, [deferredSearch, department, status, empTypeFilter, docsFilter]);
+    }, [deferredSearch, department, roleFilter, status, empTypeFilter, docsFilter]);
     const { data: meData } = useQuery({
         queryKey: ["auth-me"],
         queryFn: () => fetch("/api/auth/me", { credentials: "include" }).then((r) => r.json()),
@@ -29,8 +30,23 @@ export default function EmployeesPage() {
         placeholderData: keepPreviousData,
     });
     const rawEmployees = data?.employees || [];
-    const departmentOptions = useMemo(() => Array.from(new Set([...DEPARTMENTS, ...rawEmployees.map((e) => e.employment?.department).filter(Boolean)])).sort(), [rawEmployees]);
+    const departmentOptions = useMemo(() => {
+        const legacy = rawEmployees.map((e) => e.employment?.department).filter((d) => d && !DEPARTMENTS.includes(d));
+        return [...DEPARTMENTS, ...Array.from(new Set(legacy)).sort()];
+    }, [rawEmployees]);
+    const roleOptions = useMemo(() => {
+        const base = department !== "ALL" && DEPARTMENT_ROLES[department]
+            ? DEPARTMENT_ROLES[department]
+            : Object.values(DEPARTMENT_ROLES).flat();
+        const existing = rawEmployees
+            .filter((e) => department === "ALL" || e.employment?.department === department)
+            .map((e) => e.employment?.designation)
+            .filter(Boolean);
+        return Array.from(new Set([...base, ...existing]));
+    }, [department, rawEmployees]);
     const employees = useMemo(() => rawEmployees.filter((e) => {
+        if (roleFilter !== "ALL" && e.employment?.designation !== roleFilter)
+            return false;
         if (empTypeFilter !== "ALL" && e.employment?.employmentType !== empTypeFilter)
             return false;
         if (docsFilter === "COMPLETE" && (e.missingDocs?.length || 0) > 0)
@@ -38,14 +54,15 @@ export default function EmployeesPage() {
         if (docsFilter === "MISSING" && (e.missingDocs?.length || 0) === 0)
             return false;
         return true;
-    }), [rawEmployees, empTypeFilter, docsFilter]);
+    }), [rawEmployees, roleFilter, empTypeFilter, docsFilter]);
     const totalPages = Math.max(1, Math.ceil(employees.length / PAGE_SIZE));
     const safePage = Math.min(page, totalPages);
     const paginatedEmployees = employees.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
-    const hasActiveFilters = Boolean(search.trim()) || department !== "ALL" || status !== "ACTIVE" || empTypeFilter !== "ALL" || docsFilter !== "ALL";
+    const hasActiveFilters = Boolean(search.trim()) || department !== "ALL" || roleFilter !== "ALL" || status !== "ACTIVE" || empTypeFilter !== "ALL" || docsFilter !== "ALL";
     function clearFilters() {
         setSearch("");
         setDepartment("ALL");
+        setRoleFilter("ALL");
         setStatus("ACTIVE");
         setEmpTypeFilter("ALL");
         setDocsFilter("ALL");
@@ -87,10 +104,14 @@ export default function EmployeesPage() {
             <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3 pointer-events-none"/>
             <Input placeholder="Search by Emp ID, name, email, or designation..." value={search} onChange={(e) => setSearch(e.target.value)} className="pl-10"/>
           </div>
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 xl:flex xl:items-center shrink-0">
-            <Select value={department} onChange={(e) => setDepartment(e.target.value)} className="xl:w-44">
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 xl:flex xl:items-center shrink-0">
+            <Select value={department} onChange={(e) => { setDepartment(e.target.value); setRoleFilter("ALL"); }} className="xl:w-36">
               <option value="ALL">All Departments</option>
               {departmentOptions.map((d) => (<option key={d} value={d}>{d}</option>))}
+            </Select>
+            <Select value={roleFilter} onChange={(e) => setRoleFilter(e.target.value)} className="xl:w-40">
+              <option value="ALL">All Roles</option>
+              {roleOptions.map((r) => (<option key={r} value={r}>{r}</option>))}
             </Select>
             <Select value={status} onChange={(e) => setStatus(e.target.value)} className="xl:w-36">
               <option value="ALL">All Status</option>

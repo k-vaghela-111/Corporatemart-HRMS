@@ -2,7 +2,7 @@ import React, { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { Link, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { LayoutDashboard, UserPlus, Users, CalendarCheck, Calculator, Landmark, BarChart3, ShieldCheck, Settings, Bell, Moon, Sun, LogOut, Mail, Menu, X, CalendarDays, CalendarPlus, FileText, ClipboardList, Cake, Sparkles, UserCircle, Megaphone, Briefcase, PhoneCall, Video, ScrollText } from "lucide-react";
+import { LayoutDashboard, UserPlus, Users, CalendarCheck, Calculator, Landmark, BarChart3, ShieldCheck, Settings, Bell, Moon, Sun, LogOut, Mail, Menu, X, CalendarDays, CalendarPlus, FileText, ClipboardList, Cake, Sparkles, UserCircle, Megaphone, Briefcase, PhoneCall, Video, ScrollText, LifeBuoy } from "lucide-react";
 import { useTheme, useToast } from "./providers";
 import { Button, Modal } from "./ui/primitives";
 import { getTodayDate } from "../lib/utils";
@@ -22,8 +22,10 @@ const NAV_ITEMS = [
     { label: "Reports", href: "/reports", icon: BarChart3, roles: ["ADMIN", "HR", "ACCOUNTS"] },
     { label: "Announcements", href: "/announcements", icon: Megaphone, roles: ["ADMIN", "HR", "ACCOUNTS", "EMPLOYEE"] },
     { label: "Policies", href: "/policies", icon: ScrollText, roles: ["ADMIN", "HR", "ACCOUNTS", "EMPLOYEE"] },
+    { label: "Raise Ticket", href: "/tickets", icon: LifeBuoy, roles: ["ADMIN", "HR", "ACCOUNTS", "EMPLOYEE"] },
     { label: "Audit Logs", href: "/audit-logs", icon: ShieldCheck, roles: ["ADMIN"] },
     { label: "Settings", href: "/settings", icon: Settings, roles: ["ADMIN"] },
+    { label: "Dashboard", href: "/employee/dashboard", icon: LayoutDashboard, roles: ["EMPLOYEE"] },
     { label: "BDM & Attendance", href: "/employee", icon: CalendarCheck, roles: ["EMPLOYEE"] },
     { label: "Advance Leave", href: "/employee/leaves", icon: CalendarPlus, roles: ["EMPLOYEE"] },
     { label: "Holiday Calendar", href: "/employee/holidays", icon: CalendarDays, roles: ["EMPLOYEE"] },
@@ -145,7 +147,7 @@ export function DashboardShell() {
         await fetch(`/api/popups/${id}/dismiss`, { method: "POST", credentials: "include" }).catch(() => null);
     }
     const visibleNav = NAV_ITEMS.filter((item) => user && item.roles.includes(user.role));
-    const currentNav = visibleNav.find((item) => pathname === item.href || pathname.startsWith(item.href + "/"));
+    const currentNav = visibleNav.find((item) => pathname === item.href || (item.href !== "/employee" && pathname.startsWith(item.href + "/")));
     async function handleLogout() {
         document.documentElement.classList.remove("birthday-theme");
         if (user?.userId) {
@@ -165,7 +167,7 @@ export function DashboardShell() {
 
       <aside className={`birthday-sidebar fixed inset-y-0 left-0 z-50 w-64 bg-[#0F172A] border-r border-slate-800/80 text-slate-100 flex flex-col transition-transform duration-200 lg:translate-x-0 ${sidebarOpen ? "translate-x-0" : "-translate-x-full"}`}>
         <div className="flex items-center justify-between px-5 py-5 border-b border-slate-800/80">
-          <Link to={user?.role === "EMPLOYEE" ? "/employee" : "/dashboard"} className="flex flex-col gap-1.5">
+          <Link to={user?.role === "EMPLOYEE" ? "/employee/dashboard" : "/dashboard"} className="flex flex-col gap-1.5">
             <img src="/corporate-mart-logo.png" alt="CorporateMart" className="h-7 w-auto object-contain object-left"/>
             <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-sky-400/90">
               HR &amp; Payroll Suite
@@ -179,7 +181,7 @@ export function DashboardShell() {
         <nav className="flex-1 px-3 py-4 space-y-1 overflow-y-auto">
           {visibleNav.map((item) => {
             const Icon = item.icon;
-            const active = pathname === item.href || pathname.startsWith(item.href + "/");
+            const active = pathname === item.href || (item.href !== "/employee" && pathname.startsWith(item.href + "/"));
             return (<Link key={item.href} to={item.href} onClick={() => setSidebarOpen(false)} className={`flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-all ${active
                     ? (isBirthdayToday ? "birthday-nav-active shadow-xs" : "bg-sky-500/15 text-sky-300 ring-1 ring-inset ring-sky-400/30 shadow-xs")
                     : "text-slate-400 hover:bg-slate-800/70 hover:text-slate-100"}`}>

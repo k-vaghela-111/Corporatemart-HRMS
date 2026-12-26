@@ -36,9 +36,11 @@ router.post("/upload", upload.single("file"), async (req, res) => {
             ? "company"
             : req.body.folder === "policies"
                 ? "policies"
-                : req.body.folder === "avatars"
-                    ? "avatars"
-                    : "onboarding";
+                : req.body.folder === "tickets"
+                    ? "tickets"
+                    : req.body.folder === "avatars"
+                        ? "avatars"
+                        : "onboarding";
         const user = (0, auth_1.getOptionalUser)(req);
         if (folder === "company" && (!user || user.role !== "ADMIN")) {
             res.status(403).json({ error: "Forbidden" });
@@ -46,6 +48,10 @@ router.post("/upload", upload.single("file"), async (req, res) => {
         }
         if (folder === "policies" && (!user || !["ADMIN", "HR"].includes(user.role))) {
             res.status(403).json({ error: "Forbidden" });
+            return;
+        }
+        if (folder === "tickets" && !user) {
+            res.status(401).json({ error: "Unauthorized" });
             return;
         }
         if (folder === "avatars" && !user) {
@@ -70,7 +76,10 @@ router.post("/upload", upload.single("file"), async (req, res) => {
             res.status(400).json({ error: "Profile photo must be a JPG or PNG image" });
             return;
         }
-        const key = (0, storage_1.generateSafeKey)(folder, req.file.originalname, req.file.mimetype);
+        const rawKey = (0, storage_1.generateSafeKey)(folder, req.file.originalname, req.file.mimetype);
+        const key = folder === "tickets"
+            ? `tickets/${user.userId}-${rawKey.replace(/^tickets\//, "")}`
+            : rawKey;
         await storage_1.storageService.saveBuffer(key, req.file.buffer, req.file.mimetype);
         res.json({ ok: true, key });
     }
@@ -108,9 +117,16 @@ router.get("/*", async (req, res) => {
             return;
         }
         if (!hasValidSig && user) {
+            if (key.startsWith("tickets/") &&
+                user.role !== "ADMIN" &&
+                !key.startsWith(`tickets/${user.userId}-`)) {
+                res.status(403).json({ error: "Forbidden" });
+                return;
+            }
             if (user.role === "EMPLOYEE" &&
                 !key.startsWith("company/") &&
                 !key.startsWith("policies/") &&
+                !key.startsWith(`tickets/${user.userId}-`) &&
                 (!user.employeeId || !key.includes(user.employeeId))) {
                 res.status(403).json({ error: "Forbidden" });
                 return;

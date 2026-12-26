@@ -25,6 +25,8 @@ const EmployeeHolidaysPage = lazy(() => import("./pages/EmployeeHolidaysPage"));
 const EmployeeSlipsPage = lazy(() => import("./pages/EmployeeSlipsPage"));
 const AnnouncementsPage = lazy(() => import("./pages/AnnouncementsPage"));
 const PoliciesPage = lazy(() => import("./pages/PoliciesPage"));
+const TicketsPage = lazy(() => import("./pages/TicketsPage"));
+const EmployeeDashboardPage = lazy(() => import("./pages/EmployeeDashboardPage"));
 const LeadsPage = lazy(() => import("./pages/LeadsPage"));
 const InterviewsPage = lazy(() => import("./pages/InterviewsPage"));
 const AdminCallsPage = lazy(() => import("./pages/AdminCallsPage"));
@@ -36,7 +38,7 @@ const ProfilePage = lazy(() => import("./pages/ProfilePage"));
 
 const ALL_ROLES = ["ADMIN", "HR", "ACCOUNTS", "EMPLOYEE"];
 function defaultHomeForRole(role) {
-    return role === "EMPLOYEE" ? "/employee" : "/dashboard";
+    return role === "EMPLOYEE" ? "/employee/dashboard" : "/dashboard";
 }
 
 function useAuthMe() {
@@ -156,6 +158,9 @@ export default function App() {
               <Route path="/bdm-report" element={<ProtectedRoute allowedRoles={["ADMIN"]}>
                     <BdmAttendanceReportPage />
                   </ProtectedRoute>}/>
+              <Route path="/employee/dashboard" element={<ProtectedRoute allowedRoles={["EMPLOYEE"]}>
+                    <EmployeeDashboardPage />
+                  </ProtectedRoute>}/>
               <Route path="/employee" element={<ProtectedRoute allowedRoles={["EMPLOYEE"]}>
                     <BdmAttendanceReportPage />
                   </ProtectedRoute>}/>
@@ -188,6 +193,9 @@ export default function App() {
                   </ProtectedRoute>}/>
               <Route path="/policies" element={<ProtectedRoute allowedRoles={ALL_ROLES}>
                     <PoliciesPage />
+                  </ProtectedRoute>}/>
+              <Route path="/tickets" element={<ProtectedRoute allowedRoles={ALL_ROLES}>
+                    <TicketsPage />
                   </ProtectedRoute>}/>
               <Route path="/profile" element={<ProtectedRoute allowedRoles={ALL_ROLES}>
                     <ProfilePage />

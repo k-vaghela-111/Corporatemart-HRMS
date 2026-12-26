@@ -19,6 +19,11 @@ const Settings_1 = require("../models/Settings");
 const Notification_1 = require("../models/Notification");
 const AuditLog_1 = require("../models/AuditLog");
 const HiringLead_1 = require("../models/HiringLead");
+const Leave_1 = require("../models/Leave");
+const Holiday_1 = require("../models/Holiday");
+const Policy_1 = require("../models/Policy");
+const Announcement_1 = require("../models/Announcement");
+const Ticket_1 = require("../models/Ticket");
 const utils_1 = require("../lib/utils");
 const audit_1 = require("../lib/audit");
 const cache_1 = require("../lib/cache");
@@ -137,6 +142,13 @@ router.get("/dashboard", auth_1.requireAuth, async (req, res) => {
             department,
             net,
         }));
+        const [upcomingHolidays, activePoliciesCount, activeAnnouncementsCount, openTicketsCount, myOpenTicketsCount] = await Promise.all([
+            Holiday_1.Holiday.find({ date: { $gte: today } }).sort({ date: 1 }).limit(4).select("name date isOptional").lean(),
+            Policy_1.Policy.countDocuments({ deletedAt: null, isActive: true, targetRoles: "ACCOUNTS" }),
+            Announcement_1.Announcement.countDocuments({ deletedAt: null, isActive: true, targetRoles: "ACCOUNTS", $or: [{ expiresAt: null }, { expiresAt: { $gt: new Date() } }] }),
+            Ticket_1.Ticket.countDocuments({ deletedAt: null, status: { $in: ["OPEN", "IN_PROGRESS"] } }),
+            Ticket_1.Ticket.countDocuments({ deletedAt: null, createdBy: user.userId, status: { $in: ["OPEN", "IN_PROGRESS"] } }),
+        ]);
         return {
             role: "ACCOUNTS",
             kpis: {
@@ -150,15 +162,28 @@ router.get("/dashboard", auth_1.requireAuth, async (req, res) => {
                 returnedRunsCount,
                 currentRunStatus: currentRun?.status || "AWAITING_HR",
                 currentRunReturned: Boolean(currentRun?.paidDetailsSentToHrAt),
+                activePoliciesCount,
+                activeAnnouncementsCount,
+                openTicketsCount,
+                myOpenTicketsCount,
             },
             pendingRuns,
+            recentRuns: receivedRuns.slice(0, 5).map((r) => ({
+                _id: r._id,
+                month: r.month,
+                status: r.status,
+                employeeCount: r.employeeCount,
+                totalNetPaise: r.totalNetPaise,
+                paidDetailsSentToHrAt: r.paidDetailsSentToHrAt || null,
+            })),
+            upcomingHolidays,
             charts: {
                 payoutTrend,
                 departmentCost,
             },
         };
     }
-    const [empDocs, pendingOnboarding, monthAtt, recentRuns, monthItems, settings, finalSelectedCandidates] = await Promise.all([
+    const [empDocs, pendingOnboarding, monthAtt, recentRuns, monthItems, settings, finalSelectedCandidates, totalLeads, interviewsScheduled, pendingLeavesCount, recentPendingLeaves, upcomingHolidays, activePoliciesCount, activeAnnouncementsCount, openTicketsCount, inProgressTicketsCount, recentTickets, callStatusAgg, todayCallsAgg, recentCallLeads] = await Promise.all([
         Employee_1.Employee.find({ deletedAt: null })
             .select("status employment.department employment.dateOfJoining -_id")
             .lean(),
@@ -180,7 +205,67 @@ router.get("/dashboard", auth_1.requireAuth, async (req, res) => {
             deletedAt: null,
             $or: [{ finalStatus: "SELECTED" }, { pipelineStage: "SELECTED" }],
         }),
+        HiringLead_1.HiringLead.countDocuments({ deletedAt: null }),
+        HiringLead_1.HiringLead.countDocuments({
+            deletedAt: null,
+            pipelineStage: { $in: ["INTERVIEW_SCHEDULED", "INTRO_SENT", "EXAM_SENT"] },
+        }),
+        Leave_1.Leave.countDocuments({ status: "PENDING" }),
+        Leave_1.Leave.find({ status: "PENDING" })
+            .sort({ createdAt: -1 })
+            .limit(5)
+            .select("employeeName leaveType fromDate toDate days reason status createdAt")
+            .lean(),
+        Holiday_1.Holiday.find({ date: { $gte: today } }).sort({ date: 1 }).limit(4).select("name date isOptional").lean(),
+        Policy_1.Policy.countDocuments({ deletedAt: null, isActive: true, targetRoles: user.role }),
+        Announcement_1.Announcement.countDocuments({ deletedAt: null, isActive: true, targetRoles: user.role, $or: [{ expiresAt: null }, { expiresAt: { $gt: new Date() } }] }),
+        Ticket_1.Ticket.countDocuments({ deletedAt: null, status: "OPEN" }),
+        Ticket_1.Ticket.countDocuments({ deletedAt: null, status: "IN_PROGRESS" }),
+        user.role === "ADMIN"
+            ? Ticket_1.Ticket.find({ deletedAt: null, status: { $in: ["OPEN", "IN_PROGRESS"] } })
+                .sort({ createdAt: -1 })
+                .limit(5)
+                .select("ticketNumber title priority status createdByName createdByRole createdAt")
+                .lean()
+            : Promise.resolve([]),
+        HiringLead_1.HiringLead.aggregate([
+            { $match: { deletedAt: null } },
+            { $group: { _id: "$callStatus", count: { $sum: 1 }, calls: { $sum: { $ifNull: ["$callCount", 0] } } } },
+        ]),
+        HiringLead_1.HiringLead.aggregate([
+            { $match: { deletedAt: null, "callLogs.date": today } },
+            { $unwind: "$callLogs" },
+            { $match: { "callLogs.date": today } },
+            { $count: "total" },
+        ]),
+        HiringLead_1.HiringLead.find({ deletedAt: null, lastCalledAt: { $ne: null } })
+            .sort({ lastCalledAt: -1 })
+            .limit(6)
+            .select("name phone callStatus lastCalledAt interestedRole callLogs")
+            .lean(),
     ]);
+    const callByStatus = {};
+    let totalCalls = 0;
+    for (const row of callStatusAgg) {
+        callByStatus[row._id || "PENDING"] = row.count;
+        totalCalls += row.calls || 0;
+    }
+    const callsToday = todayCallsAgg[0]?.total || 0;
+    const recentCalls = recentCallLeads.map((l) => {
+        const lastLog = Array.isArray(l.callLogs) && l.callLogs.length > 0
+            ? l.callLogs[l.callLogs.length - 1]
+            : null;
+        return {
+            _id: l._id,
+            name: l.name,
+            phone: l.phone,
+            role: l.interestedRole || "",
+            status: lastLog?.status || l.callStatus || "PENDING",
+            calledByName: lastLog?.calledByName || "HR",
+            calledAt: lastLog?.calledAt || l.lastCalledAt,
+            note: lastLog?.note || "",
+        };
+    });
     const totalEmployees = empDocs.length;
     let activeEmployees = 0;
     let newJoinersThisMonth = 0;
@@ -262,6 +347,29 @@ router.get("/dashboard", auth_1.requireAuth, async (req, res) => {
             slipsReadyToSendCount,
             currentRunStatus: currentRun?.status || "NOT_STARTED",
             currentMonth,
+            totalLeads,
+            interviewsScheduled,
+            pendingLeavesCount,
+            activePoliciesCount,
+            activeAnnouncementsCount,
+            openTicketsCount,
+            inProgressTicketsCount,
+        },
+        recentPendingLeaves,
+        upcomingHolidays,
+        recentTickets,
+        callingDetails: {
+            callsToday,
+            totalCalls,
+            pending: callByStatus.PENDING || 0,
+            hot: callByStatus.HOT || 0,
+            warm: callByStatus.WARM || 0,
+            interested: callByStatus.INTERESTED || 0,
+            notPickup: callByStatus.NOT_PICKUP || 0,
+            notInterested: callByStatus.NOT_INTERESTED || 0,
+            lost: callByStatus.LOST || 0,
+            interviewScheduled: callByStatus.INTERVIEW_SCHEDULED || 0,
+            recentCalls,
         },
         charts: {
             departmentHeadcount: deptAgg,
@@ -276,6 +384,86 @@ router.get("/dashboard", auth_1.requireAuth, async (req, res) => {
     });
     res.json(payload);
 });
+router.get("/dashboard/employee", (0, auth_1.requireRole)(["EMPLOYEE"]), (0, route_utils_1.asyncHandler)(async (req, res) => {
+    await (0, db_1.connectDB)();
+    const currentMonth = (0, utils_1.getCurrentMonth)();
+    const today = (0, utils_1.getTodayDate)();
+    const empId = req.user.employeeId || null;
+
+    const [employee, monthAtt, leaves, slips, upcomingHolidays, announcements, activePoliciesCount, tickets] = await Promise.all([
+        empId ? Employee_1.Employee.findById(empId).select("employeeCode personal.fullName employment.department employment.designation employment.dateOfJoining status").lean() : Promise.resolve(null),
+        empId ? Attendance_1.Attendance.find({ employeeId: empId, month: currentMonth }).select("date status").lean() : Promise.resolve([]),
+        empId ? Leave_1.Leave.find({ employeeId: empId }).sort({ createdAt: -1 }).limit(8).select("leaveType fromDate toDate days status reason createdAt").lean() : Promise.resolve([]),
+        empId ? PayrollItem_1.PayrollItem.find({ employeeId: empId, deletedAt: null, slipStatus: "SENT" }).sort({ month: -1 }).limit(4).select("month netPayPaise grossEarnedPaise paymentStatus paymentDate").lean() : Promise.resolve([]),
+        Holiday_1.Holiday.find({ date: { $gte: today } }).sort({ date: 1 }).limit(5).select("name date isOptional").lean(),
+        Announcement_1.Announcement.find({
+            deletedAt: null,
+            isActive: true,
+            targetRoles: "EMPLOYEE",
+            $or: [{ expiresAt: null }, { expiresAt: { $gt: new Date() } }],
+        }).sort({ createdAt: -1 }).limit(4).select("title category eventDate message createdAt").lean(),
+        Policy_1.Policy.countDocuments({ deletedAt: null, isActive: true, targetRoles: "EMPLOYEE" }),
+        Ticket_1.Ticket.find({ deletedAt: null, createdBy: req.user.userId }).sort({ createdAt: -1 }).limit(5).select("ticketNumber title status priority createdAt").lean(),
+    ]);
+
+    const attSummary = { present: 0, wfh: 0, halfDay: 0, absent: 0, paidLeave: 0, unpaidLeave: 0, marked: monthAtt.length };
+    for (const a of monthAtt) {
+        if (a.status === "PRESENT")
+            attSummary.present++;
+        else if (a.status === "WFH")
+            attSummary.wfh++;
+        else if (a.status === "HALF_DAY")
+            attSummary.halfDay++;
+        else if (a.status === "ABSENT")
+            attSummary.absent++;
+        else if (a.status === "PAID_LEAVE")
+            attSummary.paidLeave++;
+        else if (a.status === "UNPAID_LEAVE")
+            attSummary.unpaidLeave++;
+    }
+    const effectivePresent = attSummary.present + attSummary.wfh + attSummary.halfDay * 0.5;
+    const attendancePct = attSummary.marked > 0 ? Math.round((effectivePresent / attSummary.marked) * 100) : 0;
+
+    const leaveSummary = {
+        pending: leaves.filter((l) => l.status === "PENDING").length,
+        approved: leaves.filter((l) => l.status === "APPROVED").length,
+        rejected: leaves.filter((l) => l.status === "REJECTED").length,
+    };
+
+    const ticketSummary = {
+        open: tickets.filter((t) => t.status === "OPEN").length,
+        inProgress: tickets.filter((t) => t.status === "IN_PROGRESS").length,
+        resolved: tickets.filter((t) => t.status === "RESOLVED" || t.status === "CLOSED").length,
+    };
+
+    res.json({
+        currentMonth,
+        employee: employee ? {
+            name: employee.personal?.fullName || req.user.name,
+            employeeCode: employee.employeeCode || "",
+            department: employee.employment?.department || "",
+            designation: employee.employment?.designation || "",
+            dateOfJoining: employee.employment?.dateOfJoining || "",
+            status: employee.status || "ACTIVE",
+        } : {
+            name: req.user.name,
+            employeeCode: "",
+            department: "",
+            designation: "",
+            dateOfJoining: "",
+            status: "ACTIVE",
+        },
+        attSummary: { ...attSummary, attendancePct },
+        leaveSummary,
+        recentLeaves: leaves.slice(0, 4),
+        recentSlips: slips,
+        upcomingHolidays,
+        announcements,
+        activePoliciesCount,
+        ticketSummary,
+        recentTickets: tickets,
+    });
+}));
 router.get("/reports", (0, auth_1.requireRole)(["ADMIN", "HR", "ACCOUNTS"]), (0, route_utils_1.asyncHandler)(async (req, res) => {
     const type = String(req.query.type || "payroll_register");
     const rawMonth = String(req.query.month || (0, utils_1.getCurrentMonth)());

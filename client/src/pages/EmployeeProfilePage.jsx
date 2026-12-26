@@ -5,7 +5,7 @@ import { ArrowLeft, Camera, Download, Edit3, ExternalLink, Eye, KeyRound, Loader
 import { BrandedLoader, Button, Card, ConfirmModal, Input, Label, Modal, Select, StatusBadge, Textarea, } from "../components/ui/primitives";
 import { FileUpload } from "../components/ui/file-upload";
 import { useToast } from "../components/providers";
-import { DEPARTMENTS, formatINR, getTodayDate } from "../lib/utils";
+import { DEPARTMENTS, DEPARTMENT_ROLES, formatINR, getTodayDate } from "../lib/utils";
 export default function EmployeeProfilePage() {
     const { id } = useParams();
     const location = useLocation();
@@ -981,14 +981,33 @@ export default function EmployeeProfilePage() {
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <Label required>Department</Label>
-              <Select value={workForm.department || ""} onChange={(e) => setWorkForm((p) => ({ ...p, department: e.target.value }))}>
+              <Select value={workForm.department || ""} onChange={(e) => {
+                  const nextDept = e.target.value;
+                  const nextRoles = DEPARTMENT_ROLES[nextDept] || [];
+                  setWorkForm((p) => ({
+                      ...p,
+                      department: nextDept,
+                      designation: nextRoles.includes(p.designation) ? p.designation : (nextRoles[0] || p.designation),
+                  }));
+              }}>
                 {DEPARTMENTS.map((d) => <option key={d} value={d}>{d}</option>)}
                 {workForm.department && !DEPARTMENTS.includes(workForm.department) && (
                   <option value={workForm.department}>{workForm.department}</option>
                 )}
               </Select>
             </div>
-            <div><Label required>Designation</Label><Input value={workForm.designation || ""} onChange={(e) => setWorkForm((p) => ({ ...p, designation: e.target.value }))} required/></div>
+            <div>
+              <Label required>Role / Designation</Label>
+              <Select value={workForm.designation || ""} onChange={(e) => setWorkForm((p) => ({ ...p, designation: e.target.value }))} required>
+                <option value="">Select role...</option>
+                {(DEPARTMENT_ROLES[workForm.department] || Object.values(DEPARTMENT_ROLES).flat()).map((r) => (
+                  <option key={r} value={r}>{r}</option>
+                ))}
+                {workForm.designation && !(DEPARTMENT_ROLES[workForm.department] || Object.values(DEPARTMENT_ROLES).flat()).includes(workForm.designation) && (
+                  <option value={workForm.designation}>{workForm.designation}</option>
+                )}
+              </Select>
+            </div>
             <div><Label>Date of Joining</Label><Input type="date" value={workForm.dateOfJoining || ""} onChange={(e) => setWorkForm((p) => ({ ...p, dateOfJoining: e.target.value }))}/></div>
             <div>
               <Label>Employment Type</Label>
