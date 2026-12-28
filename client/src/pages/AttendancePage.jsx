@@ -307,7 +307,12 @@ export default function AttendancePage() {
             toast(d.error || "Import failed", "error");
             return;
         }
-        toast(`Imported ${d.imported} rows`, "success");
+        if (d.errors?.length) {
+            toast(`Imported ${d.imported} rows (${d.errors.length} skipped: ${d.errors[0]})`, "info");
+        }
+        else {
+            toast(`Imported ${d.imported} rows`, "success");
+        }
         setImportOpen(false);
         setCsvText("");
         qc.invalidateQueries({ queryKey: ["attendance"] });

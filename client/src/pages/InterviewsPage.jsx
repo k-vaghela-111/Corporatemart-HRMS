@@ -1,9 +1,10 @@
 import React, { useDeferredValue, useMemo, useState } from "react";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CalendarClock, CheckCircle2, ClipboardCheck, Mail, Play, RotateCcw, Search, Send, UserCheck, Video, XCircle } from "lucide-react";
+import { CalendarClock, CheckCircle2, ClipboardCheck, FileSpreadsheet, Mail, Play, RotateCcw, Search, Send, UserCheck, Video, XCircle } from "lucide-react";
 import { BrandedLoader, Button, Card, Input, Label, Modal, Select, StatusBadge, Textarea } from "../components/ui/primitives";
 import { useToast } from "../components/providers";
 import { getTodayDate } from "../lib/utils";
+import { exportToExcel } from "../lib/export-excel";
 
 function toLocalDateStr(iso) {
     if (!iso)
@@ -242,6 +243,26 @@ export default function InterviewsPage() {
         ];
     }, [funnel, dayFilter, filteredLeads]);
 
+    function handleExportExcel() {
+        exportToExcel(`interviews-${stageFilter.toLowerCase()}${dayFilter ? `-${dayFilter}` : ""}.xlsx`, "Interviews", [
+            { header: "Candidate Name", key: "name" },
+            { header: "Phone", value: (l) => l.phone || "" },
+            { header: "Email", value: (l) => l.email || "" },
+            { header: "Role", value: (l) => l.interestedRole || "" },
+            { header: "Pipeline Stage", value: (l) => String(l.pipelineStage || "NONE").replace(/_/g, " ") },
+            { header: "Screening Status", value: (l) => String(l.screeningStatus || "NOT_SENT").replace(/_/g, " ") },
+            { header: "Screening Round", value: (l) => l.rounds?.screening?.status || "PENDING" },
+            { header: "Aptitude Round", value: (l) => l.rounds?.aptitude?.status || "PENDING" },
+            { header: "Aptitude Score", value: (l) => (l.aptitudeScore !== undefined && l.aptitudeScore !== null ? `${l.aptitudeScore}` : "") },
+            { header: "HR Round", value: (l) => l.rounds?.hrRound?.status || "PENDING" },
+            { header: "Manager Round", value: (l) => l.rounds?.managerRound?.status || "PENDING" },
+            { header: "Final Round", value: (l) => l.rounds?.finalRound?.status || "PENDING" },
+            { header: "Final Status", value: (l) => l.finalStatus || "PENDING" },
+            { header: "Interview Date", value: (l) => l.interviewDate || "" },
+            { header: "Interview Time", value: (l) => l.interviewTime || "" },
+        ], filteredLeads);
+    }
+
     return (
       <div className="space-y-6">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -255,6 +276,11 @@ export default function InterviewsPage() {
                   : "Review candidate face introduction videos, schedule interviews, and update all 4 interview rounds through final selection & joining letter."}
             </p>
           </div>
+          {isAdmin && (
+            <Button variant="outline" onClick={handleExportExcel} disabled={!filteredLeads.length} className="shrink-0">
+              <FileSpreadsheet className="w-4 h-4 text-emerald-600"/> Export Excel
+            </Button>
+          )}
         </div>
 
         <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3">

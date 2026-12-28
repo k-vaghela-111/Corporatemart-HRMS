@@ -146,10 +146,13 @@ export default function AccountsPage() {
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ field: "account" }),
         });
-        const d = await res.json();
+        const d = await res.json().catch(() => ({}));
         if (res.ok) {
             setRevealedAccts((p) => ({ ...p, [empId]: d.value }));
             toast("Bank account revealed (logged in audit log)", "info");
+        }
+        else {
+            toast(d.error || "Failed to reveal bank account", "error");
         }
     }
     async function verifySelected() {
@@ -165,6 +168,10 @@ export default function AccountsPage() {
             toast("Selected rows verified", "success");
             setSelectedIds([]);
             refetch();
+        }
+        else {
+            const d = await res.json().catch(() => ({}));
+            toast(d.error || "Failed to verify selected rows", "error");
         }
     }
     async function handleMarkPaid(e) {

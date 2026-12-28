@@ -1,9 +1,10 @@
 import React, { useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, Calendar, Clock, Megaphone, PartyPopper, Power, Send, Sparkles, Trash2, Trees, UserPlus, Users, Utensils } from "lucide-react";
+import { AlertTriangle, Calendar, Clock, FileSpreadsheet, Megaphone, PartyPopper, Power, Send, Sparkles, Trash2, Trees, UserPlus, Users, Utensils } from "lucide-react";
 import { BrandedLoader, Button, Card, ConfirmModal, Input, Label, Select, StatusBadge, Textarea } from "../components/ui/primitives";
 import { useToast } from "../components/providers";
 import { getTodayDate } from "../lib/utils";
+import { exportToExcel } from "../lib/export-excel";
 
 const CATEGORIES = [
     { value: "DINNER", label: "Team Dinner" },
@@ -209,9 +210,32 @@ export default function AnnouncementsPage() {
                 </p>
               </div>
             </div>
-            <div className="shrink-0 inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-white/80 dark:bg-slate-800/80 border border-slate-200/80 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 shadow-2xs">
-              <Megaphone className="w-3.5 h-3.5 text-sky-600"/>
-              {announcements.length} {announcements.length === 1 ? "Announcement" : "Announcements"}
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {isAdmin && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={!filteredAnnouncements.length}
+                  onClick={() => exportToExcel("announcements.xlsx", "Announcements", [
+                      { header: "Title", key: "title" },
+                      { header: "Category", key: "category" },
+                      { header: "Event Date", value: (a) => a.eventDate || "" },
+                      { header: "Target Roles", value: (a) => (a.targetRoles || []).join(", ") },
+                      { header: "Status", value: (a) => (a.isActive ? "ACTIVE" : "INACTIVE") },
+                      { header: "Message", key: "message" },
+                      { header: "Created By", value: (a) => a.createdByName || "Admin" },
+                      { header: "Created At", value: (a) => (a.createdAt ? new Date(a.createdAt).toLocaleString() : "") },
+                  ], filteredAnnouncements)}
+                  className="bg-white/90 dark:bg-slate-800/90"
+                >
+                  <FileSpreadsheet className="w-4 h-4 text-emerald-600"/> Export Excel
+                </Button>
+              )}
+              <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-white/80 dark:bg-slate-800/80 border border-slate-200/80 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 shadow-2xs">
+                <Megaphone className="w-3.5 h-3.5 text-sky-600"/>
+                {announcements.length} {announcements.length === 1 ? "Announcement" : "Announcements"}
+              </div>
             </div>
           </div>
         </div>

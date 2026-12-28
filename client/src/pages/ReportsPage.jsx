@@ -106,6 +106,9 @@ export default function ReportsPage() {
                 { header: "Work From Home (WFH)", key: "WFH" },
                 { header: "Half Day", key: "HALF_DAY" },
                 { header: "Paid Leave", key: "PAID_LEAVE" },
+                { header: "Unpaid Leave", key: "UNPAID_LEAVE" },
+                { header: "Weekly Off", key: "WEEKLY_OFF" },
+                { header: "Holiday", key: "HOLIDAY" },
                 { header: "Absent", key: "ABSENT" },
             ], filteredRows);
             return;
@@ -239,7 +242,7 @@ export default function ReportsPage() {
                   {type === "payroll_register" && (<><th className="px-4 py-3">Emp ID</th><th className="px-4 py-3">Name</th><th className="px-4 py-3">Days</th><th className="px-4 py-3">Gross</th><th className="px-4 py-3">Deductions</th><th className="px-4 py-3">Net Pay</th><th className="px-4 py-3">Status</th></>)}
                   {type === "department_cost" && (<><th className="px-4 py-3">Department</th><th className="px-4 py-3">Employees</th><th className="px-4 py-3">Gross</th><th className="px-4 py-3">Deductions</th><th className="px-4 py-3">Net Cost</th></>)}
                   {type === "statutory_summary" && (<><th className="px-4 py-3">Emp ID</th><th className="px-4 py-3">Name</th><th className="px-4 py-3">PF</th><th className="px-4 py-3">ESI</th><th className="px-4 py-3">PT</th><th className="px-4 py-3">TDS</th></>)}
-                  {type === "attendance_summary" && (<><th className="px-4 py-3">Emp ID</th><th className="px-4 py-3">Name</th><th className="px-4 py-3">Present</th><th className="px-4 py-3" title="Work From Home">Work From Home (WFH)</th><th className="px-4 py-3">Half Day</th><th className="px-4 py-3">Paid Leave</th><th className="px-4 py-3">Absent</th></>)}
+                  {type === "attendance_summary" && (<><th className="px-4 py-3">Emp ID</th><th className="px-4 py-3">Name</th><th className="px-4 py-3">Present</th><th className="px-4 py-3" title="Work From Home">WFH</th><th className="px-4 py-3">Half Day</th><th className="px-4 py-3">Paid Leave</th><th className="px-4 py-3">Unpaid Leave</th><th className="px-4 py-3">Weekly Off</th><th className="px-4 py-3">Holiday</th><th className="px-4 py-3">Absent</th></>)}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
@@ -247,7 +250,7 @@ export default function ReportsPage() {
                     {type === "payroll_register" && (<><td className="px-4 py-3 font-mono text-xs">{String(r.employeeCode)}</td><td className="px-4 py-3 font-medium">{String(r.employeeName)}</td><td className="px-4 py-3 tabular-nums">{String(r.payableDays)}</td><td className="px-4 py-3 tabular-nums">{formatINR(Number(r.grossEarnedPaise))}</td><td className="px-4 py-3 tabular-nums">{formatINR(Number(r.totalDeductionsPaise))}</td><td className="px-4 py-3 font-bold tabular-nums">{formatINR(Number(r.netPayPaise))}</td><td className="px-4 py-3"><StatusBadge status={String(r.paymentStatus)}/></td></>)}
                     {type === "department_cost" && (<><td className="px-4 py-3 font-medium">{String(r.department)}</td><td className="px-4 py-3 tabular-nums">{String(r.employees)}</td><td className="px-4 py-3 tabular-nums">{formatINR(Number(r.grossPaise))}</td><td className="px-4 py-3 tabular-nums">{formatINR(Number(r.deductionsPaise))}</td><td className="px-4 py-3 font-bold tabular-nums">{formatINR(Number(r.netPaise))}</td></>)}
                     {type === "statutory_summary" && (<><td className="px-4 py-3 font-mono text-xs">{String(r.employeeCode)}</td><td className="px-4 py-3 font-medium">{String(r.employeeName)}</td><td className="px-4 py-3 tabular-nums">{formatINR(Number(r.pfPaise))}</td><td className="px-4 py-3 tabular-nums">{formatINR(Number(r.esiPaise))}</td><td className="px-4 py-3 tabular-nums">{formatINR(Number(r.ptPaise))}</td><td className="px-4 py-3 tabular-nums">{formatINR(Number(r.tdsPaise))}</td></>)}
-                    {type === "attendance_summary" && (<><td className="px-4 py-3 font-mono text-xs">{String(r.employeeCode)}</td><td className="px-4 py-3 font-medium">{String(r.employeeName)}</td><td className="px-4 py-3 tabular-nums">{String(r.PRESENT)}</td><td className="px-4 py-3 tabular-nums">{String(r.WFH)}</td><td className="px-4 py-3 tabular-nums">{String(r.HALF_DAY)}</td><td className="px-4 py-3 tabular-nums">{String(r.PAID_LEAVE)}</td><td className="px-4 py-3 tabular-nums">{String(r.ABSENT)}</td></>)}
+                    {type === "attendance_summary" && (<><td className="px-4 py-3 font-mono text-xs">{String(r.employeeCode)}</td><td className="px-4 py-3 font-medium">{String(r.employeeName)}</td><td className="px-4 py-3 tabular-nums">{String(r.PRESENT ?? 0)}</td><td className="px-4 py-3 tabular-nums">{String(r.WFH ?? 0)}</td><td className="px-4 py-3 tabular-nums">{String(r.HALF_DAY ?? 0)}</td><td className="px-4 py-3 tabular-nums">{String(r.PAID_LEAVE ?? 0)}</td><td className="px-4 py-3 tabular-nums">{String(r.UNPAID_LEAVE ?? 0)}</td><td className="px-4 py-3 tabular-nums">{String(r.WEEKLY_OFF ?? 0)}</td><td className="px-4 py-3 tabular-nums">{String(r.HOLIDAY ?? 0)}</td><td className="px-4 py-3 tabular-nums">{String(r.ABSENT ?? 0)}</td></>)}
                   </tr>))}
               </tbody>
             </table>)}

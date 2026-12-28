@@ -28,7 +28,7 @@ exports.payrollRouter = (0, express_1.Router)();
 exports.accountsRouter = (0, express_1.Router)();
 exports.slipsRouter = (0, express_1.Router)();
 // --- PAYROLL ---
-exports.payrollRouter.get("/", (0, auth_1.requireRole)(["ADMIN", "HR", "ACCOUNTS"]), async (req, res) => {
+exports.payrollRouter.get("/", (0, auth_1.requireRole)(["ADMIN", "HR", "ACCOUNTS"]), (0, route_utils_1.asyncHandler)(async (req, res) => {
     await (0, db_1.connectDB)();
     const filter = { deletedAt: null };
     if (req.user.role === "ACCOUNTS") {
@@ -36,8 +36,8 @@ exports.payrollRouter.get("/", (0, auth_1.requireRole)(["ADMIN", "HR", "ACCOUNTS
     }
     const runs = await PayrollRun_1.PayrollRun.find(filter).sort({ month: -1, createdAt: -1 }).lean();
     res.json({ runs });
-});
-exports.payrollRouter.post("/calculate", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req, res) => {
+}));
+exports.payrollRouter.post("/calculate", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route_utils_1.asyncHandler)(async (req, res) => {
     const parsed = zod_1.z
         .object({ month: zod_1.z.string().regex(/^\d{4}-\d{2}$/) })
         .safeParse(req.body);
@@ -238,9 +238,9 @@ exports.payrollRouter.post("/calculate", (0, auth_1.requireRole)(["ADMIN", "HR"]
         details: { month, employeeCount: result.employeeCount },
     });
     res.json({ run: result });
-});
+}));
 // --- EMPLOYEE OWN SLIPS ---
-exports.payrollRouter.get("/my-slips", (0, auth_1.requireRole)(["EMPLOYEE"]), async (req, res) => {
+exports.payrollRouter.get("/my-slips", (0, auth_1.requireRole)(["EMPLOYEE"]), (0, route_utils_1.asyncHandler)(async (req, res) => {
     if (!req.user.employeeId) {
         res.json({ slips: [] });
         return;
@@ -255,7 +255,7 @@ exports.payrollRouter.get("/my-slips", (0, auth_1.requireRole)(["EMPLOYEE"]), as
         .limit(24)
         .lean();
     res.json({ slips });
-});
+}));
 exports.payrollRouter.get("/:runId", (0, auth_1.requireRole)(["ADMIN", "HR", "ACCOUNTS"]), (0, route_utils_1.validateObjectIdParam)("runId"), (0, route_utils_1.asyncHandler)(async (req, res) => {
     await (0, db_1.connectDB)();
     const run = await PayrollRun_1.PayrollRun.findOne({
@@ -545,7 +545,7 @@ async function buildAndSaveSlipForItem(item, emp, settings, companyLogoBuffer) {
     return pdfBuffer;
 }
 
-exports.accountsRouter.post("/:runId/mark-paid", (0, auth_1.requireRole)(["ADMIN", "ACCOUNTS"]), async (req, res) => {
+exports.accountsRouter.post("/:runId/mark-paid", (0, auth_1.requireRole)(["ADMIN", "ACCOUNTS"]), (0, route_utils_1.validateObjectIdParam)("runId"), (0, route_utils_1.asyncHandler)(async (req, res) => {
     const parsed = zod_1.z
         .object({
         itemIds: zod_1.z.array(zod_1.z.string()).min(1),
@@ -614,8 +614,8 @@ exports.accountsRouter.post("/:runId/mark-paid", (0, auth_1.requireRole)(["ADMIN
         link: "/accounts",
     });
     res.json({ ok: true, paidCount: items.length, runStatus: updatedRunStatus });
-});
-exports.accountsRouter.post("/:runId/send-to-hr", (0, auth_1.requireRole)(["ADMIN", "ACCOUNTS"]), async (req, res) => {
+}));
+exports.accountsRouter.post("/:runId/send-to-hr", (0, auth_1.requireRole)(["ADMIN", "ACCOUNTS"]), (0, route_utils_1.validateObjectIdParam)("runId"), (0, route_utils_1.asyncHandler)(async (req, res) => {
     await (0, db_1.connectDB)();
     const run = await PayrollRun_1.PayrollRun.findOne({
         _id: req.params.runId,
@@ -654,8 +654,15 @@ exports.accountsRouter.post("/:runId/send-to-hr", (0, auth_1.requireRole)(["ADMI
         link: "/payroll",
     });
     res.json({ ok: true, paidCount });
-});
-exports.accountsRouter.get("/:runId/bank-csv", (0, auth_1.requireRole)(["ADMIN", "ACCOUNTS"]), async (req, res) => {
+}));
+function safeCsvCell(val) {
+    let s = String(val ?? "");
+    if (/^[=+\-@\t\r]/.test(s)) {
+        s = `'${s}`;
+    }
+    return `"${s.replace(/"/g, '""')}"`;
+}
+exports.accountsRouter.get("/:runId/bank-csv", (0, auth_1.requireRole)(["ADMIN", "ACCOUNTS"]), (0, route_utils_1.validateObjectIdParam)("runId"), (0, route_utils_1.asyncHandler)(async (req, res) => {
     await (0, db_1.connectDB)();
     const run = await PayrollRun_1.PayrollRun.findOne({
         _id: req.params.runId,
@@ -680,17 +687,23 @@ exports.accountsRouter.get("/:runId/bank-csv", (0, auth_1.requireRole)(["ADMIN",
     ];
     for (const item of items) {
         const emp = empMap.get(String(item.employeeId));
-        const acct = emp?.bank?.accountEnc
-            ? (0, crypto_1.decryptField)(emp.bank.accountEnc)
-            : "";
+        let acct = "";
+        if (emp?.bank?.accountEnc) {
+            try {
+                acct = (0, crypto_1.decryptField)(emp.bank.accountEnc);
+            }
+            catch {
+                acct = "";
+            }
+        }
         rows.push([
-            item.employeeCode,
-            `"${(emp?.bank?.holderName || item.employeeName).replace(/"/g, '""')}"`,
-            `"${acct}"`,
-            emp?.bank?.ifsc || "",
-            `"${(emp?.bank?.bankName || "").replace(/"/g, '""')}"`,
-            (item.netPayPaise / 100).toFixed(2),
-            item.paymentStatus,
+            safeCsvCell(item.employeeCode),
+            safeCsvCell(emp?.bank?.holderName || item.employeeName || ""),
+            safeCsvCell(acct),
+            safeCsvCell(emp?.bank?.ifsc || ""),
+            safeCsvCell(emp?.bank?.bankName || ""),
+            ((Number(item.netPayPaise) || 0) / 100).toFixed(2),
+            safeCsvCell(item.paymentStatus),
         ].join(","));
     }
     await (0, audit_1.recordAuditLog)({
@@ -703,9 +716,9 @@ exports.accountsRouter.get("/:runId/bank-csv", (0, auth_1.requireRole)(["ADMIN",
     res.setHeader("Content-Type", "text/csv; charset=utf-8");
     res.setHeader("Content-Disposition", `attachment; filename="bank-transfer-${run.month}.csv"`);
     res.send(rows.join("\n"));
-});
+}));
 // --- SLIPS ---
-exports.slipsRouter.get("/:itemId/download", (0, auth_1.requireRole)(["ADMIN", "HR", "ACCOUNTS", "EMPLOYEE"]), async (req, res) => {
+exports.slipsRouter.get("/:itemId/download", (0, auth_1.requireRole)(["ADMIN", "HR", "ACCOUNTS", "EMPLOYEE"]), (0, route_utils_1.validateObjectIdParam)("itemId"), (0, route_utils_1.asyncHandler)(async (req, res) => {
     await (0, db_1.connectDB)();
     const item = await PayrollItem_1.PayrollItem.findOne({
         _id: req.params.itemId,
@@ -761,8 +774,8 @@ exports.slipsRouter.get("/:itemId/download", (0, auth_1.requireRole)(["ADMIN", "
     res.setHeader("Cache-Control", "no-store");
     res.setHeader("Content-Disposition", `${disposition}; filename="Payslip-${item.employeeCode}-${item.month}.pdf"`);
     res.send(buffer);
-});
-exports.slipsRouter.post("/:itemId/regenerate", (0, auth_1.requireRole)(["ADMIN", "HR", "ACCOUNTS"]), async (req, res) => {
+}));
+exports.slipsRouter.post("/:itemId/regenerate", (0, auth_1.requireRole)(["ADMIN", "HR", "ACCOUNTS"]), (0, route_utils_1.validateObjectIdParam)("itemId"), (0, route_utils_1.asyncHandler)(async (req, res) => {
     await (0, db_1.connectDB)();
     const item = await PayrollItem_1.PayrollItem.findOne({
         _id: req.params.itemId,
@@ -791,8 +804,8 @@ exports.slipsRouter.post("/:itemId/regenerate", (0, auth_1.requireRole)(["ADMIN"
     }
     await item.save();
     res.json({ ok: true, slipStatus: item.slipStatus });
-});
-exports.slipsRouter.post("/:itemId/send", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req, res) => {
+}));
+exports.slipsRouter.post("/:itemId/send", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route_utils_1.validateObjectIdParam)("itemId"), async (req, res) => {
     await (0, db_1.connectDB)();
     const item = await PayrollItem_1.PayrollItem.findOne({
         _id: req.params.itemId,

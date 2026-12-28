@@ -537,7 +537,14 @@ exports.attendanceRouter.post("/lock", (0, auth_1.requireRole)(["ADMIN", "HR"]),
     });
     res.json({ lock: doc });
 });
-exports.attendanceRouter.get("/export", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req, res) => {
+function safeCsvCell(val) {
+    let s = String(val ?? "");
+    if (/^[=+\-@\t\r]/.test(s)) {
+        s = `'${s}`;
+    }
+    return `"${s.replace(/"/g, '""')}"`;
+}
+exports.attendanceRouter.get("/export", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route_utils_1.asyncHandler)(async (req, res) => {
     const month = String(req.query.month || "");
     if (!/^\d{4}-\d{2}$/.test(month)) {
         res.status(400).json({ error: "Valid month (YYYY-MM) required" });
@@ -557,13 +564,13 @@ exports.attendanceRouter.get("/export", (0, auth_1.requireRole)(["ADMIN", "HR"])
         if (!emp)
             continue;
         rows.push([
-            emp.employeeCode,
-            `"${emp.personal.fullName.replace(/"/g, '""')}"`,
-            r.date,
-            r.status,
-            r.inTime || "",
-            r.outTime || "",
-            (0, pagarguru_1.formatTotalHours)(r.inTime, r.outTime),
+            safeCsvCell(emp.employeeCode || ""),
+            safeCsvCell(emp.personal?.fullName || ""),
+            safeCsvCell(r.date),
+            safeCsvCell(r.status),
+            safeCsvCell(r.inTime || ""),
+            safeCsvCell(r.outTime || ""),
+            safeCsvCell((0, pagarguru_1.formatTotalHours)(r.inTime, r.outTime)),
             r.lateMark ? "YES" : "NO",
             r.earlyGoing ? "YES" : "NO",
         ].join(","));
@@ -571,7 +578,7 @@ exports.attendanceRouter.get("/export", (0, auth_1.requireRole)(["ADMIN", "HR"])
     res.setHeader("Content-Type", "text/csv; charset=utf-8");
     res.setHeader("Content-Disposition", `attachment; filename="attendance-${month}.csv"`);
     res.send(rows.join("\n"));
-});
+}));
 const VALID_STATUSES = new Set([
     "PRESENT",
     "ABSENT",

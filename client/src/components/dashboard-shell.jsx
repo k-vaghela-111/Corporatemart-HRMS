@@ -48,8 +48,7 @@ export function DashboardShell() {
             return;
         setRefreshingAll(true);
         try {
-            await qc.invalidateQueries();
-            await qc.refetchQueries({ type: "active" });
+            await qc.invalidateQueries({ refetchType: "active" });
             toast("Refreshed latest data", "success");
         }
         catch {
@@ -332,7 +331,12 @@ export function DashboardShell() {
                   <p className="text-xs text-indigo-600 dark:text-indigo-400 mt-0.5">
                     To: {m.to}
                   </p>
-                  <div className="mt-2 text-xs text-slate-600 dark:text-slate-300 bg-slate-50 dark:bg-slate-950 p-2.5 rounded-lg" dangerouslySetInnerHTML={{ __html: m.html }}/>
+                  <iframe
+                    title={m.subject || "Email preview"}
+                    sandbox=""
+                    srcDoc={m.html || ""}
+                    className="mt-2 w-full h-56 rounded-lg border border-slate-200 dark:border-slate-700 bg-white"
+                  />
                   {m.attachments && m.attachments.length > 0 && (<div className="mt-2 flex flex-wrap gap-2">
                       {m.attachments.map((att) => (<a key={att} href={`/api/dev-emails/attachment/${encodeURIComponent(att)}`} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-xs font-medium text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 px-2.5 py-1 rounded-lg hover:underline">
                           Open Attachment: {att}

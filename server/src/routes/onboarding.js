@@ -53,6 +53,10 @@ router.get("/status", async (req, res) => {
             inviteReason = "This onboarding invitation link is invalid or expired. Please contact HR.";
         }
     }
+    else if (!token && settings.onboardingEnabled) {
+        inviteValid = true;
+        inviteReason = "";
+    }
     res.json({
         enabled: settings.onboardingEnabled,
         passcodeRequired: settings.onboardingPasscodeEnabled,

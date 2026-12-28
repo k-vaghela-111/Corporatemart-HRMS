@@ -1,9 +1,10 @@
 import React, { useDeferredValue, useState } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { CalendarClock, PhoneCall, PhoneMissed, RotateCcw, Search, ThumbsDown, ThumbsUp, Video } from "lucide-react";
+import { CalendarClock, FileSpreadsheet, PhoneCall, PhoneMissed, RotateCcw, Search, ThumbsDown, ThumbsUp, Video } from "lucide-react";
 import { BrandedLoader, Button, Card, Input } from "../components/ui/primitives";
 import { Pagination } from "../components/ui/pagination";
 import { getTodayDate } from "../lib/utils";
+import { exportToExcel } from "../lib/export-excel";
 
 const CALL_BADGE = {
     INTERESTED: "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300",
@@ -35,6 +36,23 @@ export default function AdminCallsPage() {
     const safePage = Math.min(page, totalPages);
     const paginated = calls.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
 
+    function handleExportExcel() {
+        exportToExcel(`hr-calls-${date}.xlsx`, "HR Calls", [
+            { header: "Date & Time", value: (c) => (c.calledAt ? new Date(c.calledAt).toLocaleString() : "-") },
+            { header: "Candidate Name", key: "name" },
+            { header: "Phone", value: (c) => c.phone || "" },
+            { header: "Email", value: (c) => c.email || "" },
+            { header: "Role", value: (c) => c.interestedRole || "" },
+            { header: "Call Status", value: (c) => String(c.status || "PENDING").replace(/_/g, " ") },
+            { header: "Calls Count", value: (c) => c.callCount ?? 1 },
+            { header: "Screening Status", value: (c) => (c.screeningStatus && c.screeningStatus !== "NOT_SENT" ? c.screeningStatus.replace(/_/g, " ") : "Not Sent") },
+            { header: "Interview Date", value: (c) => c.interviewDate || "" },
+            { header: "Interview Time", value: (c) => c.interviewTime || "" },
+            { header: "Called By", value: (c) => c.calledByName || "" },
+            { header: "Note", value: (c) => c.note || "" },
+        ], calls);
+    }
+
     return (
       <div className="space-y-6">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -44,6 +62,9 @@ export default function AdminCallsPage() {
               Monitor daily HR calls, candidate interest, missed calls, screening links sent, and scheduled interviews.
             </p>
           </div>
+          <Button variant="outline" onClick={handleExportExcel} disabled={!calls.length} className="shrink-0">
+            <FileSpreadsheet className="w-4 h-4 text-emerald-600"/> Export Excel
+          </Button>
         </div>
 
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4">

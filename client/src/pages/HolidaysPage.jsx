@@ -1,9 +1,10 @@
 import React, { useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { CalendarDays, Plus, Trash2 } from "lucide-react";
+import { CalendarDays, FileSpreadsheet, Plus, Trash2 } from "lucide-react";
 import { BrandedLoader, Button, Card, ConfirmModal, Input, Label, Select } from "../components/ui/primitives";
 import { useToast } from "../components/providers";
 import { getTodayDate } from "../lib/utils";
+import { exportToExcel } from "../lib/export-excel";
 
 export default function HolidaysPage() {
     const qc = useQueryClient();
@@ -17,6 +18,11 @@ export default function HolidaysPage() {
     const [adding, setAdding] = useState(false);
     const [deleting, setDeleting] = useState(false);
 
+    const { data: meData } = useQuery({
+        queryKey: ["auth-me"],
+        queryFn: () => fetch("/api/auth/me", { credentials: "include" }).then((r) => r.json()),
+    });
+    const isAdmin = meData?.user?.role === "ADMIN";
     const { data, isLoading } = useQuery({
         queryKey: ["holidays", holYear],
         queryFn: () => fetch(`/api/holidays?year=${holYear}`, { credentials: "include" }).then((r) => r.json()),
@@ -56,13 +62,29 @@ export default function HolidaysPage() {
         }
     }
 
+    function handleExportExcel() {
+        exportToExcel(`holidays-${holYear}.xlsx`, `Holidays ${holYear}`, [
+            { header: "Date", key: "date" },
+            { header: "Day", value: (h) => new Date(`${h.date}T00:00:00`).toLocaleDateString("en-US", { weekday: "long" }) },
+            { header: "Holiday Name", key: "name" },
+            { header: "Type", value: (h) => (h.isOptional ? "Optional" : "Mandatory") },
+        ], filteredHolidays);
+    }
+
     return (
       <div className="space-y-6">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight">Holidays</h1>
-          <p className="text-sm text-slate-500 dark:text-slate-400">
-            Manage annual company holidays shown across attendance and employee calendars.
-          </p>
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h1 className="text-2xl font-bold tracking-tight">Holidays</h1>
+            <p className="text-sm text-slate-500 dark:text-slate-400">
+              Manage annual company holidays shown across attendance and employee calendars.
+            </p>
+          </div>
+          {isAdmin && (
+            <Button variant="outline" onClick={handleExportExcel} disabled={!filteredHolidays.length} className="shrink-0">
+              <FileSpreadsheet className="w-4 h-4 text-emerald-600"/> Export Excel
+            </Button>
+          )}
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-6 items-start">
@@ -131,7 +153,12 @@ export default function HolidaysPage() {
                   return;
               setDeleting(true);
               try {
-                  await fetch(`/api/holidays/${deleteTarget._id}`, { method: "DELETE", credentials: "include" });
+                  const res = await fetch(`/api/holidays/${deleteTarget._id}`, { method: "DELETE", credentials: "include" });
+                  if (!res.ok) {
+                      const d = await res.json().catch(() => ({}));
+                      toast(d.error || "Failed to delete holiday", "error");
+                      return;
+                  }
                   toast("Holiday removed", "info");
                   setDeleteTarget(null);
                   qc.invalidateQueries({ queryKey: ["holidays"] });

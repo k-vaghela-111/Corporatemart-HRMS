@@ -11,6 +11,8 @@ import {
     CalendarPlus,
     CheckCircle2,
     Clock,
+    Copy,
+    ExternalLink,
     FileCheck,
     FileSpreadsheet,
     IndianRupee,
@@ -38,6 +40,7 @@ import {
     Legend,
 } from "recharts";
 import { BrandedLoader, Button, Card, Input, Modal, StatusBadge } from "../components/ui/primitives";
+import { useToast } from "../components/providers";
 import { formatINR, getCurrentMonth } from "../lib/utils";
 import { exportToExcel } from "../lib/export-excel";
 
@@ -286,7 +289,9 @@ const ACCOUNTS_PIPELINE = [
 ];
 
 export default function DashboardPage() {
+    const { toast } = useToast();
     const currentMonthVal = getCurrentMonth();
+    const joinUrl = typeof window !== "undefined" ? `${window.location.origin}/join` : "/join";
     const [activeSection, setActiveSection] = useState("overview");
     const [selectedMonth, setSelectedMonth] = useState(currentMonthVal);
     const [drillType, setDrillType] = useState(null);
@@ -597,6 +602,49 @@ export default function DashboardPage() {
         {/* OVERVIEW */}
         {activeSection === "overview" && (
           <div className="space-y-6">
+            {(role === "HR" || role === "ADMIN") && (
+              <Card className="p-5 border-sky-200/80 dark:border-sky-800/60 bg-gradient-to-r from-sky-50/80 via-white to-indigo-50/50 dark:from-sky-950/30 dark:via-slate-900 dark:to-indigo-950/20">
+                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                  <div className="space-y-1 min-w-0">
+                    <div className="flex items-center gap-2">
+                      <UserPlus className="w-4 h-4 text-sky-600 dark:text-sky-400 shrink-0"/>
+                      <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                        Candidate Onboarding Form Link
+                      </h3>
+                      <StatusBadge status={data?.onboardingLink?.enabled === false ? "INACTIVE" : "ACTIVE"}/>
+                    </div>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      Share this link with selected candidates to fill out their onboarding details and upload documents.
+                    </p>
+                    <code className="inline-block mt-1 px-3 py-1.5 rounded-lg bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs font-mono text-sky-700 dark:text-sky-300 break-all">
+                      {joinUrl}
+                    </code>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <Button
+                      type="button"
+                      size="sm"
+                      onClick={() => {
+                          navigator.clipboard?.writeText(joinUrl)
+                              .then(() => toast("Onboarding form link copied!", "success"))
+                              .catch(() => toast("Could not copy link", "error"));
+                      }}
+                    >
+                      <Copy className="w-3.5 h-3.5"/> Copy Link
+                    </Button>
+                    <a
+                      href={joinUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 h-8 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5"/> Open Form
+                    </a>
+                  </div>
+                </div>
+              </Card>
+            )}
+
             <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-5">
               <StatCard label="Active Employees" value={kpis.activeEmployees ?? 0} sub={`${kpis.newJoinersThisMonth ?? 0} joined in ${kpis.currentMonth}`} icon={Users} tone="indigo" onClick={() => openDrill("active_employees")}/>
               <StatCard label="Present Today" value={kpis.todayPresent ?? 0} sub={kpis.todayUnmarked > 0 ? `${kpis.todayUnmarked} unmarked today` : `Absent: ${kpis.todayAbsent ?? 0} · Leave: ${kpis.todayLeave ?? 0}`} icon={CalendarCheck} tone="emerald" onClick={() => openDrill("present_today")}/>

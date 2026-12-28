@@ -6,6 +6,7 @@ import {
     CheckCircle2,
     Clock,
     ExternalLink,
+    FileSpreadsheet,
     Image as ImageIcon,
     LifeBuoy,
     Plus,
@@ -25,6 +26,7 @@ import {
 } from "../components/ui/primitives";
 import { FileUpload } from "../components/ui/file-upload";
 import { useToast } from "../components/providers";
+import { exportToExcel } from "../lib/export-excel";
 
 const CATEGORIES = [
     { value: "BUG", label: "Bug / Error" },
@@ -249,6 +251,22 @@ export default function TicketsPage() {
         return <BrandedLoader label="Loading support tickets..."/>;
     }
 
+    function handleExportExcel() {
+        exportToExcel("support-tickets.xlsx", "Support Tickets", [
+            { header: "Ticket #", key: "ticketNumber" },
+            { header: "Subject", key: "title" },
+            { header: "Category", key: "category" },
+            { header: "Priority", key: "priority" },
+            { header: "Status", key: "status" },
+            { header: "Raised By", key: "createdByName" },
+            { header: "Role", key: "createdByRole" },
+            { header: "Page", value: (t) => t.pagePath || "" },
+            { header: "Description", key: "description" },
+            { header: "Resolution Note", value: (t) => t.resolutionNote || "" },
+            { header: "Created At", value: (t) => (t.createdAt ? new Date(t.createdAt).toLocaleString() : "") },
+        ], filteredTickets);
+    }
+
     return (
       <div className="space-y-6">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -265,9 +283,16 @@ export default function TicketsPage() {
                   : "Report a bug or issue directly to the developer and attach a screenshot if helpful."}
             </p>
           </div>
-          <Button type="button" onClick={() => setCreateOpen(true)} className="shrink-0">
-            <Plus className="w-4 h-4"/> Raise Ticket
-          </Button>
+          <div className="flex flex-wrap gap-2 shrink-0">
+            {isAdmin && (
+              <Button type="button" variant="outline" onClick={handleExportExcel} disabled={!filteredTickets.length}>
+                <FileSpreadsheet className="w-4 h-4 text-emerald-600"/> Export Excel
+              </Button>
+            )}
+            <Button type="button" onClick={() => setCreateOpen(true)}>
+              <Plus className="w-4 h-4"/> Raise Ticket
+            </Button>
+          </div>
         </div>
 
         {/* Summary KPI Strip */}

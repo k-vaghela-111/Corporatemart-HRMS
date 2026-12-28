@@ -1,10 +1,11 @@
 import React, { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Save, UserPlus, Building2, Users } from "lucide-react";
+import { Save, UserPlus, Building2, Users, FileSpreadsheet } from "lucide-react";
 import { BrandedLoader, Button, Card, ConfirmModal, Input, Label, Modal, Select, StatusBadge, } from "../components/ui/primitives";
 import { Pagination } from "../components/ui/pagination";
 import { FileUpload } from "../components/ui/file-upload";
 import { useToast } from "../components/providers";
+import { exportToExcel } from "../lib/export-excel";
 
 export default function SettingsPage() {
     const qc = useQueryClient();
@@ -232,9 +233,26 @@ export default function SettingsPage() {
                   Staff User Accounts
                 </h2>
               </div>
-              <Button size="sm" onClick={() => setUserOpen(true)}>
-                <UserPlus className="w-3.5 h-3.5"/> Add Staff User
-              </Button>
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={!filteredUsers.length}
+                  onClick={() => exportToExcel("staff-users.xlsx", "Staff Users", [
+                      { header: "Name", key: "name" },
+                      { header: "Email", key: "email" },
+                      { header: "Role", key: "role" },
+                      { header: "Phone", value: (u) => u.phone || "" },
+                      { header: "DOB", value: (u) => u.dob || "" },
+                      { header: "Status", value: (u) => (u.isActive ? "ACTIVE" : "DISABLED") },
+                  ], filteredUsers)}
+                >
+                  <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600"/> Export Excel
+                </Button>
+                <Button size="sm" onClick={() => setUserOpen(true)}>
+                  <UserPlus className="w-3.5 h-3.5"/> Add Staff User
+                </Button>
+              </div>
             </div>
 
             <div className="flex flex-wrap gap-2">

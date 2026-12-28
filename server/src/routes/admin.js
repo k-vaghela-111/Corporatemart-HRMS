@@ -77,7 +77,7 @@ function getMonthDateBounds(month) {
     return { start, end };
 }
 
-router.get("/dashboard", auth_1.requireAuth, async (req, res) => {
+router.get("/dashboard", auth_1.requireAuth, (0, route_utils_1.asyncHandler)(async (req, res) => {
     const user = req.user;
     if (!auth_1.STAFF_ROLES.has(user.role)) {
         res.status(403).json({ error: "Forbidden" });
@@ -459,7 +459,7 @@ router.get("/dashboard", auth_1.requireAuth, async (req, res) => {
     };
     });
     res.json(payload);
-});
+}));
 router.get("/dashboard/drilldown", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route_utils_1.asyncHandler)(async (req, res) => {
     await (0, db_1.connectDB)();
     const type = String(req.query.type || "").trim();
@@ -707,7 +707,7 @@ router.get("/dashboard/employee", (0, auth_1.requireRole)(["EMPLOYEE"]), (0, rou
         empId ? Employee_1.Employee.findById(empId).select("employeeCode personal.fullName employment.department employment.designation employment.dateOfJoining status").lean() : Promise.resolve(null),
         empId ? Attendance_1.Attendance.find({ employeeId: empId, month: currentMonth }).select("date status").lean() : Promise.resolve([]),
         empId ? Leave_1.Leave.find({ employeeId: empId }).sort({ createdAt: -1 }).limit(8).select("leaveType fromDate toDate days status reason createdAt").lean() : Promise.resolve([]),
-        empId ? PayrollItem_1.PayrollItem.find({ employeeId: empId, deletedAt: null, slipStatus: "SENT" }).sort({ month: -1 }).limit(4).select("month netPayPaise grossEarnedPaise paymentStatus paymentDate").lean() : Promise.resolve([]),
+        empId ? PayrollItem_1.PayrollItem.find({ employeeId: empId, deletedAt: null, paymentStatus: "PAID" }).sort({ month: -1 }).limit(4).select("month netPayPaise grossEarnedPaise paymentStatus paymentDate").lean() : Promise.resolve([]),
         Holiday_1.Holiday.find({ date: { $gte: today } }).sort({ date: 1 }).limit(5).select("name date isOptional").lean(),
         Announcement_1.Announcement.find({
             deletedAt: null,
@@ -884,6 +884,8 @@ router.get("/reports", (0, auth_1.requireRole)(["ADMIN", "HR", "ACCOUNTS"]), (0,
                     HALF_DAY: 0,
                     PAID_LEAVE: 0,
                     UNPAID_LEAVE: 0,
+                    WEEKLY_OFF: 0,
+                    HOLIDAY: 0,
                     ABSENT: 0,
                 });
             }
@@ -892,14 +894,16 @@ router.get("/reports", (0, auth_1.requireRole)(["ADMIN", "HR", "ACCOUNTS"]), (0,
         }
         const rows = employees.map((e) => ({
             employeeCode: e.employeeCode,
-            employeeName: e.personal.fullName,
-            department: e.employment.department,
+            employeeName: e.personal?.fullName || "-",
+            department: e.employment?.department || "-",
             ...(byEmp.get(String(e._id)) || {
                 PRESENT: 0,
                 WFH: 0,
                 HALF_DAY: 0,
                 PAID_LEAVE: 0,
                 UNPAID_LEAVE: 0,
+                WEEKLY_OFF: 0,
+                HOLIDAY: 0,
                 ABSENT: 0,
             }),
         }));
@@ -1056,8 +1060,8 @@ router.get("/dev-emails", (0, auth_1.requireRole)(["ADMIN", "HR", "ACCOUNTS"]), 
         res.json({ emails: [], mode: "dev" });
     }
 });
-router.get("/dev-emails/attachment/:filename", (0, auth_1.requireRole)(["ADMIN", "HR", "ACCOUNTS"]), async (req, res) => {
-    const safeName = path_1.default.basename(String(req.params.filename || ""));
+router.get("/dev-emails/attachment/:filename", (0, auth_1.requireRole)(["ADMIN", "HR", "ACCOUNTS"]), (0, route_utils_1.asyncHandler)(async (req, res) => {
+    const safeName = (0, route_utils_1.sanitizeFilename)(path_1.default.basename(String(req.params.filename || "")));
     if (!safeName || safeName.includes("..")) {
         res.status(400).json({ error: "Invalid filename" });
         return;
@@ -1067,13 +1071,14 @@ router.get("/dev-emails/attachment/:filename", (0, auth_1.requireRole)(["ADMIN",
         const buf = await promises_1.default.readFile(filePath);
         const isPdf = safeName.toLowerCase().endsWith(".pdf");
         res.setHeader("Content-Type", isPdf ? "application/pdf" : "application/octet-stream");
+        res.setHeader("X-Content-Type-Options", "nosniff");
         res.setHeader("Content-Disposition", `inline; filename="${safeName}"`);
         res.send(buf);
     }
     catch {
         res.status(404).json({ error: "Attachment not found" });
     }
-});
+}));
 router.get("/birthdays", auth_1.requireAuth, async (_req, res) => {
     await (0, db_1.connectDB)();
     await (0, birthday_wishes_1.processBirthdayWishes)().catch(() => null);

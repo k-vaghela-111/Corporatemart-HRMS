@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, CheckCircle2, Eye, XCircle, AlertTriangle, FileText, ExternalLink, User, ShieldCheck, GraduationCap, HeartPulse, Landmark, } from "lucide-react";
 import { BrandedLoader, Button, Card, Input, Label, Modal, Select, StatusBadge, Textarea, } from "../components/ui/primitives";
 import { useToast } from "../components/providers";
-import { DEPARTMENTS, DEPARTMENT_ROLES, JOB_ROLES } from "../lib/utils";
+import { DEPARTMENTS, DEPARTMENT_ROLES, JOB_ROLES, getTodayDate } from "../lib/utils";
 export default function OnboardingDetailPage() {
     const { id } = useParams();
     const navigate = useNavigate();
@@ -16,8 +16,8 @@ export default function OnboardingDetailPage() {
     const [remarks, setRemarks] = useState("");
     const [submitting, setSubmitting] = useState(false);
     const [department, setDepartment] = useState("Sales");
-    const [designation, setDesignation] = useState("Software Engineer");
-    const [dateOfJoining, setDateOfJoining] = useState(new Date().toISOString().slice(0, 10));
+    const [designation, setDesignation] = useState("BDE");
+    const [dateOfJoining, setDateOfJoining] = useState(getTodayDate());
     const [employmentType, setEmploymentType] = useState("FULL_TIME");
     const [reportingManager, setReportingManager] = useState("Vikram Mehta");
     const [basicRupees, setBasicRupees] = useState("");
@@ -45,10 +45,13 @@ export default function OnboardingDetailPage() {
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ field }),
         });
-        const d = await res.json();
+        const d = await res.json().catch(() => ({}));
         if (res.ok) {
             setRevealed((p) => ({ ...p, [field]: d.value }));
             toast(`Revealed ${field} (recorded in audit log)`, "info");
+        }
+        else {
+            toast(d.error || `Failed to reveal ${field}`, "error");
         }
     }
     async function handleApprove(e) {

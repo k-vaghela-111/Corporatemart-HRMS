@@ -5,6 +5,7 @@ import {
     Briefcase,
     CalendarClock,
     ExternalLink,
+    FileSpreadsheet,
     FileText,
     Pencil,
     Plus,
@@ -32,6 +33,7 @@ import {
 import { FileUpload } from "../components/ui/file-upload";
 import { useToast } from "../components/providers";
 import { getTodayDate } from "../lib/utils";
+import { exportToExcel } from "../lib/export-excel";
 
 const CATEGORIES = [
     { value: "GENERAL", label: "General Policy" },
@@ -300,6 +302,19 @@ export default function PoliciesPage() {
 
     const activeCount = policies.filter((p) => p.isActive).length;
 
+    function handleExportExcel() {
+        exportToExcel("company-policies.xlsx", "Policies", [
+            { header: "Title", key: "title" },
+            { header: "Category", key: "category" },
+            { header: "Version", value: (p) => p.version || "1.0" },
+            { header: "Effective Date", value: (p) => p.effectiveDate || "" },
+            { header: "Visible To", value: (p) => (p.targetRoles || []).join(", ") },
+            { header: "Status", value: (p) => (p.isActive ? "ACTIVE" : "INACTIVE") },
+            { header: "Summary", value: (p) => p.summary || "" },
+            { header: "Published By", value: (p) => p.createdByName || "Admin" },
+        ], filteredPolicies);
+    }
+
     return (
       <div className="space-y-6">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -316,11 +331,18 @@ export default function PoliciesPage() {
                   : "Review official company policies, guidelines, and downloadable documents."}
             </p>
           </div>
-          {canManage && (
-            <Button type="button" onClick={openCreateModal} className="shrink-0">
-              <Plus className="w-4 h-4"/> Add Policy
-            </Button>
-          )}
+          <div className="flex flex-wrap gap-2 shrink-0">
+            {role === "ADMIN" && (
+              <Button type="button" variant="outline" onClick={handleExportExcel} disabled={!filteredPolicies.length}>
+                <FileSpreadsheet className="w-4 h-4 text-emerald-600"/> Export Excel
+              </Button>
+            )}
+            {canManage && (
+              <Button type="button" onClick={openCreateModal}>
+                <Plus className="w-4 h-4"/> Add Policy
+              </Button>
+            )}
+          </div>
         </div>
 
         <Card className="p-4 flex flex-col md:flex-row md:items-center justify-between gap-3">
