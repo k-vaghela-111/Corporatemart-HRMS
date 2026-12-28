@@ -201,6 +201,7 @@ router.post("/", (0, auth_1.requireRole)(["ADMIN"]), (0, route_utils_1.asyncHand
         entityId: String(created._id),
         details: { title: created.title, category: created.category, targetRoles: created.targetRoles },
     });
+    (0, cache_1.invalidateDashboardCache)();
     res.status(201).json({ announcement: created });
 }));
 
@@ -233,6 +234,7 @@ router.patch("/:id", (0, auth_1.requireRole)(["ADMIN"]), (0, route_utils_1.valid
         entityId: String(doc._id),
         details: parsed.data,
     });
+    (0, cache_1.invalidateDashboardCache)();
     res.json({ announcement: doc });
 }));
 
@@ -248,6 +250,7 @@ router.delete("/:id", (0, auth_1.requireRole)(["ADMIN"]), (0, route_utils_1.vali
         entityType: "Announcement",
         entityId: String(req.params.id),
     });
+    (0, cache_1.invalidateDashboardCache)();
     res.json({ ok: true });
 }));
 

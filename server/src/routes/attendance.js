@@ -100,7 +100,7 @@ exports.attendanceRouter.get("/", (0, auth_1.requireRole)(["ADMIN", "HR", "EMPLO
             .select("employeeId date month status inTime outTime overtimeHours lateMark earlyGoing remarks")
             .lean(),
         Attendance_1.AttendanceLock.findOne({ month }).lean(),
-        Holiday_1.Holiday.find({ date: { $regex: `^${month}` } }).select("date name optional").lean(),
+        Holiday_1.Holiday.find({ date: { $regex: `^${month}` } }).select("date name isOptional").lean(),
         PayrollRun_1.PayrollRun.find({ month, status: { $ne: "HR_DRAFT" }, deletedAt: null }).select("_id").lean(),
         PayrollItem_1.PayrollItem.find({
             month,

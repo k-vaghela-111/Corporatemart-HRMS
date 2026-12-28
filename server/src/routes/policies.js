@@ -6,6 +6,7 @@ const db_1 = require("../lib/db");
 const auth_1 = require("../lib/auth");
 const Policy_1 = require("../models/Policy");
 const audit_1 = require("../lib/audit");
+const cache_1 = require("../lib/cache");
 const route_utils_1 = require("../lib/route-utils");
 
 const router = (0, express_1.Router)();
@@ -89,6 +90,7 @@ router.post("/", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route_utils_1.asy
         entityId: String(created._id),
         details: { title: created.title, category: created.category, version: created.version, targetRoles: created.targetRoles },
     });
+    (0, cache_1.invalidateDashboardCache)();
     res.status(201).json({ policy: created });
 }));
 
@@ -125,6 +127,7 @@ router.patch("/:id", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route_utils_1
         entityId: String(doc._id),
         details: { title: doc.title, updatedFields: Object.keys(parsed.data) },
     });
+    (0, cache_1.invalidateDashboardCache)();
     res.json({ policy: doc });
 }));
 
@@ -146,6 +149,7 @@ router.delete("/:id", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route_utils_
         entityId: String(req.params.id),
         details: { title: doc.title },
     });
+    (0, cache_1.invalidateDashboardCache)();
     res.json({ ok: true });
 }));
 

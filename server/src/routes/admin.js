@@ -59,16 +59,57 @@ router.get("/health", async (_req, res) => {
         });
     }
 });
+function parseDashboardMonth(raw) {
+    const val = String(raw || "").trim().toUpperCase();
+    if (val === "ALL")
+        return "ALL";
+    if (/^\d{4}-\d{2}$/.test(val))
+        return val;
+    return (0, utils_1.getCurrentMonth)();
+}
+
+function getMonthDateBounds(month) {
+    if (!month || month === "ALL" || !/^\d{4}-\d{2}$/.test(month))
+        return null;
+    const [y, m] = month.split("-").map(Number);
+    const start = new Date(Date.UTC(y, m - 1, 1, 0, 0, 0) - 5.5 * 3600_000);
+    const end = new Date(Date.UTC(y, m, 1, 0, 0, 0) - 5.5 * 3600_000);
+    return { start, end };
+}
+
 router.get("/dashboard", auth_1.requireAuth, async (req, res) => {
     const user = req.user;
     if (!auth_1.STAFF_ROLES.has(user.role)) {
         res.status(403).json({ error: "Forbidden" });
         return;
     }
-    const payload = await (0, cache_1.getCachedDashboard)(user.role, async () => {
+    const selectedMonth = parseDashboardMonth(req.query.month);
+    const cacheKey = user.role === "ACCOUNTS"
+        ? `ACCOUNTS:${user.userId}:${selectedMonth}`
+        : `${user.role}:${selectedMonth}`;
+    const payload = await (0, cache_1.getCachedDashboard)(cacheKey, async () => {
         await (0, db_1.connectDB)();
         const currentMonth = (0, utils_1.getCurrentMonth)();
         const today = (0, utils_1.getTodayDate)();
+        const hiringBounds = getMonthDateBounds(selectedMonth);
+        const isAllMonths = selectedMonth === "ALL";
+        const leadMonthMatch = isAllMonths
+            ? { deletedAt: null }
+            : { deletedAt: null, createdAt: { $gte: hiringBounds.start, $lt: hiringBounds.end } };
+        const selectedMonthFilter = isAllMonths
+            ? { deletedAt: null, $or: [{ finalStatus: "SELECTED" }, { pipelineStage: "SELECTED" }] }
+            : {
+                deletedAt: null,
+                $and: [
+                    { $or: [{ finalStatus: "SELECTED" }, { pipelineStage: "SELECTED" }] },
+                    {
+                        $or: [
+                            { selectionDate: { $regex: `^${selectedMonth}` } },
+                            { updatedAt: { $gte: hiringBounds.start, $lt: hiringBounds.end } },
+                        ],
+                    },
+                ],
+            };
         if (user.role === "ACCOUNTS") {
         const receivedRuns = await PayrollRun_1.PayrollRun.find({
             deletedAt: null,
@@ -183,7 +224,7 @@ router.get("/dashboard", auth_1.requireAuth, async (req, res) => {
             },
         };
     }
-    const [empDocs, pendingOnboarding, monthAtt, recentRuns, monthItems, settings, finalSelectedCandidates, totalLeads, interviewsScheduled, pendingLeavesCount, recentPendingLeaves, upcomingHolidays, activePoliciesCount, activeAnnouncementsCount, openTicketsCount, inProgressTicketsCount, recentTickets, callStatusAgg, todayCallsAgg, recentCallLeads] = await Promise.all([
+    const [empDocs, pendingOnboarding, monthAtt, recentRuns, monthItems, settings, finalSelectedCandidates, totalLeads, interviewsScheduled, pendingLeavesCount, recentPendingLeaves, upcomingHolidays, activePoliciesCount, activeAnnouncementsCount, openTicketsCount, inProgressTicketsCount, recentTickets, callStatusAgg, todayCallsAgg, monthCallsAgg, calledCandidatesAgg, recentCallLeads] = await Promise.all([
         Employee_1.Employee.find({ deletedAt: null })
             .select("status employment.department employment.dateOfJoining -_id")
             .lean(),
@@ -201,20 +242,18 @@ router.get("/dashboard", auth_1.requireAuth, async (req, res) => {
             .select("netPayPaise paymentStatus slipStatus sentBackToHr -_id")
             .lean(),
         (0, cache_1.getCachedSettings)(),
+        HiringLead_1.HiringLead.countDocuments(selectedMonthFilter),
+        HiringLead_1.HiringLead.countDocuments(leadMonthMatch),
         HiringLead_1.HiringLead.countDocuments({
-            deletedAt: null,
-            $or: [{ finalStatus: "SELECTED" }, { pipelineStage: "SELECTED" }],
-        }),
-        HiringLead_1.HiringLead.countDocuments({ deletedAt: null }),
-        HiringLead_1.HiringLead.countDocuments({
-            deletedAt: null,
+            ...leadMonthMatch,
             pipelineStage: { $in: ["INTERVIEW_SCHEDULED", "INTRO_SENT", "EXAM_SENT"] },
         }),
         Leave_1.Leave.countDocuments({ status: "PENDING" }),
         Leave_1.Leave.find({ status: "PENDING" })
             .sort({ createdAt: -1 })
             .limit(5)
-            .select("employeeName leaveType fromDate toDate days reason status createdAt")
+            .populate("employeeId", "personal.fullName employeeCode")
+            .select("employeeId leaveType fromDate toDate days reason status createdAt")
             .lean(),
         Holiday_1.Holiday.find({ date: { $gte: today } }).sort({ date: 1 }).limit(4).select("name date isOptional").lean(),
         Policy_1.Policy.countDocuments({ deletedAt: null, isActive: true, targetRoles: user.role }),
@@ -229,7 +268,7 @@ router.get("/dashboard", auth_1.requireAuth, async (req, res) => {
                 .lean()
             : Promise.resolve([]),
         HiringLead_1.HiringLead.aggregate([
-            { $match: { deletedAt: null } },
+            { $match: leadMonthMatch },
             { $group: { _id: "$callStatus", count: { $sum: 1 }, calls: { $sum: { $ifNull: ["$callCount", 0] } } } },
         ]),
         HiringLead_1.HiringLead.aggregate([
@@ -238,23 +277,47 @@ router.get("/dashboard", auth_1.requireAuth, async (req, res) => {
             { $match: { "callLogs.date": today } },
             { $count: "total" },
         ]),
-        HiringLead_1.HiringLead.find({ deletedAt: null, lastCalledAt: { $ne: null } })
-            .sort({ lastCalledAt: -1 })
-            .limit(6)
-            .select("name phone callStatus lastCalledAt interestedRole callLogs")
-            .lean(),
+        isAllMonths
+            ? HiringLead_1.HiringLead.aggregate([
+                { $match: { deletedAt: null, callCount: { $gt: 0 } } },
+                { $group: { _id: null, total: { $sum: "$callCount" } } },
+            ])
+            : HiringLead_1.HiringLead.aggregate([
+                { $match: { deletedAt: null, "callLogs.date": { $regex: `^${selectedMonth}` } } },
+                { $unwind: "$callLogs" },
+                { $match: { "callLogs.date": { $regex: `^${selectedMonth}` } } },
+                { $count: "total" },
+            ]),
+        isAllMonths
+            ? HiringLead_1.HiringLead.countDocuments({ deletedAt: null, callCount: { $gt: 0 } })
+            : HiringLead_1.HiringLead.countDocuments({ deletedAt: null, "callLogs.date": { $regex: `^${selectedMonth}` } }),
+        isAllMonths
+            ? HiringLead_1.HiringLead.find({ deletedAt: null, lastCalledAt: { $ne: null } })
+                .sort({ lastCalledAt: -1 })
+                .limit(10)
+                .select("name phone callStatus lastCalledAt interestedRole callLogs")
+                .lean()
+            : HiringLead_1.HiringLead.find({ deletedAt: null, "callLogs.date": { $regex: `^${selectedMonth}` } })
+                .sort({ lastCalledAt: -1 })
+                .limit(10)
+                .select("name phone callStatus lastCalledAt interestedRole callLogs")
+                .lean(),
     ]);
     const callByStatus = {};
-    let totalCalls = 0;
     for (const row of callStatusAgg) {
         callByStatus[row._id || "PENDING"] = row.count;
-        totalCalls += row.calls || 0;
     }
+    const totalCalls = monthCallsAgg[0]?.total || 0;
+    const calledCandidatesCount = calledCandidatesAgg || 0;
     const callsToday = todayCallsAgg[0]?.total || 0;
     const recentCalls = recentCallLeads.map((l) => {
-        const lastLog = Array.isArray(l.callLogs) && l.callLogs.length > 0
-            ? l.callLogs[l.callLogs.length - 1]
-            : null;
+        const logs = Array.isArray(l.callLogs) ? l.callLogs : [];
+        const matchedLogs = isAllMonths
+            ? logs
+            : logs.filter((lg) => String(lg.date || "").startsWith(selectedMonth));
+        const lastLog = matchedLogs.length > 0
+            ? matchedLogs[matchedLogs.length - 1]
+            : (logs.length > 0 ? logs[logs.length - 1] : null);
         return {
             _id: l._id,
             name: l.name,
@@ -355,12 +418,25 @@ router.get("/dashboard", auth_1.requireAuth, async (req, res) => {
             openTicketsCount,
             inProgressTicketsCount,
         },
-        recentPendingLeaves,
+        recentPendingLeaves: recentPendingLeaves.map((l) => ({
+            _id: l._id,
+            employeeName: l.employeeId?.personal?.fullName || "Employee",
+            employeeCode: l.employeeId?.employeeCode || "",
+            leaveType: l.leaveType,
+            fromDate: l.fromDate,
+            toDate: l.toDate,
+            days: l.days,
+            reason: l.reason,
+            status: l.status,
+            createdAt: l.createdAt,
+        })),
         upcomingHolidays,
         recentTickets,
         callingDetails: {
+            selectedMonth,
             callsToday,
             totalCalls,
+            calledCandidatesCount,
             pending: callByStatus.PENDING || 0,
             hot: callByStatus.HOT || 0,
             warm: callByStatus.WARM || 0,
@@ -384,6 +460,243 @@ router.get("/dashboard", auth_1.requireAuth, async (req, res) => {
     });
     res.json(payload);
 });
+router.get("/dashboard/drilldown", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route_utils_1.asyncHandler)(async (req, res) => {
+    await (0, db_1.connectDB)();
+    const type = String(req.query.type || "").trim();
+    const selectedMonth = parseDashboardMonth(req.query.month);
+    const isAllMonths = selectedMonth === "ALL";
+    const hiringBounds = getMonthDateBounds(selectedMonth);
+    const today = (0, utils_1.getTodayDate)();
+    const leadMonthMatch = isAllMonths
+        ? { deletedAt: null }
+        : { deletedAt: null, createdAt: { $gte: hiringBounds.start, $lt: hiringBounds.end } };
+
+    const mapLeadRow = (l) => {
+        const logs = Array.isArray(l.callLogs) ? l.callLogs : [];
+        const lastLog = logs.length > 0 ? logs[logs.length - 1] : null;
+        return {
+            _id: l._id,
+            name: l.name || "-",
+            phone: l.phone || "-",
+            email: l.email || "",
+            role: l.interestedRole || l.department || "-",
+            status: l.callStatus || l.finalStatus || "PENDING",
+            stage: l.pipelineStage || "NONE",
+            calls: l.callCount || logs.length || 0,
+            caller: lastLog?.calledByName || "-",
+            date: l.selectionDate || (l.lastCalledAt ? new Date(l.lastCalledAt).toISOString().slice(0, 10) : (l.createdAt ? new Date(l.createdAt).toISOString().slice(0, 10) : "-")),
+            note: lastLog?.note || "",
+        };
+    };
+
+    const LEAD_TYPES = {
+        leads: { title: "All Hiring Leads", filter: leadMonthMatch },
+        interested_hot: { title: "Interested / Hot Candidates", filter: { ...leadMonthMatch, callStatus: { $in: ["INTERESTED", "HOT"] } } },
+        warm: { title: "Warm Follow-up Candidates", filter: { ...leadMonthMatch, callStatus: "WARM" } },
+        pending_calls: { title: "Pending to Call", filter: { ...leadMonthMatch, callStatus: "PENDING" } },
+        not_pickup: { title: "Not Pick Up", filter: { ...leadMonthMatch, callStatus: "NOT_PICKUP" } },
+        not_interested_lost: { title: "Not Interested / Lost", filter: { ...leadMonthMatch, callStatus: { $in: ["NOT_INTERESTED", "LOST"] } } },
+        interview_scheduled: { title: "Interview / Exam Stage", filter: { ...leadMonthMatch, pipelineStage: { $in: ["INTERVIEW_SCHEDULED", "INTRO_SENT", "EXAM_SENT"] } } },
+        final_selected: {
+            title: "Final Selected Candidates",
+            filter: isAllMonths
+                ? { deletedAt: null, $or: [{ finalStatus: "SELECTED" }, { pipelineStage: "SELECTED" }] }
+                : {
+                    deletedAt: null,
+                    $and: [
+                        { $or: [{ finalStatus: "SELECTED" }, { pipelineStage: "SELECTED" }] },
+                        {
+                            $or: [
+                                { selectionDate: { $regex: `^${selectedMonth}` } },
+                                { updatedAt: { $gte: hiringBounds.start, $lt: hiringBounds.end } },
+                            ],
+                        },
+                    ],
+                },
+        },
+    };
+
+    if (LEAD_TYPES[type]) {
+        const docs = await HiringLead_1.HiringLead.find(LEAD_TYPES[type].filter)
+            .sort({ updatedAt: -1 })
+            .limit(200)
+            .select("name phone email interestedRole department callStatus finalStatus pipelineStage callCount lastCalledAt selectionDate callLogs createdAt")
+            .lean();
+        res.json({ type, title: LEAD_TYPES[type].title, month: selectedMonth, kind: "leads", rows: docs.map(mapLeadRow) });
+        return;
+    }
+
+    if (type === "called_candidates") {
+        const filter = isAllMonths
+            ? { deletedAt: null, callCount: { $gt: 0 } }
+            : { deletedAt: null, "callLogs.date": { $regex: `^${selectedMonth}` } };
+        const docs = await HiringLead_1.HiringLead.find(filter)
+            .sort({ lastCalledAt: -1 })
+            .limit(200)
+            .select("name phone email interestedRole department callStatus finalStatus pipelineStage callCount lastCalledAt selectionDate callLogs createdAt")
+            .lean();
+        res.json({ type, title: "Called Candidates", month: selectedMonth, kind: "leads", rows: docs.map(mapLeadRow) });
+        return;
+    }
+
+    if (type === "calls_today") {
+        const docs = await HiringLead_1.HiringLead.find({ deletedAt: null, "callLogs.date": today })
+            .sort({ lastCalledAt: -1 })
+            .limit(200)
+            .select("name phone interestedRole callStatus callLogs")
+            .lean();
+        const rows = [];
+        for (const l of docs) {
+            const matched = (l.callLogs || []).filter((lg) => lg.date === today);
+            for (const lg of matched) {
+                rows.push({
+                    _id: `${l._id}-${lg.calledAt || Math.random()}`,
+                    name: l.name,
+                    phone: l.phone || "-",
+                    role: l.interestedRole || "-",
+                    status: lg.status || l.callStatus || "PENDING",
+                    caller: lg.calledByName || "HR",
+                    date: lg.calledAt ? new Date(lg.calledAt).toLocaleTimeString() : today,
+                    note: lg.note || "",
+                });
+            }
+        }
+        res.json({ type, title: `Calls Today (${today})`, month: today, kind: "calls", rows });
+        return;
+    }
+
+    if (type === "active_employees" || type === "new_joiners") {
+        const empFilter = type === "new_joiners" && !isAllMonths
+            ? { deletedAt: null, "employment.dateOfJoining": { $regex: `^${selectedMonth}` } }
+            : { deletedAt: null, status: "ACTIVE" };
+        const emps = await Employee_1.Employee.find(empFilter)
+            .sort({ employeeCode: 1 })
+            .limit(200)
+            .select("employeeCode personal.fullName personal.email personal.phone employment.department employment.designation employment.dateOfJoining status")
+            .lean();
+        res.json({
+            type,
+            title: type === "new_joiners" ? "New Joiners" : "Active Employees",
+            month: selectedMonth,
+            kind: "employees",
+            rows: emps.map((e) => ({
+                _id: e._id,
+                code: e.employeeCode || "-",
+                name: e.personal?.fullName || "-",
+                phone: e.personal?.phone || "-",
+                email: e.personal?.email || "",
+                department: e.employment?.department || "-",
+                role: e.employment?.designation || "-",
+                date: e.employment?.dateOfJoining || "-",
+                status: e.status || "ACTIVE",
+            })),
+        });
+        return;
+    }
+
+    if (type === "present_today" || type === "absent_leave_today") {
+        const statuses = type === "present_today"
+            ? ["PRESENT", "WFH", "HALF_DAY"]
+            : ["ABSENT", "PAID_LEAVE", "UNPAID_LEAVE"];
+        const att = await Attendance_1.Attendance.find({ date: today, status: { $in: statuses } })
+            .populate("employeeId", "employeeCode personal.fullName employment.department employment.designation")
+            .limit(200)
+            .lean();
+        res.json({
+            type,
+            title: type === "present_today" ? `Present Today (${today})` : `Absent / On Leave Today (${today})`,
+            month: today,
+            kind: "attendance",
+            rows: att.map((a) => ({
+                _id: a._id,
+                code: a.employeeId?.employeeCode || "-",
+                name: a.employeeId?.personal?.fullName || "Employee",
+                department: a.employeeId?.employment?.department || "-",
+                role: a.employeeId?.employment?.designation || "-",
+                inTime: a.inTime || "-",
+                outTime: a.outTime || "-",
+                status: a.status,
+            })),
+        });
+        return;
+    }
+
+    if (type === "pending_onboarding") {
+        const subs = await OnboardingSubmission_1.OnboardingSubmission.find({
+            deletedAt: null,
+            status: { $in: ["PENDING_REVIEW", "CORRECTION_REQUESTED"] },
+        })
+            .sort({ createdAt: -1 })
+            .limit(100)
+            .select("personal.fullName personal.email personal.phone status createdAt")
+            .lean();
+        res.json({
+            type,
+            title: "Pending Onboarding Submissions",
+            month: selectedMonth,
+            kind: "onboarding",
+            rows: subs.map((s) => ({
+                _id: s._id,
+                name: s.personal?.fullName || "-",
+                email: s.personal?.email || "-",
+                phone: s.personal?.phone || "-",
+                date: s.createdAt ? new Date(s.createdAt).toISOString().slice(0, 10) : "-",
+                status: s.status,
+            })),
+        });
+        return;
+    }
+
+    if (type === "pending_leaves") {
+        const leaves = await Leave_1.Leave.find({ status: "PENDING" })
+            .sort({ createdAt: -1 })
+            .limit(100)
+            .populate("employeeId", "employeeCode personal.fullName employment.department")
+            .lean();
+        res.json({
+            type,
+            title: "Pending Leave Requests",
+            month: selectedMonth,
+            kind: "leaves",
+            rows: leaves.map((l) => ({
+                _id: l._id,
+                code: l.employeeId?.employeeCode || "-",
+                name: l.employeeId?.personal?.fullName || "Employee",
+                department: l.employeeId?.employment?.department || "-",
+                role: l.leaveType || "-",
+                date: `${l.fromDate} → ${l.toDate} (${l.days}d)`,
+                note: l.reason || "",
+                status: l.status,
+            })),
+        });
+        return;
+    }
+
+    if (type === "open_tickets") {
+        const tickets = await Ticket_1.Ticket.find({ deletedAt: null, status: { $in: ["OPEN", "IN_PROGRESS"] } })
+            .sort({ createdAt: -1 })
+            .limit(100)
+            .lean();
+        res.json({
+            type,
+            title: "Open Support Tickets",
+            month: selectedMonth,
+            kind: "tickets",
+            rows: tickets.map((t) => ({
+                _id: t._id,
+                code: t.ticketNumber,
+                name: t.title,
+                caller: `${t.createdByName} (${t.createdByRole})`,
+                role: t.priority,
+                date: t.createdAt ? new Date(t.createdAt).toISOString().slice(0, 10) : "-",
+                status: t.status,
+            })),
+        });
+        return;
+    }
+
+    res.status(400).json({ error: "Unknown drilldown type" });
+}));
 router.get("/dashboard/employee", (0, auth_1.requireRole)(["EMPLOYEE"]), (0, route_utils_1.asyncHandler)(async (req, res) => {
     await (0, db_1.connectDB)();
     const currentMonth = (0, utils_1.getCurrentMonth)();

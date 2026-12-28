@@ -4,11 +4,6 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Lock, Mail, ArrowRight } from "lucide-react";
 import { Button, Card, Input, Label, Modal, PasswordInput } from "../components/ui/primitives";
 import { useToast } from "../components/providers";
-const DEMO_LOGINS = [
-    { label: "Admin", email: "admin@demo.com", pass: "Admin@123" },
-    { label: "HR", email: "hr@demo.com", pass: "Hr@123456" },
-    { label: "Accounts", email: "accounts@demo.com", pass: "Accounts@123" },
-];
 export default function LoginPage() {
     const navigate = useNavigate();
     const qc = useQueryClient();
@@ -134,22 +129,6 @@ export default function LoginPage() {
               <ArrowRight className="w-4 h-4"/>
             </Button>
           </form>
-
-          <div className="mt-5 pt-4 border-t border-slate-200 dark:border-slate-800">
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-2">
-              Quick Demo Logins (One-Click Sign In)
-            </p>
-            <div className="grid grid-cols-3 gap-2.5">
-              {DEMO_LOGINS.map((d) => (<button key={d.label} type="button" disabled={loading} onClick={() => {
-                setEmail(d.email);
-                setPassword(d.pass);
-                performLogin(d.email, d.pass);
-            }} className="text-left px-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/50 hover:bg-sky-50/80 hover:border-sky-300 dark:hover:bg-sky-950/30 dark:hover:border-sky-700 transition-all cursor-pointer disabled:opacity-50">
-                  <p className="text-xs font-bold text-slate-800 dark:text-slate-100">{d.label}</p>
-                  <p className="text-[10px] text-slate-500 truncate mt-0.5">{d.email}</p>
-                </button>))}
-            </div>
-          </div>
         </Card>
       </div>
 

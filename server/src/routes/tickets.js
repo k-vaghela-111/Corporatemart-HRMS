@@ -8,6 +8,7 @@ const auth_1 = require("../lib/auth");
 const Ticket_1 = require("../models/Ticket");
 const audit_1 = require("../lib/audit");
 const notify_1 = require("../lib/notify");
+const cache_1 = require("../lib/cache");
 const route_utils_1 = require("../lib/route-utils");
 
 const router = (0, express_1.Router)();
@@ -107,6 +108,7 @@ router.post("/", (0, auth_1.requireRole)(ALL_ROLES), (0, route_utils_1.asyncHand
         details: { ticketNumber: created.ticketNumber, title: created.title, category: created.category, priority: created.priority },
     });
 
+    (0, cache_1.invalidateDashboardCache)();
     res.status(201).json({ ticket: created });
 }));
 
@@ -156,6 +158,7 @@ router.patch("/:id", (0, auth_1.requireRole)(["ADMIN"]), (0, route_utils_1.valid
         details: { ticketNumber: doc.ticketNumber, status: doc.status, updatedFields: Object.keys(parsed.data) },
     });
 
+    (0, cache_1.invalidateDashboardCache)();
     res.json({ ticket: doc });
 }));
 
@@ -177,6 +180,7 @@ router.delete("/:id", (0, auth_1.requireRole)(["ADMIN"]), (0, route_utils_1.vali
         entityId: String(req.params.id),
         details: { ticketNumber: doc.ticketNumber },
     });
+    (0, cache_1.invalidateDashboardCache)();
     res.json({ ok: true });
 }));
 
