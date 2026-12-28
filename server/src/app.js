@@ -15,6 +15,7 @@ const cors_1 = __importDefault(require("cors"));
 const helmet_1 = __importDefault(require("helmet"));
 const cookie_parser_1 = __importDefault(require("cookie-parser"));
 const db_1 = require("./lib/db");
+const cache_1 = require("./lib/cache");
 const auth_1 = __importDefault(require("./routes/auth"));
 const users_1 = __importDefault(require("./routes/users"));
 const files_1 = __importDefault(require("./routes/files"));
@@ -109,6 +110,21 @@ app.use("/api", async (_req, res, next) => {
         console.error("Database connection error:", err);
         res.status(500).json({ error: "Database connection failed" });
     }
+});
+
+// Auto-invalidate dashboard cache after any successful data mutation across all modules
+const SKIP_CACHE_INVALIDATION_RE = /^\/api\/(auth\/(login|logout|refresh|forgot-password)|notifications|popups\/[^/]+\/dismiss|files\/upload)/;
+app.use("/api", (req, res, next) => {
+    if (req.method === "GET" || req.method === "HEAD" || req.method === "OPTIONS") {
+        next();
+        return;
+    }
+    res.on("finish", () => {
+        if (res.statusCode >= 200 && res.statusCode < 400 && !SKIP_CACHE_INVALIDATION_RE.test(req.originalUrl || "")) {
+            (0, cache_1.invalidateDashboardCache)();
+        }
+    });
+    next();
 });
 
 app.use("/api/auth", auth_1.default);

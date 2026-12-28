@@ -719,7 +719,17 @@ router.get("/dashboard/employee", (0, auth_1.requireRole)(["EMPLOYEE"]), (0, rou
         Ticket_1.Ticket.find({ deletedAt: null, createdBy: req.user.userId }).sort({ createdAt: -1 }).limit(5).select("ticketNumber title status priority createdAt").lean(),
     ]);
 
-    const attSummary = { present: 0, wfh: 0, halfDay: 0, absent: 0, paidLeave: 0, unpaidLeave: 0, marked: monthAtt.length };
+    const attSummary = {
+        present: 0,
+        wfh: 0,
+        halfDay: 0,
+        absent: 0,
+        paidLeave: 0,
+        unpaidLeave: 0,
+        weeklyOff: 0,
+        holiday: 0,
+        marked: monthAtt.length,
+    };
     for (const a of monthAtt) {
         if (a.status === "PRESENT")
             attSummary.present++;
@@ -733,9 +743,18 @@ router.get("/dashboard/employee", (0, auth_1.requireRole)(["EMPLOYEE"]), (0, rou
             attSummary.paidLeave++;
         else if (a.status === "UNPAID_LEAVE")
             attSummary.unpaidLeave++;
+        else if (a.status === "WEEKLY_OFF")
+            attSummary.weeklyOff++;
+        else if (a.status === "HOLIDAY")
+            attSummary.holiday++;
     }
-    const effectivePresent = attSummary.present + attSummary.wfh + attSummary.halfDay * 0.5;
-    const attendancePct = attSummary.marked > 0 ? Math.round((effectivePresent / attSummary.marked) * 100) : 0;
+    const effectivePresent = attSummary.present +
+        attSummary.wfh +
+        attSummary.paidLeave +
+        attSummary.weeklyOff +
+        attSummary.holiday +
+        attSummary.halfDay * 0.5;
+    const attendancePct = attSummary.marked > 0 ? Math.min(100, Math.round((effectivePresent / attSummary.marked) * 100)) : 0;
 
     const leaveSummary = {
         pending: leaves.filter((l) => l.status === "PENDING").length,

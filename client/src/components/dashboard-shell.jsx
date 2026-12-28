@@ -2,7 +2,7 @@ import React, { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { Link, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { LayoutDashboard, UserPlus, Users, CalendarCheck, Calculator, Landmark, BarChart3, ShieldCheck, Settings, Bell, Moon, Sun, LogOut, Mail, Menu, X, CalendarDays, CalendarPlus, FileText, ClipboardList, Cake, Sparkles, UserCircle, Megaphone, Briefcase, PhoneCall, Video, ScrollText, LifeBuoy } from "lucide-react";
+import { LayoutDashboard, UserPlus, Users, CalendarCheck, Calculator, Landmark, BarChart3, ShieldCheck, Settings, Bell, Moon, Sun, LogOut, Mail, Menu, X, CalendarDays, CalendarPlus, FileText, ClipboardList, Cake, Sparkles, UserCircle, Megaphone, Briefcase, PhoneCall, Video, ScrollText, LifeBuoy, RefreshCw } from "lucide-react";
 import { useTheme, useToast } from "./providers";
 import { Button, Modal } from "./ui/primitives";
 import { getTodayDate } from "../lib/utils";
@@ -42,6 +42,23 @@ export function DashboardShell() {
     const [notifOpen, setNotifOpen] = useState(false);
     const [mailOpen, setMailOpen] = useState(false);
     const [bdayPopupOpen, setBdayPopupOpen] = useState(false);
+    const [refreshingAll, setRefreshingAll] = useState(false);
+    async function handleGlobalRefresh() {
+        if (refreshingAll)
+            return;
+        setRefreshingAll(true);
+        try {
+            await qc.invalidateQueries();
+            await qc.refetchQueries({ type: "active" });
+            toast("Refreshed latest data", "success");
+        }
+        catch {
+            toast("Failed to refresh data", "error");
+        }
+        finally {
+            setTimeout(() => setRefreshingAll(false), 400);
+        }
+    }
     const { data: meData } = useQuery({
         queryKey: ["auth-me"],
         queryFn: async () => {
@@ -241,7 +258,19 @@ export function DashboardShell() {
                 <span className="hidden sm:inline">Sent Emails</span>
               </button>)}
 
-            <button onClick={toggleTheme} className="p-2 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300">
+            <button
+              type="button"
+              onClick={handleGlobalRefresh}
+              disabled={refreshingAll}
+              title="Refresh all data"
+              aria-label="Refresh all data"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold text-slate-600 dark:text-slate-300 transition-colors cursor-pointer disabled:opacity-60"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 text-sky-600 dark:text-sky-400 ${refreshingAll ? "animate-spin" : ""}`}/>
+              <span className="hidden sm:inline">{refreshingAll ? "Refreshing..." : "Refresh"}</span>
+            </button>
+
+            <button onClick={toggleTheme} title="Toggle theme" aria-label="Toggle theme" className="p-2 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 cursor-pointer">
               {theme === "dark" ? <Sun className="w-4 h-4"/> : <Moon className="w-4 h-4"/>}
             </button>
 

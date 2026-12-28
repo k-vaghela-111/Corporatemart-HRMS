@@ -27,7 +27,7 @@ export default function LoginPage() {
     useEffect(() => {
         if (meData?.user) {
             if (meData.user.role === "EMPLOYEE") {
-                navigate("/employee", { replace: true });
+                navigate("/employee/dashboard", { replace: true });
             }
             else if (["ADMIN", "HR", "ACCOUNTS"].includes(meData.user.role)) {
                 navigate("/dashboard", { replace: true });
@@ -60,7 +60,7 @@ export default function LoginPage() {
             qc.clear();
             qc.setQueryData(["auth-me"], { user: data.user });
             toast(`Welcome back, ${data.user.name}`, "success");
-            navigate(data.user.role === "EMPLOYEE" ? "/employee" : "/dashboard", { replace: true });
+            navigate(data.user.role === "EMPLOYEE" ? "/employee/dashboard" : "/dashboard", { replace: true });
         }
         catch {
             setError("Network error. Please try again.");

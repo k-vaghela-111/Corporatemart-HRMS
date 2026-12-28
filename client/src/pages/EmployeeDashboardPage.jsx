@@ -160,7 +160,7 @@ export default function EmployeeDashboardPage() {
         {activeSection === "overview" && (
           <div className="space-y-6">
             <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-5">
-              <StatCard label="Attendance Rate" value={`${att.attendancePct ?? 0}%`} sub={`${att.present ?? 0} present of ${att.marked ?? 0} marked`} icon={CalendarCheck} tone="emerald" to="/employee"/>
+              <StatCard label="Attendance Rate" value={`${att.attendancePct ?? 0}%`} sub={`${att.present ?? 0} present · ${att.weeklyOff ?? 0} weekly off · ${att.marked ?? 0} total`} icon={CalendarCheck} tone="emerald" to="/employee"/>
               <StatCard label="Pending Leaves" value={leaves.pending ?? 0} sub={`${leaves.approved ?? 0} approved · ${leaves.rejected ?? 0} rejected`} icon={CalendarPlus} tone="amber" to="/employee/leaves"/>
               <StatCard label="Latest Salary" value={latestSlip ? formatINR(latestSlip.netPayPaise || 0) : "—"} sub={latestSlip ? `Month: ${latestSlip.month}` : "No slip released yet"} icon={IndianRupee} tone="sky" to="/employee/slips"/>
               <StatCard label="Next Holiday" value={holidays[0]?.date || "—"} sub={holidays[0]?.name || "No upcoming holiday"} icon={CalendarDays} tone="indigo" to="/employee/holidays"/>
@@ -222,14 +222,16 @@ export default function EmployeeDashboardPage() {
               </div>
               <Link to="/employee" className="text-xs font-semibold text-sky-600 hover:underline">Full report →</Link>
             </div>
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
               {[
                 ["Present", att.present ?? 0, "text-emerald-600 bg-emerald-50 dark:bg-emerald-950/40"],
+                ["Weekly Off", att.weeklyOff ?? 0, "text-violet-600 bg-violet-50 dark:bg-violet-950/40"],
+                ["Holiday", att.holiday ?? 0, "text-purple-600 bg-purple-50 dark:bg-purple-950/40"],
                 ["WFH", att.wfh ?? 0, "text-indigo-600 bg-indigo-50 dark:bg-indigo-950/40"],
                 ["Half Day", att.halfDay ?? 0, "text-amber-600 bg-amber-50 dark:bg-amber-950/40"],
-                ["Absent", att.absent ?? 0, "text-rose-600 bg-rose-50 dark:bg-rose-950/40"],
                 ["Paid Leave", att.paidLeave ?? 0, "text-sky-600 bg-sky-50 dark:bg-sky-950/40"],
                 ["Unpaid Leave", att.unpaidLeave ?? 0, "text-slate-600 bg-slate-100 dark:bg-slate-800/70"],
+                ["Absent", att.absent ?? 0, "text-rose-600 bg-rose-50 dark:bg-rose-950/40"],
               ].map(([label, val, cls]) => (
                 <div key={label} className={`rounded-xl p-5 text-center ${cls}`}>
                   <p className="text-3xl font-bold tabular-nums">{val}</p>
