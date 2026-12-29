@@ -696,7 +696,7 @@ export default function DashboardPage() {
         {/* WORKFORCE & ATTENDANCE */}
         {activeSection === "workforce" && (
           <div className="space-y-6">
-            <SectionHeading icon={Users} title="Workforce & Daily Attendance" subtitle="Department headcount, 14-day attendance trend, and pending leave requests" actionTo={role === "HR" ? "/attendance" : "/bdm-report"} actionLabel="Open Attendance"/>
+            <SectionHeading icon={Users} title="Workforce & Daily Attendance" subtitle="Department headcount, 14-day attendance trend, and pending leave requests" actionTo="/attendance" actionLabel="Open Attendance"/>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-5">
               <StatCard label="Active Employees" value={kpis.activeEmployees ?? 0} sub={`${kpis.inactiveEmployees ?? 0} inactive / exited`} icon={Users} tone="indigo" onClick={() => openDrill("active_employees")}/>

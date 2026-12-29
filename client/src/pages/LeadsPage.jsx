@@ -87,6 +87,12 @@ const PAGE_SIZE = 20;
 export default function LeadsPage() {
     const qc = useQueryClient();
     const { toast } = useToast();
+    const { data: meData } = useQuery({
+        queryKey: ["auth-me"],
+        queryFn: () => fetch("/api/auth/me", { credentials: "include" }).then((r) => r.json()),
+    });
+    const isAdmin = meData?.user?.role === "ADMIN";
+    const [exporting, setExporting] = useState(false);
 
     const [search, setSearch] = useState("");
     const deferredSearch = useDeferredValue(search);
@@ -94,6 +100,7 @@ export default function LeadsPage() {
     const [callFilter, setCallFilter] = useState("ALL");
     const [roleFilter, setRoleFilter] = useState("ALL");
     const [finalFilter, setFinalFilter] = useState("ALL");
+    const [scheduledOnly, setScheduledOnly] = useState(false);
     const [selectedDate, setSelectedDate] = useState("");
     const [page, setPage] = useState(1);
 
@@ -134,8 +141,8 @@ export default function LeadsPage() {
     const [dailyCallsDate, setDailyCallsDate] = useState(getTodayDate());
 
     const { data, isLoading } = useQuery({
-        queryKey: ["hiring-leads", leadTypeFilter, callFilter, roleFilter, finalFilter, selectedDate, deferredSearch, page],
-        queryFn: () => fetch(`/api/leads?leadType=${encodeURIComponent(leadTypeFilter)}&callStatus=${encodeURIComponent(callFilter)}&interestedRole=${encodeURIComponent(roleFilter)}&finalStatus=${encodeURIComponent(finalFilter)}&date=${encodeURIComponent(selectedDate)}&search=${encodeURIComponent(deferredSearch)}&page=${page}&limit=${PAGE_SIZE}`, { credentials: "include" }).then((r) => r.json()),
+        queryKey: ["hiring-leads", leadTypeFilter, callFilter, roleFilter, finalFilter, scheduledOnly, selectedDate, deferredSearch, page],
+        queryFn: () => fetch(`/api/leads?leadType=${encodeURIComponent(leadTypeFilter)}&callStatus=${encodeURIComponent(callFilter)}&interestedRole=${encodeURIComponent(roleFilter)}&finalStatus=${encodeURIComponent(finalFilter)}&scheduledOnly=${scheduledOnly ? "1" : "0"}&date=${encodeURIComponent(selectedDate)}&search=${encodeURIComponent(deferredSearch)}&page=${page}&limit=${PAGE_SIZE}`, { credentials: "include" }).then((r) => r.json()),
         placeholderData: keepPreviousData,
     });
 
@@ -405,24 +412,43 @@ export default function LeadsPage() {
         }
     }
 
-    function handleExportExcel() {
-        exportToExcel("hiring-leads.xlsx", "Hiring Leads", [
-            { header: "Name", key: "name" },
-            { header: "Phone", key: "phone" },
-            { header: "Email", key: "email" },
-            { header: "City", key: "city" },
-            { header: "Experience", key: "experience" },
-            { header: "Source", key: "source" },
-            { header: "Date", key: "leadDate" },
-            { header: "Call Status", key: "callStatus" },
-            { header: "Interested Role", key: "interestedRole" },
-            { header: "Interview Date", key: "interviewDate" },
-            { header: "Interview Time", key: "interviewTime" },
-            { header: "Final Status", key: "finalStatus" },
-            { header: "Date of Joining", key: "dateOfJoining" },
-            { header: "Offer Status", key: "offerStatus" },
-            { header: "Remarks", key: "remarks" },
-        ], leads.map((l) => ({ ...l, leadDate: formatLeadDate(l) })));
+    async function handleExportExcel() {
+        setExporting(true);
+        try {
+            const url = `/api/leads?export=1&leadType=${encodeURIComponent(leadTypeFilter)}&callStatus=${encodeURIComponent(callFilter)}&interestedRole=${encodeURIComponent(roleFilter)}&finalStatus=${encodeURIComponent(finalFilter)}&scheduledOnly=${scheduledOnly ? "1" : "0"}&date=${encodeURIComponent(selectedDate)}&search=${encodeURIComponent(deferredSearch)}`;
+            const res = await fetch(url, { credentials: "include" });
+            const payload = await res.json().catch(() => ({}));
+            if (!res.ok) {
+                toast(payload.error || "Failed to export leads", "error");
+                return;
+            }
+            const rows = payload.leads || [];
+            if (!rows.length) {
+                toast("No leads match the current filters to export", "info");
+                return;
+            }
+            exportToExcel("hiring-leads.xlsx", "Hiring Leads", [
+                { header: "Name", key: "name" },
+                { header: "Phone", key: "phone" },
+                { header: "Email", key: "email" },
+                { header: "City", key: "city" },
+                { header: "Experience", key: "experience" },
+                { header: "Source", key: "source" },
+                { header: "Date", key: "leadDate" },
+                { header: "Call Status", key: "callStatus" },
+                { header: "Interested Role", key: "interestedRole" },
+                { header: "Interview Date", key: "interviewDate" },
+                { header: "Interview Time", key: "interviewTime" },
+                { header: "Final Status", key: "finalStatus" },
+                { header: "Date of Joining", key: "dateOfJoining" },
+                { header: "Offer Status", key: "offerStatus" },
+                { header: "Remarks", key: "remarks" },
+            ], rows.map((l) => ({ ...l, leadDate: formatLeadDate(l) })));
+            toast(`Exported ${rows.length} lead(s) to Excel`, "success");
+        }
+        finally {
+            setExporting(false);
+        }
     }
 
     return (
@@ -435,6 +461,11 @@ export default function LeadsPage() {
             </p>
           </div>
           <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-2 w-full lg:w-auto">
+            {isAdmin && (
+              <Button variant="outline" size="sm" onClick={handleExportExcel} loading={exporting} disabled={totalLeads === 0} className="w-full sm:w-auto">
+                <FileSpreadsheet className="w-4 h-4 text-emerald-600"/> {exporting ? "Exporting..." : "Export Excel"}
+              </Button>
+            )}
             <Button variant="outline" size="sm" onClick={() => setDailyCallsOpen(true)} className="w-full sm:w-auto">
               <PhoneCall className="w-4 h-4 text-indigo-600"/> Daily Call Log ({dailyCallsData?.totalCalls ?? 0})
             </Button>
@@ -451,22 +482,46 @@ export default function LeadsPage() {
         </div>
 
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-          <Card className="p-4">
-            <p className="text-xs font-semibold text-slate-500">Active Leads</p>
-            <p className="text-2xl font-extrabold mt-1">{stats.total}</p>
-          </Card>
-          <Card className="p-4">
-            <p className="text-xs font-semibold text-rose-600">Hot Leads</p>
-            <p className="text-2xl font-extrabold mt-1">{stats.hot}</p>
-          </Card>
-          <Card className="p-4">
-            <p className="text-xs font-semibold text-sky-600">Interviews Scheduled</p>
-            <p className="text-2xl font-extrabold mt-1">{stats.scheduled}</p>
-          </Card>
-          <Card className="p-4">
-            <p className="text-xs font-semibold text-emerald-600">Final Selected</p>
-            <p className="text-2xl font-extrabold mt-1">{stats.selected}</p>
-          </Card>
+          <button
+            type="button"
+            onClick={() => { setCallFilter("ALL"); setFinalFilter("ALL"); setScheduledOnly(false); setPage(1); }}
+            className="text-left w-full"
+          >
+            <Card className={`p-4 cursor-pointer transition-all hover:shadow-md hover:border-slate-300 dark:hover:border-slate-600 ${callFilter === "ALL" && finalFilter === "ALL" && !scheduledOnly ? "ring-2 ring-slate-400/60" : ""}`}>
+              <p className="text-xs font-semibold text-slate-500">Active Leads</p>
+              <p className="text-2xl font-extrabold mt-1">{stats.total}</p>
+            </Card>
+          </button>
+          <button
+            type="button"
+            onClick={() => { setCallFilter((v) => v === "HOT" ? "ALL" : "HOT"); setFinalFilter("ALL"); setScheduledOnly(false); setPage(1); }}
+            className="text-left w-full"
+          >
+            <Card className={`p-4 cursor-pointer transition-all hover:shadow-md hover:border-rose-300 dark:hover:border-rose-700 ${callFilter === "HOT" ? "ring-2 ring-rose-500/70 bg-rose-50/40 dark:bg-rose-950/20" : ""}`}>
+              <p className="text-xs font-semibold text-rose-600">Hot Leads</p>
+              <p className="text-2xl font-extrabold mt-1">{stats.hot}</p>
+            </Card>
+          </button>
+          <button
+            type="button"
+            onClick={() => { setScheduledOnly((v) => !v); setCallFilter("ALL"); setFinalFilter("ALL"); setPage(1); }}
+            className="text-left w-full"
+          >
+            <Card className={`p-4 cursor-pointer transition-all hover:shadow-md hover:border-sky-300 dark:hover:border-sky-700 ${scheduledOnly ? "ring-2 ring-sky-500/70 bg-sky-50/40 dark:bg-sky-950/20" : ""}`}>
+              <p className="text-xs font-semibold text-sky-600">Interviews Scheduled</p>
+              <p className="text-2xl font-extrabold mt-1">{stats.scheduled}</p>
+            </Card>
+          </button>
+          <button
+            type="button"
+            onClick={() => { setFinalFilter((v) => v === "SELECTED" ? "ALL" : "SELECTED"); setCallFilter("ALL"); setScheduledOnly(false); setPage(1); }}
+            className="text-left w-full"
+          >
+            <Card className={`p-4 cursor-pointer transition-all hover:shadow-md hover:border-emerald-300 dark:hover:border-emerald-700 ${finalFilter === "SELECTED" ? "ring-2 ring-emerald-500/70 bg-emerald-50/40 dark:bg-emerald-950/20" : ""}`}>
+              <p className="text-xs font-semibold text-emerald-600">Final Selected</p>
+              <p className="text-2xl font-extrabold mt-1">{stats.selected}</p>
+            </Card>
+          </button>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -518,8 +573,8 @@ export default function LeadsPage() {
                 {FINAL_STATUS_OPTIONS.filter((o) => o.value).map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
               </Select>
             </div>
-            {(search.trim() || leadTypeFilter !== "ALL" || callFilter !== "ALL" || roleFilter !== "ALL" || finalFilter !== "ALL" || selectedDate) && (
-              <Button type="button" size="sm" variant="outline" onClick={() => { setSearch(""); setLeadTypeFilter("ALL"); setCallFilter("ALL"); setRoleFilter("ALL"); setFinalFilter("ALL"); setSelectedDate(""); setPage(1); }} className="h-10 shrink-0">
+            {(search.trim() || leadTypeFilter !== "ALL" || callFilter !== "ALL" || roleFilter !== "ALL" || finalFilter !== "ALL" || scheduledOnly || selectedDate) && (
+              <Button type="button" size="sm" variant="outline" onClick={() => { setSearch(""); setLeadTypeFilter("ALL"); setCallFilter("ALL"); setRoleFilter("ALL"); setFinalFilter("ALL"); setScheduledOnly(false); setSelectedDate(""); setPage(1); }} className="h-10 shrink-0">
                 <RotateCcw className="w-3.5 h-3.5"/> Clear
               </Button>
             )}

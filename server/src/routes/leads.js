@@ -295,6 +295,7 @@ router.get("/", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req, res) => {
     const callStatus = String(req.query.callStatus || "ALL");
     const finalStatus = String(req.query.finalStatus || "ALL");
     const interestedRole = String(req.query.interestedRole || "ALL");
+    const scheduledOnly = req.query.scheduledOnly === "1";
     const leadType = String(req.query.leadType || "ALL").trim().toUpperCase();
     const fromDate = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.fromDate || "")) ? String(req.query.fromDate) : "";
     const toDate = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.toDate || "")) ? String(req.query.toDate) : "";
@@ -302,8 +303,9 @@ router.get("/", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req, res) => {
     const search = String(req.query.search || "").trim();
     const pageRaw = Number.parseInt(String(req.query.page || "1"), 10);
     const limitRaw = Number.parseInt(String(req.query.limit || "20"), 10);
-    const page = Number.isFinite(pageRaw) && pageRaw > 0 ? pageRaw : 1;
-    const limit = Number.isFinite(limitRaw) && limitRaw > 0 ? Math.min(limitRaw, 500) : 20;
+    const isAdminExport = req.query.export === "1" && req.user.role === "ADMIN";
+    const page = isAdminExport ? 1 : (Number.isFinite(pageRaw) && pageRaw > 0 ? pageRaw : 1);
+    const limit = isAdminExport ? 10000 : (Number.isFinite(limitRaw) && limitRaw > 0 ? Math.min(limitRaw, 500) : 20);
 
     await (0, db_1.connectDB)();
     const baseFilter = { deletedAt: null };
@@ -330,6 +332,8 @@ router.get("/", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req, res) => {
         filter.finalStatus = finalStatus;
     if (interestedRole && interestedRole !== "ALL")
         filter.interestedRole = interestedRole;
+    if (scheduledOnly)
+        filter.interviewDate = { $ne: "" };
     if (search) {
         const safeSearch = (0, route_utils_1.escapeRegex)(search);
         filter.$or = [
