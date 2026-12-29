@@ -94,7 +94,7 @@ async function processScheduledOnboardingDispatches(options = {}) {
               <p style="margin:4px 0;"><strong>Designation:</strong> ${desig}</p>
               <p style="margin:4px 0;"><strong>Date of Joining:</strong> ${doj}</p>
               <p style="margin:4px 0;"><strong>Reporting Manager:</strong> ${manager}</p>
-              <p style="margin:4px 0;"><strong>Work Shift:</strong> 09:30 AM – 06:30 PM (Grace until 09:35 AM)</p>
+              <p style="margin:4px 0;"><strong>Work Shift:</strong> 09:30 AM – 06:30 PM (9 hrs · Grace until 09:45 AM; 3 late marks or 3 short-hour days = 1 half day)</p>
             </div>
             <div style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:10px;padding:16px;margin:16px 0;">
               <p style="margin:0 0 8px 0;font-weight:700;color:#1d4ed8;">Your Employee Self-Service Portal Login</p>

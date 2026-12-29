@@ -168,7 +168,7 @@ export default function BdmAttendanceReportPage() {
             </h1>
             <p className="text-sm text-slate-500 dark:text-slate-400">
               {isEmployee && empProfile
-                  ? `${empProfile.employeeCode} · ${empProfile.employment?.department} (${empProfile.employment?.designation}) · Shift 09:30 – 18:30`
+                  ? `${empProfile.employeeCode} · ${empProfile.employment?.department} (${empProfile.employment?.designation}) · Shift 09:30 – 18:30 (9 hrs · Grace 09:45)`
                   : "View day-wise attendance summary, monthly calendar, work-from-home, half-days, late marks, and early going."}
             </p>
           </div>

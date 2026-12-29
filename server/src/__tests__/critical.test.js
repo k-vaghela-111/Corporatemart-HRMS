@@ -87,16 +87,22 @@ describe("Payroll calculation engine", () => {
         expect(res.netPayPaise).toBe(0);
     });
 
-    it("deducts half-days and late penalties deterministically", () => {
+    it("deducts half-days and applies 3-late-mark half-day rule deterministically", () => {
         const res = calculateEmployeePayroll({
             ...baseInput,
             attendanceRecords: [
                 { date: "2026-11-02", status: "HALF_DAY", lateMark: true, overtimeHours: 0 },
                 { date: "2026-11-03", status: "ABSENT", lateMark: false, overtimeHours: 0 },
+                { date: "2026-11-04", status: "PRESENT", lateMark: true, overtimeHours: 0 },
+                { date: "2026-11-05", status: "PRESENT", lateMark: true, overtimeHours: 0 },
+                { date: "2026-11-06", status: "PRESENT", lateMark: true, overtimeHours: 0 },
             ],
         });
-        expect(res.payableDays).toBe(28.5);
-        expect(res.latePenaltyPaise).toBe(25000);
+        expect(res.lateMarks).toBe(3);
+        expect(res.latePenaltyHalfDays).toBe(1);
+        expect(res.penaltyHalfDays).toBe(1);
+        expect(res.payableDays).toBe(28);
+        expect(res.latePenaltyPaise).toBe(0);
     });
 });
 
@@ -207,7 +213,7 @@ describe("Security helpers & input sanitization", () => {
             inTime: "09:48",
             outTime: "18:35",
             lateMark: true,
-            earlyGoing: false,
+            earlyGoing: true,
         });
         expect(mapPagarGuruLog({ fdate: "2026-12-22", fstatus: "Absent", fin_time: "0000-00-00 00:00:00", fout_time: "0000-00-00 00:00:00" })).toEqual({
             date: "2026-12-22",
@@ -222,8 +228,24 @@ describe("Security helpers & input sanitization", () => {
             status: "PRESENT",
             inTime: "09:50",
             outTime: "18:50",
+            lateMark: true,
+            earlyGoing: false,
+        });
+        expect(mapPagarGuruLog({ fdate: "2026-12-22", fstatus: "Present", fstatus2: "", fin_time: "2026-12-22 09:45:00", fout_time: "2026-12-22 18:45:00" })).toEqual({
+            date: "2026-12-22",
+            status: "PRESENT",
+            inTime: "09:45",
+            outTime: "18:45",
             lateMark: false,
             earlyGoing: false,
+        });
+        expect(mapPagarGuruLog({ fdate: "2026-12-22", fstatus: "Present", fstatus2: "", fin_time: "2026-12-22 09:45:00", fout_time: "2026-12-22 18:44:00" })).toEqual({
+            date: "2026-12-22",
+            status: "PRESENT",
+            inTime: "09:45",
+            outTime: "18:44",
+            lateMark: false,
+            earlyGoing: true,
         });
         expect(mapPagarGuruLog({ fdate: "2026-12-22", fstatus: "Present", fstatus2: "", fin_time: "2026-12-22 09:35:00", fout_time: "2026-12-22 18:35:00" })).toEqual({
             date: "2026-12-22",

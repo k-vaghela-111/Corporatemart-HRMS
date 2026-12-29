@@ -429,10 +429,12 @@ export default function PayrollPage() {
                       </td>
                       <td className="px-4 py-3.5">
                         <span className="font-mono text-xs font-semibold tabular-nums">{item.payableDays} / {item.workingDaysBasis || item.totalDaysInMonth}</span>
-                        {(item.paidLeaveDays > 0 || item.halfDays > 0) && (<div className="text-[11px] text-slate-400 mt-0.5">
-                            {item.paidLeaveDays > 0 ? `${item.paidLeaveDays} Paid Leave` : ""}
-                            {item.paidLeaveDays > 0 && item.halfDays > 0 ? " · " : ""}
-                            {item.halfDays > 0 ? `${item.halfDays} Half Day` : ""}
+                        {(item.paidLeaveDays > 0 || item.halfDays > 0 || item.penaltyHalfDays > 0) && (<div className="text-[11px] text-slate-400 mt-0.5">
+                            {[
+                                item.paidLeaveDays > 0 ? `${item.paidLeaveDays} Paid Leave` : "",
+                                item.halfDays > 0 ? `${item.halfDays} Half Day` : "",
+                                item.penaltyHalfDays > 0 ? `${item.penaltyHalfDays} Penalty HD` : "",
+                            ].filter(Boolean).join(" · ")}
                           </div>)}
                       </td>
                       <td className="px-4 py-3.5 tabular-nums font-medium">{formatINR(item.grossEarnedPaise)}</td>
@@ -501,6 +503,13 @@ export default function PayrollPage() {
               <div><span className="text-slate-500">Paid Leave:</span> <strong className="text-emerald-600">{viewItem.paidLeaveDays || 0}</strong></div>
               <div><span className="text-slate-500">Half Days:</span> <strong className="text-amber-600">{viewItem.halfDays || 0}</strong></div>
               <div><span className="text-slate-500">Absent / Unpaid:</span> <strong className="text-rose-600">{(viewItem.absentDays || 0) + (viewItem.unpaidLeaveDays || 0)}</strong></div>
+              {(viewItem.lateMarks > 0 || viewItem.earlyGoingDays > 0 || viewItem.penaltyHalfDays > 0) && (
+                <div className="col-span-2 sm:col-span-4 pt-1.5 mt-1 border-t border-slate-200 dark:border-slate-700/70 flex flex-wrap gap-x-4 gap-y-1">
+                  <span><span className="text-slate-500">Late Marks (&gt;09:45):</span> <strong className="text-amber-600">{viewItem.lateMarks || 0}</strong></span>
+                  <span><span className="text-slate-500">Short Hours (&lt;9h):</span> <strong className="text-orange-600">{viewItem.earlyGoingDays || 0}</strong></span>
+                  <span><span className="text-slate-500">Penalty Half Days:</span> <strong className="text-rose-600">{viewItem.penaltyHalfDays || 0}</strong></span>
+                </div>
+              )}
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-3.5 space-y-1.5">

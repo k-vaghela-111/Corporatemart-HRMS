@@ -3,6 +3,7 @@ import { createRequire } from "module";
 
 const require = createRequire(import.meta.url);
 const { calculateEmployeePayroll } = require("../src/lib/payroll-calc");
+const { computeLateMark, computeEarlyGoing } = require("../src/lib/pagarguru");
 const { getISTDateTime } = require("../src/lib/utils");
 const { ensureSundayAttendanceAutoFilled } = require("../src/lib/sunday-attendance");
 
@@ -133,7 +134,7 @@ describe("calculateEmployeePayroll", () => {
     expect(res.grossEarnedPaise).toBe(100000);
   });
 
-  it("applies overtime, bonus, late-mark penalty, and adjustments", () => {
+  it("applies overtime, bonus, adjustments, and no penalty below 3 late marks", () => {
     const records = makeFullMonthAttendance("2026-11", 30).map((r, i) => ({
       ...r,
       overtimeHours: i === 0 ? 3 : 0,
@@ -150,10 +151,131 @@ describe("calculateEmployeePayroll", () => {
       },
     });
 
+    expect(res.lateMarks).toBe(2);
+    expect(res.latePenaltyHalfDays).toBe(0);
+    expect(res.penaltyHalfDays).toBe(0);
+    expect(res.payableDays).toBe(30);
     expect(res.overtimePaise).toBe(90000);
-    expect(res.latePenaltyPaise).toBe(50000);
-    expect(res.totalDeductionsPaise).toBe(180000 + 20000 + 100000 + 50000);
-    expect(res.netPayPaise).toBe(3000000 + 90000 + 500000 - 350000);
+    expect(res.latePenaltyPaise).toBe(0);
+    expect(res.totalDeductionsPaise).toBe(180000 + 20000 + 100000);
+    expect(res.netPayPaise).toBe(3000000 + 90000 + 500000 - 300000);
+  });
+
+  it("treats 09:45–18:45 (9h) as on-time with zero penalties", () => {
+    expect(computeLateMark({ inTime: "09:45" })).toBe(false);
+    expect(computeEarlyGoing({ inTime: "09:45", outTime: "18:45" })).toBe(false);
+
+    const records = makeFullMonthAttendance("2026-11", 30).map((r) => ({
+      ...r,
+      inTime: "09:45",
+      outTime: "18:45",
+    }));
+
+    const res = calculateEmployeePayroll({
+      ...baseInput,
+      month: "2026-11",
+      attendanceRecords: records,
+    });
+
+    expect(res.lateMarks).toBe(0);
+    expect(res.earlyGoingDays).toBe(0);
+    expect(res.penaltyHalfDays).toBe(0);
+    expect(res.payableDays).toBe(30);
+    expect(res.grossEarnedPaise).toBe(3000000);
+  });
+
+  it("deducts 1 half-day for 3 short-hour days (< 9h, e.g. 09:45–18:44)", () => {
+    expect(computeLateMark({ inTime: "09:45" })).toBe(false);
+    expect(computeEarlyGoing({ inTime: "09:45", outTime: "18:44" })).toBe(true);
+
+    const records = makeFullMonthAttendance("2026-11", 30).map((r, i) => ({
+      ...r,
+      inTime: "09:45",
+      outTime: i < 3 ? "18:44" : "18:45",
+    }));
+
+    const res = calculateEmployeePayroll({
+      ...baseInput,
+      month: "2026-11",
+      attendanceRecords: records,
+    });
+
+    expect(res.lateMarks).toBe(0);
+    expect(res.earlyGoingDays).toBe(3);
+    expect(res.shortHourHalfDays).toBe(1);
+    expect(res.penaltyHalfDays).toBe(1);
+    expect(res.payableDays).toBe(29.5);
+    expect(res.grossEarnedPaise).toBe(2950000);
+    expect(res.latePenaltyPaise).toBe(0);
+  });
+
+  it("deducts 1 half-day for 3 late marks (> 09:45) even when 9 hours are completed", () => {
+    expect(computeLateMark({ inTime: "09:46" })).toBe(true);
+    expect(computeEarlyGoing({ inTime: "09:46", outTime: "18:46" })).toBe(false);
+
+    const records = makeFullMonthAttendance("2026-11", 30).map((r, i) => ({
+      ...r,
+      inTime: i < 3 ? "09:46" : "09:30",
+      outTime: i < 3 ? "18:46" : "18:30",
+    }));
+
+    const res = calculateEmployeePayroll({
+      ...baseInput,
+      month: "2026-11",
+      attendanceRecords: records,
+    });
+
+    expect(res.lateMarks).toBe(3);
+    expect(res.earlyGoingDays).toBe(0);
+    expect(res.latePenaltyHalfDays).toBe(1);
+    expect(res.penaltyHalfDays).toBe(1);
+    expect(res.payableDays).toBe(29.5);
+    expect(res.grossEarnedPaise).toBe(2950000);
+    expect(res.latePenaltyPaise).toBe(0);
+  });
+
+  it("combines 3 late marks + 3 short-hour days into 2 half-days (1 full day) deducted", () => {
+    const records = makeFullMonthAttendance("2026-11", 30).map((r, i) => ({
+      ...r,
+      inTime: i < 3 ? "09:50" : "09:45",
+      outTime: i < 3 ? "18:50" : i < 6 ? "18:30" : "18:45",
+    }));
+
+    const res = calculateEmployeePayroll({
+      ...baseInput,
+      month: "2026-11",
+      attendanceRecords: records,
+    });
+
+    expect(res.lateMarks).toBe(3);
+    expect(res.earlyGoingDays).toBe(3);
+    expect(res.latePenaltyHalfDays).toBe(1);
+    expect(res.shortHourHalfDays).toBe(1);
+    expect(res.penaltyHalfDays).toBe(2);
+    expect(res.payableDays).toBe(29);
+    expect(res.grossEarnedPaise).toBe(2900000);
+  });
+
+  it("deducts penalty half-days in working_days mode and skips HALF_DAY rows", () => {
+    const records = makeFullMonthAttendance("2026-04", 26).map((r, i) => ({
+      ...r,
+      status: i >= 23 ? "HALF_DAY" : "PRESENT",
+      lateMark: i < 3,
+      earlyGoing: i >= 23,
+    }));
+
+    const res = calculateEmployeePayroll({
+      ...baseInput,
+      month: "2026-04",
+      workingDaysMode: "working_days",
+      attendanceRecords: records,
+    });
+
+    expect(res.lateMarks).toBe(3);
+    expect(res.earlyGoingDays).toBe(0);
+    expect(res.penaltyHalfDays).toBe(1);
+    // 23 PRESENT + (3 * 0.5 HALF_DAY) - 0.5 penalty = 24
+    expect(res.payableDays).toBe(24);
   });
 
   it("prorates DA and Sales Incentive with paid leave (no deduction) and half day (half deduct)", () => {

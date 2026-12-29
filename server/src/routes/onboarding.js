@@ -221,27 +221,29 @@ router.post("/submit", async (req, res) => {
             return;
         }
         const inviteToken = String(data.onboardingToken || "").trim();
-        if (!inviteToken || inviteToken.length < 12) {
-            res.status(403).json({
-                error: "This onboarding form can only be submitted via the personal link emailed to you by HR.",
-            });
-            return;
-        }
-        const invitedLead = await HiringLead_1.HiringLead.findOne({
-            onboardingToken: inviteToken,
-            deletedAt: null,
-        }).select("email").lean();
-        if (!invitedLead) {
-            res.status(403).json({
-                error: "Invalid or expired onboarding invitation link. Please contact HR.",
-            });
-            return;
-        }
-        if (invitedLead.email && invitedLead.email.toLowerCase().trim() !== emailLower) {
-            res.status(403).json({
-                error: `Please submit using the invited email address (${invitedLead.email}).`,
-            });
-            return;
+        if (inviteToken) {
+            if (inviteToken.length < 12) {
+                res.status(403).json({
+                    error: "Invalid or expired onboarding invitation link. Please contact HR.",
+                });
+                return;
+            }
+            const invitedLead = await HiringLead_1.HiringLead.findOne({
+                onboardingToken: inviteToken,
+                deletedAt: null,
+            }).select("email").lean();
+            if (!invitedLead) {
+                res.status(403).json({
+                    error: "Invalid or expired onboarding invitation link. Please contact HR.",
+                });
+                return;
+            }
+            if (invitedLead.email && invitedLead.email.toLowerCase().trim() !== emailLower) {
+                res.status(403).json({
+                    error: `Please submit using the invited email address (${invitedLead.email}).`,
+                });
+                return;
+            }
         }
         const dupEmp = await Employee_1.Employee.findOne({
             deletedAt: null,

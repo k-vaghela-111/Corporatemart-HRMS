@@ -124,22 +124,36 @@ function formatTotalHours(inTime, outTime) {
 }
 
 /**
- * Late mark rule:
- * - In-time after 09:35 (575 mins) is considered late unless the employee completes 9 hours (540 mins) by out-time.
+ * Shift & grace rule:
+ * - Standard shift: 09:30 to 18:30 (9 hours = 540 mins).
+ * - Grace period: 15 minutes (up to 09:45 = 585 mins inclusive).
+ * - Late mark: in-time strictly after 09:45 (585 mins), even if 9 hours are completed.
+ * - Short hours / early going: when both in-time and out-time exist, total worked time < 9 hours (540 mins).
  */
-function computeLateMark({ inTime, outTime, explicitLate = false, pgLateHint = false }) {
+const SHIFT_GRACE_END_MIN = 9 * 60 + 45; // 09:45
+const REQUIRED_WORK_MIN = 9 * 60; // 9 hours (540 mins)
+
+function computeLateMark({ inTime, explicitLate = false, pgLateHint = false }) {
     const inMin = timeToMinutes(inTime);
-    const outMin = timeToMinutes(outTime);
     if (inMin !== null) {
-        if (inMin > 9 * 60 + 35) {
-            if (outMin !== null && outMin - inMin >= 9 * 60) {
-                return false;
-            }
+        if (inMin > SHIFT_GRACE_END_MIN) {
             return true;
         }
         return Boolean(explicitLate);
     }
     return Boolean(explicitLate) || Boolean(pgLateHint);
+}
+
+function computeEarlyGoing({ inTime, outTime, explicitEarly = false, pgEarlyHint = false }) {
+    const inMin = timeToMinutes(inTime);
+    const outMin = timeToMinutes(outTime);
+    if (inMin !== null && outMin !== null) {
+        return outMin - inMin < REQUIRED_WORK_MIN;
+    }
+    if (inMin === null && outMin !== null && outTime < "18:30") {
+        return true;
+    }
+    return Boolean(explicitEarly) || Boolean(pgEarlyHint);
 }
 
 function mapPagarGuruLog(log) {
@@ -154,10 +168,13 @@ function mapPagarGuruLog(log) {
         outTime,
         lateMark: computeLateMark({
             inTime,
-            outTime,
             pgLateHint: detail.includes("late"),
         }),
-        earlyGoing: detail.includes("early") || (Boolean(outTime) && outTime < "18:30"),
+        earlyGoing: computeEarlyGoing({
+            inTime,
+            outTime,
+            pgEarlyHint: detail.includes("early"),
+        }),
     };
 }
 
@@ -402,6 +419,7 @@ function startPagarGuruDailyScheduler() {
 module.exports = {
     getApiKey,
     computeLateMark,
+    computeEarlyGoing,
     formatTotalHours,
     mapPagarGuruLog,
     syncPagarGuruAttendance,

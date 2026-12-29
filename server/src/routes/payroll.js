@@ -85,7 +85,7 @@ exports.payrollRouter.post("/calculate", (0, auth_1.requireRole)(["ADMIN", "HR"]
             .select("employeeCode personal.fullName personal.email employment.department employment.designation employment.dateOfJoining exitInfo.lastWorkingDay")
             .lean(),
         SalaryStructure_1.SalaryStructure.find({ isActive: true }).lean(),
-        Attendance_1.Attendance.find({ month }).select("employeeId date status overtimeHours lateMark -_id").lean(),
+        Attendance_1.Attendance.find({ month }).select("employeeId date status overtimeHours lateMark earlyGoing inTime outTime -_id").lean(),
     ]);
     if (employees.length === 0) {
         res.status(400).json({ error: `No eligible employees found for ${month}.` });
@@ -175,6 +175,9 @@ exports.payrollRouter.post("/calculate", (0, auth_1.requireRole)(["ADMIN", "HR"]
                     status: a.status,
                     overtimeHours: a.overtimeHours,
                     lateMark: a.lateMark,
+                    earlyGoing: a.earlyGoing,
+                    inTime: a.inTime,
+                    outTime: a.outTime,
                 })),
                 adjustments: prev
                     ? {

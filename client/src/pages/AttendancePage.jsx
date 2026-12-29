@@ -48,6 +48,31 @@ function calcTotalMinutes(inTime, outTime) {
         return null;
     return b - a;
 }
+function getISTNowParts() {
+    const parts = new Intl.DateTimeFormat("en-CA", {
+        timeZone: "Asia/Kolkata",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+        hour: "2-digit",
+        hour12: false,
+    }).formatToParts(new Date());
+    const map = Object.fromEntries(parts.map((p) => [p.type, p.value]));
+    return {
+        dateStr: `${map.year}-${map.month}-${map.day}`,
+        hour: Number(map.hour) % 24,
+    };
+}
+function isPunchOutMissed(recordDate, inTime, outTime) {
+    if (!inTime || String(outTime || "").trim())
+        return false;
+    const ist = getISTNowParts();
+    if (recordDate < ist.dateStr)
+        return true;
+    if (recordDate === ist.dateStr && ist.hour >= 20)
+        return true;
+    return false;
+}
 function formatTotalHours(inTime, outTime) {
     const mins = calcTotalMinutes(inTime, outTime);
     if (mins === null)
@@ -137,6 +162,10 @@ export default function AttendancePage() {
             const rec = recMap.get(emp._id);
             if (statusFilter === "EARLY_GOING") {
                 if (!rec?.earlyGoing)
+                    return false;
+            }
+            else if (statusFilter === "PUNCH_OUT_MISS") {
+                if (!isPunchOutMissed(date, rec?.inTime, rec?.outTime))
                     return false;
             }
             else if (statusFilter === "LATE_MARK") {
@@ -328,7 +357,7 @@ export default function AttendancePage() {
               </span>)}
           </div>
           <p className="text-sm text-slate-500 dark:text-slate-400">
-            Fixed shift 09:30–18:30 · Daily attendance sheet &amp; monthly grid.
+            Shift 09:30–18:30 (9 hrs, grace till 09:45) · 3 late marks or 3 short-hour days (&lt;9h) = 1 half day.
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -377,7 +406,8 @@ export default function AttendancePage() {
                   <option value="ALL">All Statuses</option>
                   <option value="UNMARKED">Unmarked</option>
                   <option value="LATE_MARK">Late Mark</option>
-                  <option value="EARLY_GOING">Early Leaving</option>
+                  <option value="EARLY_GOING">Early Leaving (&lt;9h)</option>
+                  <option value="PUNCH_OUT_MISS">Punch-Out Miss</option>
                   {STATUS_OPTIONS.map((s) => (<option key={s} value={s}>{STATUS_LABELS[s] || s}</option>))}
                 </Select>
               </div>
@@ -434,15 +464,16 @@ export default function AttendancePage() {
                     <th className="px-4 py-3 whitespace-nowrap">Total Hours</th>
                     <th className="px-4 py-3">Late Mark</th>
                     <th className="px-4 py-3">Early Leaving</th>
+                    <th className="px-4 py-3 whitespace-nowrap">Punch-Out Miss</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
                   {attLoading ? (<tr>
-                      <td colSpan={9}>
+                      <td colSpan={10}>
                         <BrandedLoader label="Loading attendance sheet..."/>
                       </td>
                     </tr>) : filteredEmployees.length === 0 ? (<tr>
-                      <td colSpan={9} className="px-4 py-10 text-center text-slate-500 dark:text-slate-400">
+                      <td colSpan={10} className="px-4 py-10 text-center text-slate-500 dark:text-slate-400">
                         No employees match your filters.
                       </td>
                     </tr>) : filteredEmployees.map((emp) => {
@@ -501,7 +532,7 @@ export default function AttendancePage() {
                           )}
                         </td>
                         <td className="px-4 py-2.5">
-                          <label className={`inline-flex items-center gap-1.5 select-none ${rowDisabled ? "opacity-50 cursor-not-allowed" : "cursor-pointer"}`}>
+                          <label title="Late mark (in-time after 09:45)" className={`inline-flex items-center gap-1.5 select-none ${rowDisabled ? "opacity-50 cursor-not-allowed" : "cursor-pointer"}`}>
                             <input type="checkbox" aria-label="Late mark" disabled={rowDisabled} checked={Boolean(rec?.lateMark)} onChange={(e) => markSingle(emp._id, {
                         status: status || "PRESENT",
                         lateMark: e.target.checked,
@@ -511,7 +542,7 @@ export default function AttendancePage() {
                           </label>
                         </td>
                         <td className="px-4 py-2.5">
-                          <label className={`inline-flex items-center gap-1.5 select-none ${rowDisabled ? "opacity-50 cursor-not-allowed" : "cursor-pointer"}`}>
+                          <label title="Short hours (<9 hrs worked)" className={`inline-flex items-center gap-1.5 select-none ${rowDisabled ? "opacity-50 cursor-not-allowed" : "cursor-pointer"}`}>
                             <input type="checkbox" aria-label="Early leaving" disabled={rowDisabled} checked={Boolean(rec?.earlyGoing)} onChange={(e) => markSingle(emp._id, {
                         status: status || "PRESENT",
                         lateMark: Boolean(rec?.lateMark),
@@ -519,6 +550,15 @@ export default function AttendancePage() {
                     })} className="h-4 w-4 rounded border-slate-300 text-orange-600 focus:ring-orange-500 cursor-pointer disabled:cursor-not-allowed"/>
                             {rec?.earlyGoing && (<span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-orange-100 text-orange-800 dark:bg-orange-900/40 dark:text-orange-300">Early Leaving</span>)}
                           </label>
+                        </td>
+                        <td className="px-4 py-2.5 whitespace-nowrap">
+                          {isPunchOutMissed(date, inTimeVal, outTimeVal) ? (
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300">
+                              Punch-Out Miss
+                            </span>
+                          ) : (
+                            <span className="text-xs text-slate-400">-</span>
+                          )}
                         </td>
                       </tr>);
             })}

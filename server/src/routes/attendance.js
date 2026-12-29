@@ -557,12 +557,14 @@ exports.attendanceRouter.get("/export", (0, auth_1.requireRole)(["ADMIN", "HR"])
     ]);
     const empMap = new Map(employees.map((e) => [String(e._id), e]));
     const rows = [
-        ["EmployeeCode", "EmployeeName", "Date", "Status", "InTime", "OutTime", "TotalHours", "LateMark", "EarlyLeaving"].join(","),
+        ["EmployeeCode", "EmployeeName", "Date", "Status", "InTime", "OutTime", "TotalHours", "LateMark", "EarlyLeaving", "PunchOutMiss"].join(","),
     ];
+    const istNow = (0, utils_1.getISTDateTime)();
     for (const r of records) {
         const emp = empMap.get(String(r.employeeId));
         if (!emp)
             continue;
+        const missedPunchOut = Boolean(r.inTime) && !String(r.outTime || "").trim() && (r.date < istNow.dateStr || (r.date === istNow.dateStr && istNow.hour >= 20));
         rows.push([
             safeCsvCell(emp.employeeCode || ""),
             safeCsvCell(emp.personal?.fullName || ""),
@@ -573,6 +575,7 @@ exports.attendanceRouter.get("/export", (0, auth_1.requireRole)(["ADMIN", "HR"])
             safeCsvCell((0, pagarguru_1.formatTotalHours)(r.inTime, r.outTime)),
             r.lateMark ? "YES" : "NO",
             r.earlyGoing ? "YES" : "NO",
+            missedPunchOut ? "YES" : "NO",
         ].join(","));
     }
     res.setHeader("Content-Type", "text/csv; charset=utf-8");
