@@ -1,11 +1,12 @@
-import React, { useDeferredValue, useMemo, useState } from "react";
+import React, { useDeferredValue, useEffect, useMemo, useState } from "react";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CalendarClock, Download, FileSpreadsheet, FileText, Mail, PhoneCall, Plus, RotateCcw, Search, Send, Trash2, Upload, UserCheck, Video } from "lucide-react";
 import { BrandedLoader, Button, Card, ConfirmModal, Input, Label, Modal, Select, StatusBadge, Textarea } from "../components/ui/primitives";
 import { Pagination } from "../components/ui/pagination";
-import { useToast } from "../components/providers";
+import { useBranch, useToast } from "../components/providers";
 import { exportToExcel } from "../lib/export-excel";
 import { getTodayDate, JOB_ROLES } from "../lib/utils";
+import { AUTH_ME_QUERY_OPTIONS } from "../lib/auth-query";
 
 const CALL_STATUS_OPTIONS = [
     { value: "PENDING", label: "Pending Call" },
@@ -91,10 +92,8 @@ const PAGE_SIZE = 20;
 export default function LeadsPage() {
     const qc = useQueryClient();
     const { toast } = useToast();
-    const { data: meData } = useQuery({
-        queryKey: ["auth-me"],
-        queryFn: () => fetch("/api/auth/me", { credentials: "include" }).then((r) => r.json()),
-    });
+    const { branch } = useBranch();
+    const { data: meData } = useQuery(AUTH_ME_QUERY_OPTIONS);
     const isAdmin = meData?.user?.role === "ADMIN";
     const [exporting, setExporting] = useState(false);
 
@@ -144,11 +143,21 @@ export default function LeadsPage() {
     const [dailyCallsOpen, setDailyCallsOpen] = useState(false);
     const [dailyCallsDate, setDailyCallsDate] = useState(getTodayDate());
 
+    useEffect(() => {
+        setPage(1);
+    }, [branch]);
+
     const { data, isLoading } = useQuery({
-        queryKey: ["hiring-leads", leadTypeFilter, callFilter, roleFilter, finalFilter, scheduledOnly, selectedDate, deferredSearch, page],
+        queryKey: ["hiring-leads", branch, leadTypeFilter, callFilter, roleFilter, finalFilter, scheduledOnly, selectedDate, deferredSearch, page],
         queryFn: () => fetch(`/api/leads?leadType=${encodeURIComponent(leadTypeFilter)}&callStatus=${encodeURIComponent(callFilter)}&interestedRole=${encodeURIComponent(roleFilter)}&finalStatus=${encodeURIComponent(finalFilter)}&scheduledOnly=${scheduledOnly ? "1" : "0"}&date=${encodeURIComponent(selectedDate)}&search=${encodeURIComponent(deferredSearch)}&page=${page}&limit=${PAGE_SIZE}`, { credentials: "include" }).then((r) => r.json()),
         placeholderData: keepPreviousData,
     });
+
+    useEffect(() => {
+        if (data?.totalPages && page > data.totalPages) {
+            setPage(data.totalPages);
+        }
+    }, [data?.totalPages, page]);
 
     const { data: dailyCallsData, isLoading: dailyCallsLoading } = useQuery({
         queryKey: ["leads-daily-calls", dailyCallsDate],
@@ -189,6 +198,9 @@ export default function LeadsPage() {
         }
         qc.invalidateQueries({ queryKey: ["hiring-leads"] });
         qc.invalidateQueries({ queryKey: ["leads-daily-calls"] });
+        qc.invalidateQueries({ queryKey: ["admin-calls"] });
+        qc.invalidateQueries({ queryKey: ["dashboard"] });
+        qc.invalidateQueries({ queryKey: ["dashboard-drilldown"] });
         return d;
     }
 
@@ -1046,6 +1058,9 @@ export default function LeadsPage() {
                   <Label>Interested Role</Label>
                   <Select value={editForm.interestedRole} onChange={(e) => setEditForm((p) => ({ ...p, interestedRole: e.target.value }))}>
                     {ROLE_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                    {editForm.interestedRole && !ROLE_OPTIONS.some((o) => o.value === editForm.interestedRole) && (
+                      <option value={editForm.interestedRole}>{editForm.interestedRole}</option>
+                    )}
                   </Select>
                 </div>
                 <div>

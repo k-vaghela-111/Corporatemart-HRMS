@@ -6,6 +6,7 @@ import { BrandedLoader, Button, Card, Input, Select, StatusBadge, } from "../com
 import { Pagination } from "../components/ui/pagination";
 import { DEPARTMENTS, DEPARTMENT_ROLES, formatINR } from "../lib/utils";
 import { exportToExcel } from "../lib/export-excel";
+import { AUTH_ME_QUERY_OPTIONS } from "../lib/auth-query";
 export default function EmployeesPage() {
     const [search, setSearch] = useState("");
     const deferredSearch = useDeferredValue(search);
@@ -19,10 +20,7 @@ export default function EmployeesPage() {
     useEffect(() => {
         setPage(1);
     }, [deferredSearch, department, roleFilter, status, empTypeFilter, docsFilter]);
-    const { data: meData } = useQuery({
-        queryKey: ["auth-me"],
-        queryFn: () => fetch("/api/auth/me", { credentials: "include" }).then((r) => r.json()),
-    });
+    const { data: meData } = useQuery(AUTH_ME_QUERY_OPTIONS);
     const isAdmin = meData?.user?.role === "ADMIN";
     const { data, isLoading } = useQuery({
         queryKey: ["employees", deferredSearch, department, status],

@@ -122,7 +122,21 @@ export default function JoinPage() {
     }, [inviteToken]);
     useEffect(() => {
         if (!submittedRef) {
-            localStorage.setItem(DRAFT_KEY, JSON.stringify(form));
+            const safeDraft = {
+                ...form,
+                referenceNo: "",
+                identity: {
+                    ...form.identity,
+                    aadhaarNumber: "",
+                    panNumber: "",
+                },
+                bank: {
+                    ...form.bank,
+                    accountNumber: "",
+                    confirmAccountNumber: "",
+                },
+            };
+            localStorage.setItem(DRAFT_KEY, JSON.stringify(safeDraft));
         }
         if (stepError) {
             setStepError("");
@@ -281,6 +295,7 @@ export default function JoinPage() {
         }
         setStepError("");
         setSubmitting(true);
+        const urlBranch = new URLSearchParams(window.location.search).get("branch") || undefined;
         try {
             const res = await fetch("/api/onboarding/submit", {
                 method: "POST",
@@ -290,6 +305,7 @@ export default function JoinPage() {
                     honeypot: form.honeypot,
                     referenceNo: form.referenceNo,
                     onboardingToken: inviteToken || undefined,
+                    branch: urlBranch,
                     personal: form.personal,
                     family: form.family,
                     education: form.education,

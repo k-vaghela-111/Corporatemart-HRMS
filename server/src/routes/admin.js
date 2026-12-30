@@ -86,9 +86,10 @@ router.get("/dashboard", auth_1.requireAuth, (0, route_utils_1.asyncHandler)(asy
     }
     const selectedMonth = parseDashboardMonth(req.query.month);
     const branch = (0, branch_1.getRequestBranch)(req);
+    const today = (0, utils_1.getTodayDate)();
     const cacheKey = user.role === "ACCOUNTS"
-        ? `ACCOUNTS:${user.userId}:${branch}:${selectedMonth}`
-        : `${user.role}:${branch}:${selectedMonth}`;
+        ? `ACCOUNTS:${user.userId}:${branch}:${selectedMonth}:${today}`
+        : `${user.role}:${branch}:${selectedMonth}:${today}`;
     const payload = await (0, cache_1.getCachedDashboard)(cacheKey, async () => {
         await (0, db_1.connectDB)();
         const currentMonth = (0, utils_1.getCurrentMonth)();
@@ -376,7 +377,7 @@ router.get("/dashboard", auth_1.requireAuth, (0, route_utils_1.asyncHandler)(asy
             slipsReadyToSendCount++;
     }
     const todayAtt = monthAtt.filter((a) => a.date === today);
-    const todayPresent = todayAtt.filter((a) => a.status === "PRESENT" || a.status === "WFH").length;
+    const todayPresent = todayAtt.filter((a) => a.status === "PRESENT" || a.status === "WFH" || a.status === "HALF_DAY").length;
     const todayAbsent = todayAtt.filter((a) => a.status === "ABSENT").length;
     const todayLeave = todayAtt.filter((a) => a.status === "PAID_LEAVE" || a.status === "UNPAID_LEAVE").length;
     const todayMarked = todayAtt.length;
@@ -590,7 +591,7 @@ router.get("/dashboard/drilldown", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0,
                     role: l.interestedRole || "-",
                     status: lg.status || l.callStatus || "PENDING",
                     caller: lg.calledByName || "HR",
-                    date: lg.calledAt ? new Date(lg.calledAt).toLocaleTimeString() : today,
+                    date: lg.calledAt ? new Date(lg.calledAt).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit" }) : today,
                     note: lg.note || "",
                 });
             }
@@ -600,11 +601,11 @@ router.get("/dashboard/drilldown", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0,
     }
 
     if (type === "active_employees" || type === "new_joiners") {
-        const empFilter = (0, branch_1.mergeBranchFilter)(type === "new_joiners" && !isAllMonths
-            ? { deletedAt: null, "employment.dateOfJoining": { $regex: `^${selectedMonth}` } }
+        const empFilter = (0, branch_1.mergeBranchFilter)(type === "new_joiners"
+            ? (isAllMonths ? { deletedAt: null } : { deletedAt: null, "employment.dateOfJoining": { $regex: `^${selectedMonth}` } })
             : { deletedAt: null, status: "ACTIVE" }, branch);
         const emps = await Employee_1.Employee.find(empFilter)
-            .sort({ employeeCode: 1 })
+            .sort(type === "new_joiners" ? { "employment.dateOfJoining": -1 } : { employeeCode: 1 })
             .limit(200)
             .select("employeeCode personal.fullName personal.email personal.phone employment.department employment.designation employment.dateOfJoining status")
             .lean();
@@ -882,7 +883,17 @@ router.get("/reports", (0, auth_1.requireRole)(["ADMIN", "HR", "ACCOUNTS"]), (0,
                 $group: {
                     _id: "$department",
                     employees: { $sum: 1 },
-                    grossPaise: { $sum: "$grossEarnedPaise" },
+                    grossPaise: {
+                        $sum: {
+                            $add: [
+                                { $ifNull: ["$grossEarnedPaise", 0] },
+                                { $ifNull: ["$overtimePaise", 0] },
+                                { $ifNull: ["$bonusPaise", 0] },
+                                { $ifNull: ["$incentivesPaise", 0] },
+                                { $ifNull: ["$reimbursementsPaise", 0] },
+                            ],
+                        },
+                    },
                     deductionsPaise: { $sum: "$totalDeductionsPaise" },
                     netPaise: { $sum: "$netPayPaise" },
                 },

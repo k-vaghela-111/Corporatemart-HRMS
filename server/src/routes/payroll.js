@@ -37,7 +37,18 @@ exports.payrollRouter.get("/", (0, auth_1.requireRole)(["ADMIN", "HR", "ACCOUNTS
         filter.status = { $ne: "HR_DRAFT" };
     }
     const runs = await PayrollRun_1.PayrollRun.find((0, branch_1.mergeBranchFilter)(filter, branch)).sort({ month: -1, createdAt: -1 }).lean();
-    res.json({ runs, branch });
+    const runIds = runs.map((r) => r._id);
+    const unsentAgg = runIds.length
+        ? await PayrollItem_1.PayrollItem.aggregate([
+            { $match: { runId: { $in: runIds }, deletedAt: null, paymentStatus: "PAID", sentBackToHr: false } },
+            { $group: { _id: "$runId", count: { $sum: 1 } } },
+        ])
+        : [];
+    const unsentMap = new Map(unsentAgg.map((a) => [String(a._id), a.count]));
+    res.json({
+        runs: runs.map((r) => ({ ...r, unsentPaidCount: unsentMap.get(String(r._id)) || 0 })),
+        branch,
+    });
 }));
 exports.payrollRouter.post("/calculate", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route_utils_1.asyncHandler)(async (req, res) => {
     const parsed = zod_1.z
@@ -299,7 +310,19 @@ exports.payrollRouter.get("/:runId", (0, auth_1.requireRole)(["ADMIN", "HR", "AC
     const emps = await Employee_1.Employee.find({ _id: { $in: empIds } })
         .select("bank.bankName bank.accountMasked bank.ifsc bank.holderName bank.branch bank.chequeKey")
         .lean();
-    const bankMap = new Map(emps.map((e) => [String(e._id), e.bank]));
+    const bankEntries = await Promise.all(emps.map(async (e) => {
+        const b = e.bank ? { ...e.bank } : null;
+        if (b?.chequeKey) {
+            try {
+                b.chequeUrl = await storage_1.storageService.getSignedReadUrl(b.chequeKey);
+            }
+            catch {
+                b.chequeUrl = "";
+            }
+        }
+        return [String(e._id), b];
+    }));
+    const bankMap = new Map(bankEntries);
     res.json({
         run,
         items: items.map((item) => ({
@@ -822,7 +845,7 @@ exports.slipsRouter.post("/:itemId/regenerate", (0, auth_1.requireRole)(["ADMIN"
     await item.save();
     res.json({ ok: true, slipStatus: item.slipStatus });
 }));
-exports.slipsRouter.post("/:itemId/send", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route_utils_1.validateObjectIdParam)("itemId"), async (req, res) => {
+exports.slipsRouter.post("/:itemId/send", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route_utils_1.validateObjectIdParam)("itemId"), (0, route_utils_1.asyncHandler)(async (req, res) => {
     await (0, db_1.connectDB)();
     const item = await PayrollItem_1.PayrollItem.findOne({
         _id: req.params.itemId,
@@ -848,9 +871,10 @@ exports.slipsRouter.post("/:itemId/send", (0, auth_1.requireRole)(["ADMIN", "HR"
                 companyLogoBuffer = null;
             }
         }
+        const recipientEmail = emp?.personal?.email || item.employeeEmail;
         const pdfBuffer = await buildAndSaveSlipForItem(item, emp, settings, companyLogoBuffer);
         const mailRes = await mail_1.mailService.send({
-            to: item.employeeEmail,
+            to: recipientEmail,
             subject: `Salary Slip for ${item.month} · ${settings?.companyName || "corporate-mart"}`,
             html: (0, email_template_1.buildBrandedEmail)({
                 companyName: settings?.companyName || "corporate-mart",
@@ -902,13 +926,14 @@ exports.slipsRouter.post("/:itemId/send", (0, auth_1.requireRole)(["ADMIN", "HR"
         await item.save().catch(() => null);
         res.status(500).json({ error: msg });
     }
-});
+}));
 exports.slipsRouter.post("/send-batch", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req, res) => {
     try {
         const parsed = zod_1.z
             .object({
             runId: zod_1.z.string().min(1),
             retryFailed: zod_1.z.boolean().optional().default(false),
+            excludeIds: zod_1.z.array(zod_1.z.string()).optional().default([]),
         })
             .safeParse(req.body);
         if (!parsed.success) {
@@ -924,16 +949,20 @@ exports.slipsRouter.post("/send-batch", (0, auth_1.requireRole)(["ADMIN", "HR"])
             res.status(404).json({ error: "Payroll run not found" });
             return;
         }
-        const statusesToProcess = parsed.data.retryFailed
-            ? ["NOT_GENERATED", "GENERATED", "FAILED"]
-            : ["NOT_GENERATED", "GENERATED"];
-        const [pendingItems, totalPaid] = await Promise.all([
+        const excludeIds = Array.isArray(parsed.data.excludeIds)
+            ? parsed.data.excludeIds.filter((id) => /^[0-9a-fA-F]{24}$/.test(String(id)))
+            : [];
+        const baseEligible = {
+            runId: run._id,
+            paymentStatus: "PAID",
+            sentBackToHr: true,
+            deletedAt: null,
+            ...(excludeIds.length ? { _id: { $nin: excludeIds } } : {}),
+        };
+        const [unsentItems, totalPaid] = await Promise.all([
             PayrollItem_1.PayrollItem.find({
-                runId: run._id,
-                paymentStatus: "PAID",
-                sentBackToHr: true,
-                slipStatus: { $in: statusesToProcess },
-                deletedAt: null,
+                ...baseEligible,
+                slipStatus: { $in: ["NOT_GENERATED", "GENERATED"] },
             }).limit(5),
             PayrollItem_1.PayrollItem.countDocuments({
                 runId: run._id,
@@ -942,6 +971,14 @@ exports.slipsRouter.post("/send-batch", (0, auth_1.requireRole)(["ADMIN", "HR"])
                 deletedAt: null,
             }),
         ]);
+        let pendingItems = unsentItems;
+        if (pendingItems.length < 5 && parsed.data.retryFailed) {
+            const failedItems = await PayrollItem_1.PayrollItem.find({
+                ...baseEligible,
+                slipStatus: "FAILED",
+            }).limit(5 - pendingItems.length);
+            pendingItems = [...pendingItems, ...failedItems];
+        }
         if (totalPaid === 0) {
             res
                 .status(400)
@@ -970,7 +1007,7 @@ exports.slipsRouter.post("/send-batch", (0, auth_1.requireRole)(["ADMIN", "HR"])
                 const emp = empMap.get(String(item.employeeId));
                 const pdfBuffer = await buildAndSaveSlipForItem(item, emp, settings, companyLogoBuffer);
                 await mail_1.mailService.send({
-                    to: item.employeeEmail,
+                    to: emp?.personal?.email || item.employeeEmail,
                     subject: `Salary Slip for ${item.month} · ${settings?.companyName || "corporate-mart"}`,
                     html: (0, email_template_1.buildBrandedEmail)({
                         companyName: settings?.companyName || "corporate-mart",
@@ -1055,11 +1092,16 @@ exports.slipsRouter.post("/send-batch", (0, auth_1.requireRole)(["ADMIN", "HR"])
             updatedAt: new Date(),
         };
         await run.save();
+        const attemptedIds = pendingItems.map((i) => String(i._id));
+        const hasMore = parsed.data.retryFailed
+            ? pendingItems.length > 0 && (remainingCount > 0 || (totalFailed > 0 && excludeIds.length + attemptedIds.length < totalPaid))
+            : remainingCount > 0;
         res.json({
             batchJob: run.slipBatchJob,
-            hasMore: remainingCount > 0,
+            hasMore,
             sentNow,
             failedNow,
+            attemptedIds,
         });
     }
     catch (err) {

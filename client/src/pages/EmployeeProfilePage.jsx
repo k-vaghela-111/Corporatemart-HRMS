@@ -56,10 +56,13 @@ export default function EmployeeProfilePage() {
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ field }),
         });
-        const d = await res.json();
+        const d = await res.json().catch(() => ({}));
         if (res.ok) {
             setRevealed((p) => ({ ...p, [field]: d.value }));
             toast(`Revealed ${field} (audit logged)`, "info");
+        }
+        else {
+            toast(d.error || `Failed to reveal ${field}`, "error");
         }
     }
     async function handleExit(e) {
@@ -83,6 +86,8 @@ export default function EmployeeProfilePage() {
         toast("Employee marked EXITED", "success");
         setExitOpen(false);
         qc.invalidateQueries({ queryKey: ["employee-detail", id] });
+        qc.invalidateQueries({ queryKey: ["employees"] });
+        qc.invalidateQueries({ queryKey: ["dashboard"] });
     }
     async function openSlipFile(item, download = false) {
         try {

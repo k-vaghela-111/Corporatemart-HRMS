@@ -4,6 +4,7 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Search, Eye, FileSpreadsheet, RotateCcw } from "lucide-react";
 import { BrandedLoader, Button, Card, Input, Select, StatusBadge, } from "../components/ui/primitives";
 import { useToast } from "../components/providers";
+import { AUTH_ME_QUERY_OPTIONS } from "../lib/auth-query";
 import { exportToExcel } from "../lib/export-excel";
 import { getTodayDate } from "../lib/utils";
 function toLocalDateStr(iso) {
@@ -16,10 +17,7 @@ export default function OnboardingQueuePage() {
     const [search, setSearch] = useState("");
     const deferredSearch = useDeferredValue(search);
     const [dateFilter, setDateFilter] = useState("");
-    const { data: meData } = useQuery({
-        queryKey: ["auth-me"],
-        queryFn: () => fetch("/api/auth/me", { credentials: "include" }).then((r) => r.json()),
-    });
+    const { data: meData } = useQuery(AUTH_ME_QUERY_OPTIONS);
     const isAdmin = meData?.user?.role === "ADMIN";
     const { data, isLoading } = useQuery({
         queryKey: ["onboarding-list", status, deferredSearch],

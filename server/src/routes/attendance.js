@@ -432,7 +432,8 @@ exports.attendanceRouter.post("/bulk", (0, auth_1.requireRole)(["ADMIN", "HR"]),
             Attendance_1.Attendance.find({ date: yesterday }).lean(),
         ]);
         const activeEmpSet = new Set(activeEmps.map((e) => String(e._id)));
-        const eligibleRecords = prevRecords.filter((r) => activeEmpSet.has(String(r.employeeId)) && !lockedSet.has(String(r.employeeId)));
+        const activePrevRecords = prevRecords.filter((r) => activeEmpSet.has(String(r.employeeId)));
+        const eligibleRecords = activePrevRecords.filter((r) => !lockedSet.has(String(r.employeeId)));
         if (!eligibleRecords.length) {
             res.status(404).json({ error: `No eligible unlocked attendance found for ${yesterday}` });
             return;
@@ -444,11 +445,13 @@ exports.attendanceRouter.post("/bulk", (0, auth_1.requireRole)(["ADMIN", "HR"]),
                     $set: {
                         month,
                         status: r.status,
+                        lateMark: false,
+                        updatedBy: req.user.userId,
+                    },
+                    $setOnInsert: {
                         inTime: "",
                         outTime: "",
                         overtimeHours: 0,
-                        lateMark: false,
-                        updatedBy: req.user.userId,
                     },
                 },
                 upsert: true,
@@ -462,7 +465,7 @@ exports.attendanceRouter.post("/bulk", (0, auth_1.requireRole)(["ADMIN", "HR"]),
             entityId: date,
             details: { fromDate: yesterday, count: ops.length },
         });
-        res.json({ ok: true, count: ops.length, skippedLocked: prevRecords.length - eligibleRecords.length });
+        res.json({ ok: true, count: ops.length, skippedLocked: activePrevRecords.length - eligibleRecords.length });
         return;
     }
     const targetStatus = action === "MARK_ALL_PRESENT" ? "PRESENT" : status || "PRESENT";
@@ -479,10 +482,12 @@ exports.attendanceRouter.post("/bulk", (0, auth_1.requireRole)(["ADMIN", "HR"]),
                 $set: {
                     month,
                     status: targetStatus,
+                    updatedBy: req.user.userId,
+                },
+                $setOnInsert: {
                     inTime: "",
                     outTime: "",
                     overtimeHours: 0,
-                    updatedBy: req.user.userId,
                 },
             },
             upsert: true,

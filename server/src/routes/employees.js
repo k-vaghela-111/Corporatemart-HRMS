@@ -261,26 +261,59 @@ router.post("/:id/portal-login", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, r
         res.status(404).json({ error: "Employee not found" });
         return;
     }
+    if (emp.status !== "ACTIVE") {
+        res.status(400).json({ error: `Cannot issue portal login for an ${emp.status} employee` });
+        return;
+    }
+    const loginEmail = emp.personal.email.toLowerCase();
+    const existingByEmail = await User_1.User.findOne({ email: loginEmail, deletedAt: null }).lean();
+    if (existingByEmail && (["ADMIN", "HR", "ACCOUNTS"].includes(existingByEmail.role) || (existingByEmail.employeeId && String(existingByEmail.employeeId) !== String(emp._id)))) {
+        res.status(409).json({ error: "This email is already associated with another staff or employee account" });
+        return;
+    }
     const tempPassword = `CM-${crypto_1.randomBytes(3).toString("hex").toUpperCase()}`;
     const passwordHash = await bcryptjs_1.hash(tempPassword, 10);
-    const loginEmail = emp.personal.email.toLowerCase();
-    const portalUserDoc = await User_1.User.findOneAndUpdate(
-        { email: loginEmail },
-        {
-            $set: {
-                email: loginEmail,
-                passwordHash,
-                passwordEnc: (0, crypto_2.encryptField)(tempPassword),
-                name: emp.personal.fullName,
-                role: "EMPLOYEE",
-                employeeId: emp._id,
-                isActive: true,
-                failedLoginAttempts: 0,
-                lockUntil: null,
-                deletedAt: null,
+    const existingForEmp = await User_1.User.findOne({ employeeId: emp._id, role: "EMPLOYEE", deletedAt: null }).select("_id").lean();
+    const portalUserDoc = existingForEmp
+        ? await User_1.User.findOneAndUpdate(
+            { _id: existingForEmp._id },
+            {
+                $set: {
+                    email: loginEmail,
+                    passwordHash,
+                    passwordEnc: (0, crypto_2.encryptField)(tempPassword),
+                    name: emp.personal.fullName,
+                    role: "EMPLOYEE",
+                    employeeId: emp._id,
+                    isActive: true,
+                    failedLoginAttempts: 0,
+                    lockUntil: null,
+                    deletedAt: null,
+                },
             },
-        },
-        { upsert: true, new: true }
+            { new: true }
+        )
+        : await User_1.User.findOneAndUpdate(
+            { email: loginEmail },
+            {
+                $set: {
+                    email: loginEmail,
+                    passwordHash,
+                    passwordEnc: (0, crypto_2.encryptField)(tempPassword),
+                    name: emp.personal.fullName,
+                    role: "EMPLOYEE",
+                    employeeId: emp._id,
+                    isActive: true,
+                    failedLoginAttempts: 0,
+                    lockUntil: null,
+                    deletedAt: null,
+                },
+            },
+            { upsert: true, new: true }
+        );
+    await Employee_1.Employee.updateOne(
+        { _id: emp._id },
+        { $set: { "onboardingWelcome.tempPasswordEnc": "", "onboardingWelcome.emailSent": true } }
     );
     if (portalUserDoc?._id) {
         (0, cache_1.invalidateUserMetaCache)(portalUserDoc._id);
@@ -361,6 +394,9 @@ router.patch("/:id", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route_utils_1
         emp.education = { ...(emp.education?.toObject?.() || emp.education || {}), ...parsed.data.education };
         if (parsed.data.education.highestQualification !== undefined) {
             emp.documents.highestQualification = parsed.data.education.highestQualification;
+        }
+        if (parsed.data.education.certificateKey !== undefined && parsed.data.education.certificateKey !== "") {
+            emp.documents.certificateKey = parsed.data.education.certificateKey;
         }
         updatedSections.push("education");
     }
@@ -484,7 +520,15 @@ router.patch("/:id", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route_utils_1
 router.delete("/:id", (0, auth_1.requireRole)(["ADMIN"]), (0, route_utils_1.validateObjectIdParam)("id"), (0, route_utils_1.asyncHandler)(async (req, res) => {
     await (0, db_1.connectDB)();
     const now = new Date();
-    const linkedUsers = await User_1.User.find({ employeeId: req.params.id, deletedAt: null }).select("_id").lean();
+    const linkedUsers = await User_1.User.find({ employeeId: req.params.id, deletedAt: null }).select("_id role").lean();
+    if (linkedUsers.some((u) => String(u._id) === String(req.user.userId))) {
+        res.status(400).json({ error: "You cannot delete your own linked account" });
+        return;
+    }
+    if (linkedUsers.some((u) => u.role === "ADMIN")) {
+        res.status(400).json({ error: "Cannot delete an employee linked to an Admin login account" });
+        return;
+    }
     await Promise.all([
         Employee_1.Employee.updateOne({ _id: req.params.id, deletedAt: null }, { $set: { deletedAt: now, status: "INACTIVE" } }),
         SalaryStructure_1.SalaryStructure.updateMany({ employeeId: req.params.id, isActive: true }, { $set: { isActive: false } }),

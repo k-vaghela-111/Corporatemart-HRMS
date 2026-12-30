@@ -202,7 +202,7 @@ function isSafeProfileFileKey(key) {
     if (!key)
         return false;
     const s = String(key).trim();
-    if (!s || s.includes("..") || s.startsWith("/"))
+    if (!s || s.includes("..") || s.includes("\\") || s.startsWith("/"))
         return false;
     return s.startsWith("avatars/") || s.startsWith("onboarding/");
 }
@@ -624,7 +624,15 @@ router.post("/change-password", auth_1.requireAuth, async (req, res) => {
     }
     dbUser.passwordHash = await bcryptjs_1.default.hash(parsed.data.newPassword, 10);
     dbUser.passwordEnc = (0, crypto_2.encryptField)(parsed.data.newPassword);
+    dbUser.resetTokenHash = null;
+    dbUser.resetTokenExpiry = null;
     await dbUser.save();
+    if (dbUser.employeeId) {
+        await Employee_1.Employee.updateOne(
+            { _id: dbUser.employeeId },
+            { $set: { "onboardingWelcome.tempPasswordEnc": "", "onboardingWelcome.emailSent": true } }
+        );
+    }
     await (0, audit_1.recordAuditLog)({
         actor: req.user,
         action: "PASSWORD_CHANGED",

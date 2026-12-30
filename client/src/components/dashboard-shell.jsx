@@ -6,6 +6,7 @@ import { LayoutDashboard, UserPlus, Users, CalendarCheck, Calculator, Landmark, 
 import { BRANCH_OPTIONS, useBranch, useTheme, useToast } from "./providers";
 import { Button, Modal } from "./ui/primitives";
 import { getTodayDate } from "../lib/utils";
+import { AUTH_ME_QUERY_OPTIONS } from "../lib/auth-query";
 const NAV_ITEMS = [
     { label: "Dashboard", href: "/dashboard", icon: LayoutDashboard, roles: ["ADMIN", "HR", "ACCOUNTS"] },
     { label: "Dashboard", href: "/employee/dashboard", icon: LayoutDashboard, roles: ["EMPLOYEE"] },
@@ -58,15 +59,7 @@ export function DashboardShell() {
             setTimeout(() => setRefreshingAll(false), 400);
         }
     }
-    const { data: meData } = useQuery({
-        queryKey: ["auth-me"],
-        queryFn: async () => {
-            const r = await fetch("/api/auth/me", { credentials: "include" });
-            if (!r.ok)
-                throw new Error("Unauthenticated");
-            return r.json();
-        },
-    });
+    const { data: meData } = useQuery(AUTH_ME_QUERY_OPTIONS);
     const user = meData?.user;
     const showBranchSwitcher = Boolean(user && ["ADMIN", "HR", "ACCOUNTS"].includes(user.role));
     const isBirthdayToday = Boolean(user?.isBirthdayToday);

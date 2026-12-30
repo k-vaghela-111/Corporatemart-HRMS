@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, Calendar, Clock, FileSpreadsheet, Megaphone, PartyPopper, Power, Send, Sparkles, Trash2, Trees, UserPlus, Users, Utensils } from "lucide-react";
 import { BrandedLoader, Button, Card, ConfirmModal, Input, Label, Select, StatusBadge, Textarea } from "../components/ui/primitives";
 import { useToast } from "../components/providers";
+import { AUTH_ME_QUERY_OPTIONS } from "../lib/auth-query";
 import { getTodayDate } from "../lib/utils";
 import { exportToExcel } from "../lib/export-excel";
 
@@ -85,10 +86,7 @@ export default function AnnouncementsPage() {
     const qc = useQueryClient();
     const { toast } = useToast();
 
-    const { data: meData } = useQuery({
-        queryKey: ["auth-me"],
-        queryFn: () => fetch("/api/auth/me", { credentials: "include" }).then((r) => r.json()),
-    });
+    const { data: meData } = useQuery(AUTH_ME_QUERY_OPTIONS);
     const isAdmin = meData?.user?.role === "ADMIN";
 
     const [title, setTitle] = useState("");

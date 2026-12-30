@@ -40,7 +40,7 @@ import {
     Legend,
 } from "recharts";
 import { BrandedLoader, Button, Card, Input, Modal, StatusBadge } from "../components/ui/primitives";
-import { useToast } from "../components/providers";
+import { useBranch, useToast } from "../components/providers";
 import { formatINR, getCurrentMonth } from "../lib/utils";
 import { exportToExcel } from "../lib/export-excel";
 
@@ -290,8 +290,9 @@ const ACCOUNTS_PIPELINE = [
 
 export default function DashboardPage() {
     const { toast } = useToast();
+    const { branch } = useBranch();
     const currentMonthVal = getCurrentMonth();
-    const joinUrl = typeof window !== "undefined" ? `${window.location.origin}/join` : "/join";
+    const joinUrl = typeof window !== "undefined" ? `${window.location.origin}/join?branch=${encodeURIComponent(branch)}` : `/join?branch=${encodeURIComponent(branch)}`;
     const [activeSection, setActiveSection] = useState("overview");
     const [selectedMonth, setSelectedMonth] = useState(currentMonthVal);
     const [drillType, setDrillType] = useState(null);
@@ -327,10 +328,9 @@ export default function DashboardPage() {
             { header: "Email", value: (r) => r.email || "-" },
             { header: "Role / Dept", value: (r) => r.department ? `${r.department} / ${r.role || ""}` : (r.role || "-") },
             { header: "Status", value: (r) => r.status || "-" },
-            ...(!isCallsToday ? [
-                { header: "Caller / By", value: (r) => r.caller || "-" },
-                { header: "Date / Time", value: (r) => r.date || r.inTime || "-" },
-            ] : []),
+            { header: "Calls", value: (r) => (typeof r.calls === "number" ? r.calls : "") },
+            { header: "Caller / By", value: (r) => r.caller || "-" },
+            { header: "Date / Time", value: (r) => r.date || (r.inTime ? `In: ${r.inTime}${r.outTime && r.outTime !== "-" ? ` · Out: ${r.outTime}` : ""}` : "-") },
             { header: "Note", value: (r) => r.note || "" },
         ];
         exportToExcel(`${drillData?.type || "dashboard"}-${selectedMonth}.xlsx`, "Data", cols, filteredDrillRows);
@@ -840,7 +840,7 @@ export default function DashboardPage() {
                   <ProgressRow label="Interested / Hot" count={(calling.interested ?? 0) + (calling.hot ?? 0)} total={totalLeadStatusCount} barColor="bg-emerald-500" onClick={() => openDrill("interested_hot")}/>
                   <ProgressRow label="Warm Follow-up" count={calling.warm ?? 0} total={totalLeadStatusCount} barColor="bg-sky-500" onClick={() => openDrill("warm")}/>
                   <ProgressRow label="Company Details Shared" count={calling.companyDetailsShared ?? 0} total={totalLeadStatusCount} barColor="bg-teal-500" onClick={() => openDrill("company_details_shared")}/>
-                  <ProgressRow label="Interview Scheduled" count={kpis.interviewsScheduled ?? 0} total={totalLeadStatusCount} barColor="bg-indigo-500" onClick={() => openDrill("interview_scheduled")}/>
+                  <ProgressRow label="Interview Scheduled" count={calling.interviewScheduled ?? 0} total={totalLeadStatusCount} barColor="bg-indigo-500" onClick={() => openDrill("interview_scheduled")}/>
                   <ProgressRow label="Not Pick Up" count={calling.notPickup ?? 0} total={totalLeadStatusCount} barColor="bg-amber-500" onClick={() => openDrill("not_pickup")}/>
                   <ProgressRow label="Not Fit" count={calling.notFit ?? 0} total={totalLeadStatusCount} barColor="bg-orange-500" onClick={() => openDrill("not_fit")}/>
                   <ProgressRow label="Not Interested / Lost" count={(calling.notInterested ?? 0) + (calling.lost ?? 0)} total={totalLeadStatusCount} barColor="bg-rose-500" onClick={() => openDrill("not_interested_lost")}/>
@@ -894,7 +894,7 @@ export default function DashboardPage() {
               <StatCard label="Total Payroll" value={formatINR(kpis.payrollTotalPaise || 0)} sub={`Cycle: ${kpis.currentMonth}`} icon={IndianRupee} tone="indigo"/>
               <StatCard label="Paid Amount" value={formatINR(kpis.paidAmountPaise || 0)} sub={`${payrollPct}% disbursed`} icon={CheckCircle2} tone="emerald"/>
               <StatCard label="Pending Amount" value={formatINR(kpis.pendingAmountPaise || 0)} sub="Remaining to disburse" icon={Clock} tone="amber"/>
-              <StatCard label="Salary Slips" value={`${kpis.slipsSentCount ?? 0} Sent`} sub={`${kpis.slipsReadyToSendCount ?? 0} ready to email`} icon={FileCheck} tone="sky" to="/payroll"/>
+              <StatCard label="Salary Slips" value={`${kpis.slipsSentCount ?? 0} Sent`} sub={`${kpis.slipsReadyToSendCount ?? 0} ready to email`} icon={FileCheck} tone="sky" to={role === "ADMIN" ? "/reports" : "/payroll"}/>
             </div>
 
             <PipelineCard
@@ -1039,7 +1039,7 @@ export default function DashboardPage() {
                       <th className="px-3.5 py-2.5">Contact / ID</th>
                       <th className="px-3.5 py-2.5">Role / Dept</th>
                       <th className="px-3.5 py-2.5">Status</th>
-                      {drillType !== "calls_today" && <th className="px-3.5 py-2.5">Details / Date</th>}
+                      <th className="px-3.5 py-2.5">Details / Date</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -1062,13 +1062,11 @@ export default function DashboardPage() {
                             {String(r.status || "-").replace(/_/g, " ")}
                           </span>
                         </td>
-                        {drillType !== "calls_today" && (
-                          <td className="px-3.5 py-3 text-slate-500 whitespace-nowrap">
-                            <div>{r.date || (r.inTime ? `In: ${r.inTime}${r.outTime ? ` · Out: ${r.outTime}` : ""}` : "-")}</div>
-                            {r.caller && <div className="text-[10px] text-slate-400">By {r.caller}</div>}
-                            {typeof r.calls === "number" && r.calls > 0 && <div className="text-[10px] text-slate-400">{r.calls} call{r.calls === 1 ? "" : "s"}</div>}
-                          </td>
-                        )}
+                        <td className="px-3.5 py-3 text-slate-500 whitespace-nowrap">
+                          <div>{r.date || (r.inTime ? `In: ${r.inTime}${r.outTime && r.outTime !== "-" ? ` · Out: ${r.outTime}` : ""}` : "-")}</div>
+                          {r.caller && <div className="text-[10px] text-slate-400">By {r.caller}</div>}
+                          {typeof r.calls === "number" && r.calls > 0 && <div className="text-[10px] text-slate-400">{r.calls} call{r.calls === 1 ? "" : "s"}</div>}
+                        </td>
                       </tr>
                     ))}
                   </tbody>

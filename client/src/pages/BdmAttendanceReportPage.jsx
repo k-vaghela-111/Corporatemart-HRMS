@@ -6,6 +6,7 @@ import { Pagination } from "../components/ui/pagination";
 import { MonthlyAttendanceGrid } from "../components/monthly-attendance-grid";
 import { DEPARTMENTS, getCurrentMonth, getTodayDate } from "../lib/utils";
 import { exportToExcel } from "../lib/export-excel";
+import { AUTH_ME_QUERY_OPTIONS } from "../lib/auth-query";
 
 export default function BdmAttendanceReportPage() {
     const [month, setMonth] = useState(getCurrentMonth());
@@ -19,10 +20,7 @@ export default function BdmAttendanceReportPage() {
     const LOG_PAGE_SIZE = 10;
     const initDateRef = useRef(false);
 
-    const { data: meData } = useQuery({
-        queryKey: ["auth-me"],
-        queryFn: () => fetch("/api/auth/me", { credentials: "include" }).then((r) => r.json()),
-    });
+    const { data: meData } = useQuery(AUTH_ME_QUERY_OPTIONS);
     const user = meData?.user;
     const isEmployee = user?.role === "EMPLOYEE";
 
@@ -42,8 +40,8 @@ export default function BdmAttendanceReportPage() {
     });
 
     const { data: reportData, isLoading } = useQuery({
-        queryKey: ["bdm-report", month, department],
-        queryFn: () => fetch(`/api/attendance/bdm-report?month=${encodeURIComponent(month)}&department=${encodeURIComponent(department)}`, { credentials: "include" }).then((r) => r.json()),
+        queryKey: ["bdm-report", month, department, isEmployee ? "" : deferredSearch],
+        queryFn: () => fetch(`/api/attendance/bdm-report?month=${encodeURIComponent(month)}&department=${encodeURIComponent(department)}${!isEmployee && deferredSearch.trim() ? `&search=${encodeURIComponent(deferredSearch.trim())}` : ""}`, { credentials: "include" }).then((r) => r.json()),
         enabled: Boolean(user),
         placeholderData: keepPreviousData,
     });

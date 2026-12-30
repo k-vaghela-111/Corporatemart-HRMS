@@ -6,6 +6,7 @@ import { Pagination } from "../components/ui/pagination";
 import { ATTENDANCE_SHORT_CODE, MonthlyAttendanceGrid } from "../components/monthly-attendance-grid";
 import { DEPARTMENTS, formatINR, getCurrentMonth, getDaysInMonth } from "../lib/utils";
 import { exportToExcel } from "../lib/export-excel";
+import { AUTH_ME_QUERY_OPTIONS } from "../lib/auth-query";
 
 export default function ReportsPage() {
     const [type, setType] = useState("payroll_register");
@@ -19,10 +20,7 @@ export default function ReportsPage() {
         setPage(1);
     }, [type, month, search, department, payStatusFilter]);
 
-    const { data: meData } = useQuery({
-        queryKey: ["auth-me"],
-        queryFn: () => fetch("/api/auth/me", { credentials: "include" }).then((r) => r.json()),
-    });
+    const { data: meData } = useQuery(AUTH_ME_QUERY_OPTIONS);
     const isAccounts = meData?.user?.role === "ACCOUNTS";
     const isAdmin = meData?.user?.role === "ADMIN";
 

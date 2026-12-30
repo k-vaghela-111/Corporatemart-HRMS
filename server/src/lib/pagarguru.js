@@ -3,7 +3,8 @@
 const { connectDB } = require("./db");
 const { getISTDateTime } = require("./utils");
 const { Employee } = require("../models/Employee");
-const { Attendance } = require("../models/Attendance");
+const { Attendance, AttendanceLock } = require("../models/Attendance");
+const { mergeBranchFilter } = require("./branch");
 const { PayrollRun } = require("../models/PayrollRun");
 const { PayrollItem } = require("../models/PayrollItem");
 
@@ -88,6 +89,8 @@ function mapPagarGuruStatus(fstatus, fdayType) {
         return "PRESENT";
     if (st.includes("wfh") || st.includes("work from home"))
         return "WFH";
+    if (st.includes("unpaid") || st.includes("lwp") || st.includes("without pay"))
+        return "UNPAID_LEAVE";
     if (st.includes("paid leave"))
         return "PAID_LEAVE";
     if (st.includes("leave"))
@@ -254,7 +257,7 @@ async function getLockedEmployeeIdsForMonths(months) {
     return new Set(items.map((i) => `${String(i.employeeId)}:${i.month}`));
 }
 
-async function syncPagarGuruAttendance({ date, fromDate, endDate, actorUserId } = {}) {
+async function syncPagarGuruAttendance({ date, fromDate, endDate, actorUserId, branch } = {}) {
     const today = getISTDateTime().dateStr;
     let from = /^\d{4}-\d{2}-\d{2}$/.test(String(fromDate || date || "")) ? String(fromDate || date) : today;
     let end = /^\d{4}-\d{2}-\d{2}$/.test(String(endDate || date || "")) ? String(endDate || date) : from;
@@ -269,16 +272,29 @@ async function syncPagarGuruAttendance({ date, fromDate, endDate, actorUserId } 
     const deadlineMs = Date.now() + 22_000;
 
     await connectDB();
-    const [pgEmployees, hrmsEmployees] = await Promise.all([
+    const empQuery = branch
+        ? mergeBranchFilter({ deletedAt: null, status: "ACTIVE" }, branch)
+        : { deletedAt: null, status: "ACTIVE" };
+    const months = Array.from(new Set([from.slice(0, 7), end.slice(0, 7)]));
+    const [pgEmployees, hrmsEmployees, lockedMonthsDocs, lockedSet] = await Promise.all([
         callPagarGuru("PGA_EMPLOYEE_DETAILS_GET", {}, 8000),
-        Employee.find({ deletedAt: null, status: "ACTIVE" })
+        Employee.find(empQuery)
             .select("_id employeeCode personal.fullName personal.email personal.phone")
             .lean(),
+        AttendanceLock.find({ month: { $in: months }, isLocked: true }).select("month").lean(),
+        getLockedEmployeeIdsForMonths(months),
     ]);
+    const lockedMonthSet = new Set(lockedMonthsDocs.map((d) => d.month));
+    const existingAttDocs = hrmsEmployees.length
+        ? await Attendance.find({
+            employeeId: { $in: hrmsEmployees.map((e) => e._id) },
+            date: { $gte: from, $lte: end },
+        }).select("employeeId date status remarks").lean()
+        : [];
+    const existingAttMap = new Map(existingAttDocs.map((a) => [`${String(a.employeeId)}:${a.date}`, a]));
+    const PRESERVED_STATUSES = new Set(["PAID_LEAVE", "UNPAID_LEAVE", "WFH", "HOLIDAY", "WEEKLY_OFF"]);
 
     const matchEmployee = buildEmployeeMatcher(hrmsEmployees);
-    const months = Array.from(new Set([from.slice(0, 7), end.slice(0, 7)]));
-    const lockedSet = await getLockedEmployeeIdsForMonths(months);
 
     const ops = [];
     let matchedEmployees = 0;
@@ -340,9 +356,16 @@ async function syncPagarGuruAttendance({ date, fromDate, endDate, actorUserId } 
                 if (!/^\d{4}-\d{2}-\d{2}$/.test(mapped.date))
                     continue;
                 const month = mapped.date.slice(0, 7);
-                if (lockedSet.has(`${String(emp._id)}:${month}`)) {
+                if (lockedMonthSet.has(month) || lockedSet.has(`${String(emp._id)}:${month}`)) {
                     skippedLocked++;
                     continue;
+                }
+                const prevRec = existingAttMap.get(`${String(emp._id)}:${mapped.date}`);
+                // Never overwrite approved leaves, WFH, holidays, weekly offs, or Sunday auto-fill with empty ABSENT
+                if (prevRec && mapped.status === "ABSENT" && !mapped.inTime && !mapped.outTime) {
+                    if (PRESERVED_STATUSES.has(prevRec.status) || String(prevRec.remarks || "").includes("Sunday 9:00 AM")) {
+                        continue;
+                    }
                 }
                 ops.push({
                     updateOne: {

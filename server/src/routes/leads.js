@@ -411,7 +411,7 @@ router.get("/", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req, res) => {
                     active: [{ $match: { finalStatus: { $nin: ["SELECTED", "REJECTED", "NOT_INTERESTED"] } } }, { $count: "n" }],
                     hot: [{ $match: { callStatus: "HOT" } }, { $count: "n" }],
                     scheduled: [{ $match: scheduledMatch }, { $count: "n" }],
-                    selected: [{ $match: { finalStatus: "SELECTED" } }, { $count: "n" }],
+                    selected: [{ $match: { $or: [{ finalStatus: "SELECTED" }, { pipelineStage: "SELECTED" }] } }, { $count: "n" }],
                 },
             },
         ]),
@@ -522,8 +522,18 @@ router.get("/calls-overview", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, rout
     else {
         filter.callCount = { $gt: 0 };
     }
+    if (search) {
+        const safeSearch = (0, route_utils_1.escapeRegex)(search);
+        filter.$or = [
+            { name: { $regex: safeSearch, $options: "i" } },
+            { phone: { $regex: safeSearch, $options: "i" } },
+            { email: { $regex: safeSearch, $options: "i" } },
+            { city: { $regex: safeSearch, $options: "i" } },
+            { interestedRole: { $regex: safeSearch, $options: "i" } },
+        ];
+    }
     const leads = await HiringLead_1.HiringLead.find((0, branch_1.mergeBranchFilter)(filter, branch))
-        .select("name phone email interestedRole callStatus callCount interviewDate interviewTime screeningStatus pipelineStage callLogs updatedAt")
+        .select("name phone email city interestedRole callStatus callCount interviewDate interviewTime screeningStatus pipelineStage callLogs updatedAt")
         .sort({ lastCalledAt: -1, updatedAt: -1 })
         .limit(500)
         .lean();
@@ -541,12 +551,8 @@ router.get("/calls-overview", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, rout
         const matchedLogs = date !== "ALL" && /^\d{4}-\d{2}-\d{2}$/.test(date)
             ? logs.filter((l) => l.date === date)
             : logs;
-
-        if (search) {
-            const hay = `${lead.name} ${lead.phone} ${lead.email} ${lead.city} ${lead.interestedRole}`.toLowerCase();
-            if (!hay.includes(search))
-                continue;
-        }
+        if (matchedLogs.length === 0)
+            continue;
 
         totalCalls += matchedLogs.length;
         const st = lead.callStatus || "PENDING";
@@ -564,37 +570,36 @@ router.get("/calls-overview", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, rout
             screeningLinkSent++;
         }
 
-        if (matchedLogs.length > 0) {
-            let latestLog = matchedLogs[0];
-            let latestTs = new Date(latestLog.calledAt || 0).getTime() || 0;
-            for (let i = 1; i < matchedLogs.length; i++) {
-                const candidate = matchedLogs[i];
-                const ts = new Date(candidate.calledAt || 0).getTime() || 0;
-                if (ts >= latestTs) {
-                    latestLog = candidate;
-                    latestTs = ts;
-                }
+        let latestLog = matchedLogs[0];
+        let latestTs = new Date(latestLog.calledAt || 0).getTime() || 0;
+        for (let i = 1; i < matchedLogs.length; i++) {
+            const candidate = matchedLogs[i];
+            const ts = new Date(candidate.calledAt || 0).getTime() || 0;
+            if (ts >= latestTs) {
+                latestLog = candidate;
+                latestTs = ts;
             }
-            calls.push({
-                _id: String(lead._id),
-                leadId: String(lead._id),
-                name: lead.name,
-                phone: lead.phone,
-                email: lead.email,
-                interestedRole: lead.interestedRole || "",
-                status: st,
-                currentCallStatus: st,
-                callCount: lead.callCount || logs.length,
-                interviewDate: lead.interviewDate || "",
-                interviewTime: lead.interviewTime || "",
-                screeningStatus: lead.screeningStatus || "NOT_SENT",
-                pipelineStage: lead.pipelineStage || "NONE",
-                date: latestLog.date || "",
-                calledAt: latestLog.calledAt,
-                calledByName: latestLog.calledByName || "HR",
-                note: latestLog.note || "",
-            });
         }
+        calls.push({
+            _id: String(lead._id),
+            leadId: String(lead._id),
+            name: lead.name,
+            phone: lead.phone,
+            email: lead.email,
+            city: lead.city || "",
+            interestedRole: lead.interestedRole || "",
+            status: st,
+            currentCallStatus: st,
+            callCount: lead.callCount || logs.length,
+            interviewDate: lead.interviewDate || "",
+            interviewTime: lead.interviewTime || "",
+            screeningStatus: lead.screeningStatus || "NOT_SENT",
+            pipelineStage: lead.pipelineStage || "NONE",
+            date: latestLog.date || "",
+            calledAt: latestLog.calledAt,
+            calledByName: latestLog.calledByName || "HR",
+            note: latestLog.note || "",
+        });
     }
 
     calls.sort((a, b) => new Date(b.calledAt).getTime() - new Date(a.calledAt).getTime());
@@ -641,11 +646,36 @@ router.get("/interviews", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route_ut
         ];
     }
 
-    const docs = await HiringLead_1.HiringLead.find((0, branch_1.mergeBranchFilter)(filter, (0, branch_1.getRequestBranch)(req)))
-        .select("-callLogs")
-        .sort({ updatedAt: -1 })
-        .limit(300)
-        .lean();
+    const branch = (0, branch_1.getRequestBranch)(req);
+    const funnelBaseFilter = (0, branch_1.mergeBranchFilter)({
+        deletedAt: null,
+        $or: [
+            { pipelineStage: { $ne: "NONE" } },
+            { screeningStatus: { $ne: "NOT_SENT" } },
+        ],
+    }, branch);
+    const [docs, funnelFacet] = await Promise.all([
+        HiringLead_1.HiringLead.find((0, branch_1.mergeBranchFilter)(filter, branch))
+            .select("-callLogs")
+            .sort({ updatedAt: -1 })
+            .limit(300)
+            .lean(),
+        HiringLead_1.HiringLead.aggregate([
+            { $match: funnelBaseFilter },
+            {
+                $facet: {
+                    linkSent: [{ $count: "n" }],
+                    screeningSubmitted: [{ $match: { $or: [{ introVideoKey: { $nin: ["", null] } }, { screeningStatus: { $in: ["SUBMITTED", "ACCEPTED", "REJECTED"] } }] } }, { $count: "n" }],
+                    screeningSelected: [{ $match: { "rounds.screening.status": "SELECTED" } }, { $count: "n" }],
+                    aptitudeSelected: [{ $match: { "rounds.aptitude.status": "SELECTED" } }, { $count: "n" }],
+                    hrSelected: [{ $match: { "rounds.hrRound.status": "SELECTED" } }, { $count: "n" }],
+                    managerSelected: [{ $match: { "rounds.managerRound.status": "SELECTED" } }, { $count: "n" }],
+                    finalSelected: [{ $match: { $or: [{ pipelineStage: "SELECTED" }, { "rounds.finalRound.status": "SELECTED" }] } }, { $count: "n" }],
+                    rejected: [{ $match: { pipelineStage: "REJECTED" } }, { $count: "n" }],
+                },
+            },
+        ]),
+    ]);
 
     const leads = await Promise.all(docs.map(async (lead) => {
         let introVideoUrl = "";
@@ -660,15 +690,16 @@ router.get("/interviews", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route_ut
         return { ...lead, introVideoUrl };
     }));
 
+    const ff = funnelFacet[0] || {};
     const funnel = {
-        linkSent: docs.length,
-        screeningSubmitted: docs.filter((l) => Boolean(l.introVideoKey) || ["SUBMITTED", "ACCEPTED", "REJECTED"].includes(l.screeningStatus)).length,
-        screeningSelected: docs.filter((l) => l.rounds?.screening?.status === "SELECTED").length,
-        aptitudeSelected: docs.filter((l) => l.rounds?.aptitude?.status === "SELECTED").length,
-        hrSelected: docs.filter((l) => l.rounds?.hrRound?.status === "SELECTED").length,
-        managerSelected: docs.filter((l) => l.rounds?.managerRound?.status === "SELECTED").length,
-        finalSelected: docs.filter((l) => l.pipelineStage === "SELECTED" || l.rounds?.finalRound?.status === "SELECTED").length,
-        rejected: docs.filter((l) => l.pipelineStage === "REJECTED").length,
+        linkSent: ff.linkSent?.[0]?.n ?? 0,
+        screeningSubmitted: ff.screeningSubmitted?.[0]?.n ?? 0,
+        screeningSelected: ff.screeningSelected?.[0]?.n ?? 0,
+        aptitudeSelected: ff.aptitudeSelected?.[0]?.n ?? 0,
+        hrSelected: ff.hrSelected?.[0]?.n ?? 0,
+        managerSelected: ff.managerSelected?.[0]?.n ?? 0,
+        finalSelected: ff.finalSelected?.[0]?.n ?? 0,
+        rejected: ff.rejected?.[0]?.n ?? 0,
     };
 
     res.json({ leads, funnel });
@@ -1169,6 +1200,10 @@ router.post("/aptitude/:token/submit", (0, route_utils_1.asyncHandler)(async (re
     }
     if (lead.aptitudeTest?.submittedAt) {
         res.status(400).json({ error: "You have already submitted this aptitude exam." });
+        return;
+    }
+    if (lead.pipelineStage !== "APTITUDE" || ["SELECTED", "REJECTED"].includes(lead.rounds?.aptitude?.status)) {
+        res.status(400).json({ error: "This aptitude exam stage has already been finalized." });
         return;
     }
     const qIds = lead.aptitudeTest?.questionIds || [];

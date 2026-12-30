@@ -31,8 +31,8 @@ export default function AccountsPage() {
         queryFn: () => fetch("/api/payroll", { credentials: "include" }).then((r) => r.json()),
     });
     const receivedRuns = (runsData?.runs || []).filter((r) => r.status !== "HR_DRAFT");
-    const pendingRuns = receivedRuns.filter((r) => r.status !== "FULLY_PAID" || !r.paidDetailsSentToHrAt);
-    const completedRuns = receivedRuns.filter((r) => r.status === "FULLY_PAID" && Boolean(r.paidDetailsSentToHrAt));
+    const pendingRuns = receivedRuns.filter((r) => r.status !== "FULLY_PAID" || !r.paidDetailsSentToHrAt || (r.unsentPaidCount || 0) > 0);
+    const completedRuns = receivedRuns.filter((r) => r.status === "FULLY_PAID" && Boolean(r.paidDetailsSentToHrAt) && (r.unsentPaidCount || 0) === 0);
     const visibleRuns = showHistory ? receivedRuns : pendingRuns;
     const activeRunId = visibleRuns.some((r) => r._id === selectedRunId)
         ? selectedRunId
@@ -119,7 +119,13 @@ export default function AccountsPage() {
             toast("Unable to open salary slip PDF", "error");
         }
     }
-    async function openBankProof(chequeKey) {
+    async function openBankProof(bank) {
+        const chequeUrl = bank?.chequeUrl || "";
+        const chequeKey = typeof bank === "string" ? bank : (bank?.chequeKey || "");
+        if (chequeUrl) {
+            window.open(chequeUrl, "_blank", "noopener,noreferrer");
+            return;
+        }
         if (!chequeKey)
             return;
         try {
@@ -127,7 +133,8 @@ export default function AccountsPage() {
                 credentials: "include",
             });
             if (!res.ok) {
-                toast("Bank account proof document not found", "error");
+                const err = await res.json().catch(() => ({}));
+                toast(err.error || "Bank account proof document not found", "error");
                 return;
             }
             const blob = await res.blob();
@@ -410,7 +417,7 @@ export default function AccountsPage() {
                               <Eye className="w-3 h-3"/> Reveal
                             </button>)}
                         </div>
-                        {item.bank?.chequeKey && (<button type="button" onClick={() => openBankProof(item.bank.chequeKey)} className="inline-flex items-center gap-1 text-[11px] font-semibold text-sky-600 dark:text-sky-400 hover:underline">
+                        {item.bank?.chequeKey && (<button type="button" onClick={() => openBankProof(item.bank)} className="inline-flex items-center gap-1 text-[11px] font-semibold text-sky-600 dark:text-sky-400 hover:underline">
                             <FileText className="w-3 h-3"/> View Bank Proof PDF
                           </button>)}
                       </td>

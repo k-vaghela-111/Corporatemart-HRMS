@@ -140,8 +140,9 @@ router.post("/submit", async (req, res) => {
             { "personal.phone": phoneTrim },
         ];
         if (data.referenceNo) {
+            const refNorm = String(data.referenceNo).trim().toUpperCase();
             const existing = await OnboardingSubmission_1.OnboardingSubmission.findOne({
-                referenceNo: data.referenceNo,
+                referenceNo: refNorm,
                 status: "CORRECTION_REQUESTED",
                 deletedAt: null,
             });
@@ -149,6 +150,12 @@ router.post("/submit", async (req, res) => {
                 res
                     .status(404)
                     .json({ error: "Correction submission not found or not editable." });
+                return;
+            }
+            const existingPhone = String(existing.personal?.phone || "").replace(/\D/g, "").slice(-10);
+            const submittedPhone = String(phoneTrim || "").replace(/\D/g, "").slice(-10);
+            if (!existingPhone || submittedPhone !== existingPhone) {
+                res.status(403).json({ error: "Phone number must match the original onboarding submission to save corrections." });
                 return;
             }
             const [dupEmpCorr, dupSubCorr] = await Promise.all([
@@ -538,7 +545,16 @@ router.post("/:id/review", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route_u
             details: { referenceNo: sub.referenceNo, remarks },
         });
         if (action === "REQUEST_CORRECTION") {
-            const clientUrl = (process.env.CLIENT_URL || "http://localhost:5173").replace(/\/$/, "");
+            const originHeader = String(req.headers?.origin || "").trim();
+            const hostHeader = req.get?.("host");
+            const protoHeader = String(req.headers?.["x-forwarded-proto"] || req.protocol || "https").split(",")[0].trim();
+            const clientUrl = (process.env.CLIENT_URL && process.env.CLIENT_URL.trim())
+                ? process.env.CLIENT_URL.trim().replace(/\/$/, "")
+                : (originHeader && /^https?:\/\//i.test(originHeader))
+                    ? originHeader.replace(/\/$/, "")
+                    : hostHeader
+                        ? `${protoHeader}://${hostHeader}`
+                        : "http://localhost:5173";
             await mail_1.mailService.send({
                 to: sub.personal.email,
                 subject: `Action Required: Onboarding Correction · Ref ${sub.referenceNo}`,
@@ -563,6 +579,14 @@ router.post("/:id/review", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route_u
     if (!employment || !salary) {
         res.status(400).json({
             error: "Employment details and salary breakup are required to approve",
+        });
+        return;
+    }
+    const empEmailLower = sub.personal.email.toLowerCase();
+    const existingUserConflict = await User_1.User.findOne({ email: empEmailLower, deletedAt: null }).select("_id role employeeId").lean();
+    if (existingUserConflict && ["ADMIN", "HR", "ACCOUNTS"].includes(existingUserConflict.role)) {
+        res.status(409).json({
+            error: "This email belongs to an existing Admin/HR/Accounts account. Update the candidate's email before approving.",
         });
         return;
     }
@@ -668,10 +692,10 @@ router.post("/:id/review", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route_u
 
         const passwordHash = await bcryptjs_1.default.hash(tempPassword, 8);
         const portalUserDoc = await User_1.User.findOneAndUpdate(
-            { email: sub.personal.email.toLowerCase() },
+            { email: empEmailLower },
             {
                 $set: {
-                    email: sub.personal.email.toLowerCase(),
+                    email: empEmailLower,
                     passwordHash,
                     passwordEnc: (0, crypto_2.encryptField)(tempPassword),
                     name: sub.personal.fullName,

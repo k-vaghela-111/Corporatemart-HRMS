@@ -5,6 +5,7 @@ import { BrandedLoader, Button, Card, ConfirmModal, Input, Label, Modal, Select 
 import { useToast } from "../components/providers";
 import { DEPARTMENTS, getCurrentMonth, getDaysInMonth, getTodayDate } from "../lib/utils";
 import { exportToExcel } from "../lib/export-excel";
+import { AUTH_ME_QUERY_OPTIONS } from "../lib/auth-query";
 const STATUS_OPTIONS = [
     "PRESENT",
     "WFH",
@@ -126,10 +127,7 @@ export default function AttendancePage() {
             setSyncingPg(false);
         }
     }
-    const { data: meData } = useQuery({
-        queryKey: ["auth-me"],
-        queryFn: () => fetch("/api/auth/me", { credentials: "include" }).then((r) => r.json()),
-    });
+    const { data: meData } = useQuery(AUTH_ME_QUERY_OPTIONS);
     const isAdmin = meData?.user?.role === "ADMIN";
     const isHR = meData?.user?.role === "HR";
     const today = getTodayDate();
@@ -658,7 +656,7 @@ export default function AttendancePage() {
         <div className="space-y-4">
           <Input value={unlockReason} onChange={(e) => setUnlockReason(e.target.value)} placeholder="Reason for unlocking"/>
           <div className="flex justify-end gap-2">
-            <Button variant="outline" onClick={() => setUnlockOpen(false)}>Cancel</Button>
+            <Button variant="outline" onClick={() => { setUnlockOpen(false); setUnlockTargetEmp(null); setUnlockReason(""); }}>Cancel</Button>
             <Button variant="danger" disabled={!unlockReason.trim()} onClick={() => toggleLock(false)}>Unlock</Button>
           </div>
         </div>

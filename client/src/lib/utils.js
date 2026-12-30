@@ -16,13 +16,23 @@ export function getDaysInMonth(month) {
     const [y, m] = month.split("-").map(Number);
     return new Date(y, m, 0).getDate();
 }
+function getISTDateParts() {
+    const parts = new Intl.DateTimeFormat("en-CA", {
+        timeZone: "Asia/Kolkata",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+    }).formatToParts(new Date());
+    const map = Object.fromEntries(parts.map((p) => [p.type, p.value]));
+    return { year: map.year, month: map.month, day: map.day };
+}
 export function getCurrentMonth() {
-    const now = new Date();
-    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+    const { year, month } = getISTDateParts();
+    return `${year}-${month}`;
 }
 export function getTodayDate() {
-    const now = new Date();
-    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+    const { year, month, day } = getISTDateParts();
+    return `${year}-${month}-${day}`;
 }
 export const DEPARTMENTS = [
     "HR",

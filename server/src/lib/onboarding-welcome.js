@@ -10,6 +10,7 @@ const crypto_1 = require("./crypto");
 const cache_1 = require("./cache");
 const Employee_1 = require("../models/Employee");
 const Announcement_1 = require("../models/Announcement");
+const { escHtml } = require("./email-template");
 
 let lastDispatchCheckDate = "";
 let lastDispatchCheckAt = 0;
@@ -86,21 +87,21 @@ async function processScheduledOnboardingDispatches(options = {}) {
                     subject: `Welcome to ${companyName} (${dept} Team) · Employee ID ${emp.employeeCode}`,
                     html: `
           <div style="font-family:Segoe UI,Arial,sans-serif;max-width:600px;margin:0 auto;color:#0f172a;line-height:1.6;">
-            <h2 style="color:#0284c7;margin-bottom:8px;">Welcome to ${companyName}, ${emp.personal.fullName}!</h2>
-            <p>Congratulations! Your onboarding has been approved and you are now an active member of the <strong>${dept}</strong> team.</p>
+            <h2 style="color:#0284c7;margin-bottom:8px;">Welcome to ${escHtml(companyName)}, ${escHtml(emp.personal.fullName)}!</h2>
+            <p>Congratulations! Your onboarding has been approved and you are now an active member of the <strong>${escHtml(dept)}</strong> team.</p>
             <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:16px;margin:16px 0;">
-              <p style="margin:4px 0;"><strong>Employee ID:</strong> ${emp.employeeCode}</p>
-              <p style="margin:4px 0;"><strong>Team / Department:</strong> ${dept}</p>
-              <p style="margin:4px 0;"><strong>Designation:</strong> ${desig}</p>
-              <p style="margin:4px 0;"><strong>Date of Joining:</strong> ${doj}</p>
-              <p style="margin:4px 0;"><strong>Reporting Manager:</strong> ${manager}</p>
+              <p style="margin:4px 0;"><strong>Employee ID:</strong> ${escHtml(emp.employeeCode)}</p>
+              <p style="margin:4px 0;"><strong>Team / Department:</strong> ${escHtml(dept)}</p>
+              <p style="margin:4px 0;"><strong>Designation:</strong> ${escHtml(desig)}</p>
+              <p style="margin:4px 0;"><strong>Date of Joining:</strong> ${escHtml(doj)}</p>
+              <p style="margin:4px 0;"><strong>Reporting Manager:</strong> ${escHtml(manager)}</p>
               <p style="margin:4px 0;"><strong>Work Shift:</strong> 09:30 AM – 06:30 PM (9 hrs · Grace until 09:45 AM; 3 late marks or 3 short-hour days = 1 half day)</p>
             </div>
             <div style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:10px;padding:16px;margin:16px 0;">
               <p style="margin:0 0 8px 0;font-weight:700;color:#1d4ed8;">Your Employee Self-Service Portal Login</p>
-              <p style="margin:4px 0;"><strong>Portal URL:</strong> <a href="${portalUrl}">${portalUrl}</a></p>
-              <p style="margin:4px 0;"><strong>Login Email:</strong> ${emp.personal.email.toLowerCase()}</p>
-              ${passwordText ? `<p style="margin:4px 0;"><strong>Password:</strong> <code>${passwordText}</code></p>` : ""}
+              <p style="margin:4px 0;"><strong>Portal URL:</strong> <a href="${escHtml(portalUrl)}">${escHtml(portalUrl)}</a></p>
+              <p style="margin:4px 0;"><strong>Login Email:</strong> ${escHtml(emp.personal.email.toLowerCase())}</p>
+              ${passwordText ? `<p style="margin:4px 0;"><strong>Password:</strong> <code>${escHtml(passwordText)}</code></p>` : ""}
               <p style="margin:8px 0 0 0;font-size:12px;color:#475569;">Use the portal to track your attendance, apply for advance leaves, view the holiday calendar, and download salary slips. Please change your password after signing in.</p>
             </div>
           </div>`,

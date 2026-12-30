@@ -89,10 +89,16 @@ function isSameOrigin(targetUrl, baseUrl) {
 function isLocalUiSender(event) {
   const frameUrl = event?.senderFrame?.url || "";
   if (!frameUrl.startsWith("file://")) return false;
-  const setupPath = path.join(LOCAL_UI_DIR, "setup.html").replace(/\\/g, "/").toLowerCase();
-  const offlinePath = path.join(LOCAL_UI_DIR, "offline.html").replace(/\\/g, "/").toLowerCase();
-  const normalized = decodeURIComponent(frameUrl).replace(/\\/g, "/").toLowerCase();
-  return normalized.includes(setupPath) || normalized.includes(offlinePath);
+  try {
+    const parsed = new URL(frameUrl);
+    if (parsed.protocol !== "file:") return false;
+    const reqPath = decodeURIComponent(parsed.pathname).replace(/^\/([A-Za-z]:)/, "$1").replace(/\\/g, "/").toLowerCase();
+    const setupPath = path.join(LOCAL_UI_DIR, "setup.html").replace(/\\/g, "/").toLowerCase();
+    const offlinePath = path.join(LOCAL_UI_DIR, "offline.html").replace(/\\/g, "/").toLowerCase();
+    return reqPath === setupPath || reqPath === offlinePath;
+  } catch {
+    return false;
+  }
 }
 
 function getAppIconPath() {
@@ -141,6 +147,7 @@ function navigateToApp(win, appUrl) {
   currentAppUrl = appUrl;
   buildAppMenu();
   win.loadURL(appUrl).catch((err) => {
+    if (err?.code === "ERR_ABORTED" || err?.errno === -3) return;
     loadOfflinePage(win, err?.message || "Connection failed.");
   });
 }
@@ -250,7 +257,6 @@ function createMainWindow() {
 
   win.webContents.on("will-navigate", (event, targetUrl) => {
     if (
-      targetUrl.startsWith("file://") ||
       targetUrl.startsWith("blob:") ||
       targetUrl.startsWith("data:") ||
       (currentAppUrl && isSameOrigin(targetUrl, currentAppUrl))
@@ -339,7 +345,10 @@ function buildAppMenu() {
           accelerator: "CmdOrCtrl+R",
           click: () => {
             if (!mainWindow) return;
-            if (currentAppUrl) {
+            const loadedUrl = mainWindow.webContents.getURL() || "";
+            if (currentAppUrl && isSameOrigin(loadedUrl, currentAppUrl)) {
+              mainWindow.reload();
+            } else if (currentAppUrl) {
               navigateToApp(mainWindow, currentAppUrl);
             } else {
               mainWindow.reload();
@@ -401,6 +410,8 @@ function buildAppMenu() {
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
 
+let isPromptingUpdate = false;
+
 function configureAutoUpdater() {
   autoUpdater.autoDownload = false;
   autoUpdater.autoInstallOnAppQuit = true;
@@ -412,34 +423,40 @@ function configureAutoUpdater() {
   });
 
   autoUpdater.on("update-available", async (info) => {
+    manualUpdateCheck = false;
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.setTitle(BUNDLED_CONFIG.appName);
     }
-    if (isDownloadingUpdate) return;
-    const { response } = await dialog.showMessageBox(mainWindow || undefined, {
-      type: "info",
-      title: "Update Available",
-      message: `CorporateMart HRMS v${info.version} is available!`,
-      detail: `You are currently using v${app.getVersion()}. Would you like to download and install this update now?`,
-      buttons: ["Download & Update", "Later"],
-      defaultId: 0,
-      cancelId: 1,
-    });
-    if (response === 0) {
-      isDownloadingUpdate = true;
-      autoUpdater.downloadUpdate().catch((err) => {
-        isDownloadingUpdate = false;
-        if (mainWindow && !mainWindow.isDestroyed()) {
-          mainWindow.setProgressBar(-1);
-          mainWindow.setTitle(BUNDLED_CONFIG.appName);
-        }
-        dialog.showMessageBox(mainWindow || undefined, {
-          type: "error",
-          title: "Update Download Failed",
-          message: "Could not download the update.",
-          detail: err?.message || String(err),
-        });
+    if (isDownloadingUpdate || isPromptingUpdate) return;
+    isPromptingUpdate = true;
+    try {
+      const { response } = await dialog.showMessageBox(mainWindow || undefined, {
+        type: "info",
+        title: "Update Available",
+        message: `CorporateMart HRMS v${info.version} is available!`,
+        detail: `You are currently using v${app.getVersion()}. Would you like to download and install this update now?`,
+        buttons: ["Download & Update", "Later"],
+        defaultId: 0,
+        cancelId: 1,
       });
+      if (response === 0) {
+        isDownloadingUpdate = true;
+        autoUpdater.downloadUpdate().catch((err) => {
+          isDownloadingUpdate = false;
+          if (mainWindow && !mainWindow.isDestroyed()) {
+            mainWindow.setProgressBar(-1);
+            mainWindow.setTitle(BUNDLED_CONFIG.appName);
+          }
+          dialog.showMessageBox(mainWindow || undefined, {
+            type: "error",
+            title: "Update Download Failed",
+            message: "Could not download the update.",
+            detail: err?.message || String(err),
+          });
+        });
+      }
+    } finally {
+      isPromptingUpdate = false;
     }
   });
 

@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Lock, Mail, ArrowRight } from "lucide-react";
 import { Button, Card, Input, Label, Modal, PasswordInput } from "../components/ui/primitives";
 import { useToast } from "../components/providers";
+import { fetchAuthMe } from "../lib/auth-query";
 export default function LoginPage() {
     const navigate = useNavigate();
     const qc = useQueryClient();
@@ -32,18 +33,7 @@ export default function LoginPage() {
     const [forgotEmail, setForgotEmail] = useState("");
     const { data: meData } = useQuery({
         queryKey: ["auth-me"],
-        queryFn: async () => {
-            const r = await fetch("/api/auth/me", { credentials: "include" });
-            if (r.status === 401) {
-                const ref = await fetch("/api/auth/refresh", { method: "POST", credentials: "include" });
-                if (!ref.ok)
-                    return null;
-                return ref.json();
-            }
-            if (!r.ok)
-                return null;
-            return r.json();
-        },
+        queryFn: fetchAuthMe,
         retry: false,
     });
     useEffect(() => {
@@ -122,14 +112,23 @@ export default function LoginPage() {
     }
     async function handleForgot(e) {
         e.preventDefault();
-        const res = await fetch("/api/auth/forgot-password", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ email: forgotEmail }),
-        });
-        const data = await res.json();
-        toast(data.message || "Reset link sent", "success");
-        setForgotOpen(false);
+        try {
+            const res = await fetch("/api/auth/forgot-password", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ email: forgotEmail }),
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) {
+                toast(data.error || "Failed to send reset link", "error");
+                return;
+            }
+            toast(data.message || "Reset link sent", "success");
+            setForgotOpen(false);
+        }
+        catch {
+            toast("Network error. Please try again.", "error");
+        }
     }
     return (<div className="relative min-h-screen flex items-center justify-center overflow-hidden bg-[#F8FAFC] dark:bg-[#0B1120] p-4">
       <div className="pointer-events-none absolute -top-40 left-1/2 -translate-x-1/2 h-96 w-[44rem] rounded-full bg-sky-400/15 blur-3xl dark:bg-sky-500/10"/>

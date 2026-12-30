@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Providers } from "./components/providers";
 import { DashboardShell } from "./components/dashboard-shell";
 import { BrandedLoader } from "./components/ui/primitives";
+import { AUTH_ME_QUERY_OPTIONS } from "./lib/auth-query";
 
 const LoginPage = lazy(() => import("./pages/LoginPage"));
 const ResetPasswordPage = lazy(() => import("./pages/ResetPasswordPage"));
@@ -42,28 +43,7 @@ function defaultHomeForRole(role) {
 }
 
 function useAuthMe() {
-    return useQuery({
-        queryKey: ["auth-me"],
-        queryFn: async () => {
-            const r = await fetch("/api/auth/me", { credentials: "include" });
-            if (r.status === 401) {
-                const ref = await fetch("/api/auth/refresh", { method: "POST", credentials: "include" });
-                if (ref.status === 401 || ref.status === 403)
-                    return null;
-                if (!ref.ok)
-                    throw new Error(`Auth refresh failed (HTTP ${ref.status})`);
-                return ref.json();
-            }
-            if (r.status === 403)
-                return null;
-            if (!r.ok)
-                throw new Error(`Session check failed (HTTP ${r.status})`);
-            return r.json();
-        },
-        retry: 2,
-        retryDelay: 800,
-        staleTime: 60_000,
-    });
+    return useQuery(AUTH_ME_QUERY_OPTIONS);
 }
 
 function ProtectedRoute({ allowedRoles, children }) {

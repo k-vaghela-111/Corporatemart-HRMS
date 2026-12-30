@@ -26,6 +26,7 @@ import {
 } from "../components/ui/primitives";
 import { FileUpload } from "../components/ui/file-upload";
 import { useToast } from "../components/providers";
+import { AUTH_ME_QUERY_OPTIONS } from "../lib/auth-query";
 import { exportToExcel } from "../lib/export-excel";
 
 const CATEGORIES = [
@@ -93,10 +94,7 @@ export default function TicketsPage() {
     const qc = useQueryClient();
     const { toast } = useToast();
 
-    const { data: meData } = useQuery({
-        queryKey: ["auth-me"],
-        queryFn: () => fetch("/api/auth/me", { credentials: "include" }).then((r) => r.json()),
-    });
+    const { data: meData } = useQuery(AUTH_ME_QUERY_OPTIONS);
     const isAdmin = meData?.user?.role === "ADMIN";
 
     const [search, setSearch] = useState("");

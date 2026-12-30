@@ -5,6 +5,7 @@ import { BrandedLoader, Button, Card, Input, Label, Modal, Select, StatusBadge, 
 import { useToast } from "../components/providers";
 import { getTodayDate } from "../lib/utils";
 import { exportToExcel } from "../lib/export-excel";
+import { AUTH_ME_QUERY_OPTIONS } from "../lib/auth-query";
 
 function toLocalDateStr(iso) {
     if (!iso)
@@ -40,7 +41,7 @@ export default function InterviewsPage() {
 
     const [stageFilter, setStageFilter] = useState("ALL");
     const [funnelFilter, setFunnelFilter] = useState("ALL");
-    const [dayFilter, setDayFilter] = useState(getTodayDate());
+    const [dayFilter, setDayFilter] = useState("");
     const [search, setSearch] = useState("");
     const deferredSearch = useDeferredValue(search);
 
@@ -93,10 +94,7 @@ export default function InterviewsPage() {
         }
     }
 
-    const { data: meData } = useQuery({
-        queryKey: ["auth-me"],
-        queryFn: () => fetch("/api/auth/me", { credentials: "include" }).then((r) => r.json()),
-    });
+    const { data: meData } = useQuery(AUTH_ME_QUERY_OPTIONS);
     const isAdmin = meData?.user?.role === "ADMIN";
 
     const { data, isLoading } = useQuery({
@@ -161,6 +159,8 @@ export default function InterviewsPage() {
             qc.invalidateQueries({ queryKey: ["interviews-pipeline"] });
             qc.invalidateQueries({ queryKey: ["hiring-leads"] });
             qc.invalidateQueries({ queryKey: ["admin-calls"] });
+            qc.invalidateQueries({ queryKey: ["dashboard"] });
+            qc.invalidateQueries({ queryKey: ["dashboard-drilldown"] });
         }
         finally {
             setSaving(false);
@@ -202,6 +202,8 @@ export default function InterviewsPage() {
             setJoiningLead(null);
             qc.invalidateQueries({ queryKey: ["interviews-pipeline"] });
             qc.invalidateQueries({ queryKey: ["hiring-leads"] });
+            qc.invalidateQueries({ queryKey: ["dashboard"] });
+            qc.invalidateQueries({ queryKey: ["dashboard-drilldown"] });
         }
         finally {
             setSendingOffer(false);
@@ -331,8 +333,8 @@ export default function InterviewsPage() {
               {Object.entries(STAGE_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
             </Select>
             <Input type="date" value={dayFilter} onChange={(e) => setDayFilter(e.target.value)} className="lg:w-44 shrink-0"/>
-            {(search.trim() || stageFilter !== "ALL" || funnelFilter !== "ALL" || dayFilter !== getTodayDate()) && (
-              <Button type="button" size="sm" variant="outline" onClick={() => { setSearch(""); setStageFilter("ALL"); setFunnelFilter("ALL"); setDayFilter(getTodayDate()); }}>
+            {(search.trim() || stageFilter !== "ALL" || funnelFilter !== "ALL" || dayFilter) && (
+              <Button type="button" size="sm" variant="outline" onClick={() => { setSearch(""); setStageFilter("ALL"); setFunnelFilter("ALL"); setDayFilter(""); }}>
                 <RotateCcw className="w-3.5 h-3.5"/> Reset
               </Button>
             )}

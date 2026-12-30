@@ -87,11 +87,14 @@ function calculateEmployeePayroll(input) {
         const existing = attMap.get(dateStr);
         if (existing) {
             overtimeHours += existing.overtimeHours;
-            if (existing.status === "PRESENT" || existing.status === "WFH") {
-                if (existing.lateMark)
-                    lateMarks++;
-                if (existing.earlyGoing)
-                    earlyGoingDays++;
+            // Only count deductions/penalties for days up to asOfDate when running mid-month
+            if (dateStr <= asOfDate) {
+                if (existing.status === "PRESENT" || existing.status === "WFH") {
+                    if (existing.lateMark)
+                        lateMarks++;
+                    if (existing.earlyGoing)
+                        earlyGoingDays++;
+                }
             }
             switch (existing.status) {
                 case "PRESENT":
@@ -101,16 +104,19 @@ function calculateEmployeePayroll(input) {
                     wfhDays++;
                     break;
                 case "HALF_DAY":
-                    halfDays++;
+                    if (dateStr <= asOfDate)
+                        halfDays++;
                     break;
                 case "PAID_LEAVE":
                     paidLeaveDays++;
                     break;
                 case "UNPAID_LEAVE":
-                    unpaidLeaveDays++;
+                    if (dateStr <= asOfDate)
+                        unpaidLeaveDays++;
                     break;
                 case "ABSENT":
-                    absentDays++;
+                    if (dateStr <= asOfDate)
+                        absentDays++;
                     break;
                 case "WEEKLY_OFF":
                     weeklyOffDays++;
@@ -142,12 +148,9 @@ function calculateEmployeePayroll(input) {
     const preJoiningAbsentDays = isOutOfEmploymentWindow
         ? 0
         : Math.min(29, Math.max(0, joinDay - 1));
-    const postExitDays = !isOutOfEmploymentWindow && input.lastWorkingDay && input.lastWorkingDay < monthEnd
-        ? Math.max(0, (totalDaysInMonth < 30 ? totalDaysInMonth : 30) - Number(input.lastWorkingDay.slice(8, 10)))
-        : 0;
     // Payable days formula:
     // In 30-day calendar mode: salary is already divided into 30 days (4 Sundays included as paid).
-    // Deduct pre-joining days (e.g. 1-14 if joined on 15th), post-exit days, Absent, Unpaid Leave, Half Day (0.5),
+    // Deduct pre-joining days, post-exit days (relative to monthElapsedCap!), Absent, Unpaid Leave, Half Day (0.5),
     // and 3-strike late/short-hour penalties (0.5 day each).
     // Up to asOfDate if running mid-month; full 30 days once month has ended.
     let cappedPayableDays;
@@ -164,6 +167,15 @@ function calculateEmployeePayroll(input) {
         const monthElapsedCap = asOfDate >= monthEnd
             ? 30
             : Math.min(30, Number(asOfDate.slice(8, 10)));
+        const exitDayNum = !isOutOfEmploymentWindow && input.lastWorkingDay && input.lastWorkingDay < monthEnd
+            ? Number(input.lastWorkingDay.slice(8, 10))
+            : null;
+        const postExitCap = totalDaysInMonth < 30 && asOfDate >= monthEnd
+            ? totalDaysInMonth
+            : monthElapsedCap;
+        const postExitDays = exitDayNum !== null
+            ? Math.max(0, postExitCap - exitDayNum)
+            : 0;
         const deductedDays = preJoiningAbsentDays +
             postExitDays +
             absentDays +
@@ -171,8 +183,19 @@ function calculateEmployeePayroll(input) {
             halfDays * 0.5 +
             ruleDeductionDays;
         const workedOrPaidCount = presentDays + wfhDays + paidLeaveDays + halfDays;
-        const allMonthUnpaid = workedOrPaidCount === 0 && (absentDays + unpaidLeaveDays + preJoiningAbsentDays + postExitDays) >= totalDaysInMonth;
-        rawPayableDays = allMonthUnpaid ? 0 : Math.max(0, monthElapsedCap - deductedDays);
+        const unpaidFullDays = absentDays + unpaidLeaveDays + preJoiningAbsentDays + postExitDays;
+        const allMonthUnpaid = workedOrPaidCount === 0 && unpaidFullDays >= totalDaysInMonth;
+        // For short months (e.g. Feb with 28/29 days), do not award phantom days when all remaining days are absent/unpaid
+        const shortMonthAllOthersUnpaid = totalDaysInMonth < 30 && asOfDate >= monthEnd && (workedOrPaidCount + weeklyOffDays + holidayDays + unpaidFullDays) >= totalDaysInMonth && unpaidFullDays > 0 && (weeklyOffDays + holidayDays === 0);
+        if (allMonthUnpaid) {
+            rawPayableDays = 0;
+        }
+        else if (shortMonthAllOthersUnpaid) {
+            rawPayableDays = Math.max(0, presentDays + wfhDays + paidLeaveDays + halfDays * 0.5 - ruleDeductionDays);
+        }
+        else {
+            rawPayableDays = Math.max(0, monthElapsedCap - deductedDays);
+        }
         cappedPayableDays = Math.min(30, rawPayableDays);
         absentDays += preJoiningAbsentDays;
     }

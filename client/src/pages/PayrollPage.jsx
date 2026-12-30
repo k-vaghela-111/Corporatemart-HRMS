@@ -154,25 +154,34 @@ export default function PayrollPage() {
             let totalSentNow = 0;
             let totalFailedNow = 0;
             let lastErrors = [];
+            const attemptedIds = new Set();
             while (hasMore && loops < 30) {
                 loops++;
                 const res = await fetch("/api/slips/send-batch", {
                     method: "POST",
                     credentials: "include",
                     headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ runId: run._id, retryFailed }),
+                    body: JSON.stringify({
+                        runId: run._id,
+                        retryFailed,
+                        excludeIds: Array.from(attemptedIds),
+                    }),
                 });
                 const d = await res.json().catch(() => ({}));
                 if (!res.ok) {
                     toast(d.error || `Batch send failed (HTTP ${res.status})`, "error");
                     break;
                 }
+                if (Array.isArray(d.attemptedIds)) {
+                    for (const aid of d.attemptedIds)
+                        attemptedIds.add(String(aid));
+                }
                 totalSentNow += d.sentNow || 0;
                 totalFailedNow += d.failedNow || 0;
                 if (Array.isArray(d.batchJob?.errors) && d.batchJob.errors.length > 0) {
                     lastErrors = d.batchJob.errors;
                 }
-                hasMore = Boolean(d.hasMore);
+                hasMore = Boolean(d.hasMore) && (Array.isArray(d.attemptedIds) ? d.attemptedIds.length > 0 : false);
                 qc.invalidateQueries({ queryKey: ["payroll-run", run._id] });
             }
             qc.invalidateQueries({ queryKey: ["payroll-runs"] });

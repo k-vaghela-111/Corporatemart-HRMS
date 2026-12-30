@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CalendarDays, FileSpreadsheet, Plus, Trash2 } from "lucide-react";
 import { BrandedLoader, Button, Card, ConfirmModal, Input, Label, Select } from "../components/ui/primitives";
 import { useToast } from "../components/providers";
+import { AUTH_ME_QUERY_OPTIONS } from "../lib/auth-query";
 import { getTodayDate } from "../lib/utils";
 import { exportToExcel } from "../lib/export-excel";
 
@@ -18,10 +19,7 @@ export default function HolidaysPage() {
     const [adding, setAdding] = useState(false);
     const [deleting, setDeleting] = useState(false);
 
-    const { data: meData } = useQuery({
-        queryKey: ["auth-me"],
-        queryFn: () => fetch("/api/auth/me", { credentials: "include" }).then((r) => r.json()),
-    });
+    const { data: meData } = useQuery(AUTH_ME_QUERY_OPTIONS);
     const isAdmin = meData?.user?.role === "ADMIN";
     const { data, isLoading } = useQuery({
         queryKey: ["holidays", holYear],

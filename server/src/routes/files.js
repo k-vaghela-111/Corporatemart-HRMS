@@ -110,8 +110,11 @@ router.get("/*", async (req, res) => {
         const key = decodeURIComponent(req.path.replace(/^\/+/, ""));
         const exp = String(req.query.exp || "");
         const sig = String(req.query.sig || "");
-        const user = (0, auth_1.getOptionalUser)(req);
+        let user = (0, auth_1.getOptionalUser)(req);
         const hasValidSig = exp && sig && (0, storage_1.verifyLocalToken)(key, exp, sig);
+        if (!user && !hasValidSig) {
+            user = await (0, auth_1.resolveUserFromRefreshCookie)(req, res);
+        }
         if (!user && !hasValidSig) {
             res.status(401).json({ error: "Unauthorized" });
             return;
