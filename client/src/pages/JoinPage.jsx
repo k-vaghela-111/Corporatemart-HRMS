@@ -212,10 +212,9 @@ export default function JoinPage() {
                 return "Aadhaar number must be exactly 12 digits.";
             if (!form.identity.aadhaarFrontKey)
                 return "Please upload your Aadhaar document.";
-            if (!/^[A-Z]{5}[0-9]{4}[A-Z]{1}$/.test(form.identity.panNumber.toUpperCase()))
+            const panClean = (form.identity.panNumber || "").trim().toUpperCase();
+            if (panClean && !/^[A-Z]{5}[0-9]{4}[A-Z]{1}$/.test(panClean))
                 return "PAN must match format ABCDE1234F.";
-            if (!form.identity.panDocKey)
-                return "Please upload PAN document.";
         }
         if (currentStep === 4) {
             if (!form.bank.holderName.trim() || form.bank.holderName.trim().length < 2)
@@ -294,7 +293,11 @@ export default function JoinPage() {
                     personal: form.personal,
                     family: form.family,
                     education: form.education,
-                    identity: { ...form.identity, panNumber: form.identity.panNumber.toUpperCase() },
+                    identity: {
+                        ...form.identity,
+                        panNumber: (form.identity.panNumber || "").trim().toUpperCase(),
+                        panDocKey: form.identity.panDocKey || "",
+                    },
                     bank: { ...form.bank, ifsc: form.bank.ifsc.toUpperCase() },
                     previousEmployment: form.previousEmployment,
                     health: form.health,
@@ -706,7 +709,7 @@ export default function JoinPage() {
                 }))}/>
                       </div>
                       <div>
-                        <Label required>PAN Number</Label>
+                        <Label>PAN Number (Optional)</Label>
                         <Input value={form.identity.panNumber} maxLength={10} onChange={(e) => setForm((p) => ({
                     ...p,
                     identity: {
@@ -720,7 +723,7 @@ export default function JoinPage() {
                     ...p,
                     identity: { ...p.identity, aadhaarFrontKey: k },
                 }))}/>
-                    <FileUpload label="PAN Document" required value={form.identity.panDocKey} onChange={(k) => setForm((p) => ({
+                    <FileUpload label="PAN Document (Optional)" value={form.identity.panDocKey} onChange={(k) => setForm((p) => ({
                     ...p,
                     identity: { ...p.identity, panDocKey: k },
                 }))}/>

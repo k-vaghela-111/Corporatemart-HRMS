@@ -12,7 +12,7 @@ const {
 const { encryptField, decryptField, hashField, maskAadhaar, maskPan } = require("../lib/crypto.js");
 const { validateFileMagicBytes, validateFileMeta, storageService } = require("../lib/storage.js");
 const { signAuthToken, verifyAuthToken } = require("../lib/auth.js");
-const { approveOnboardingSchema, loginSchema } = require("../lib/validators.js");
+const { approveOnboardingSchema, onboardingSubmitSchema, loginSchema } = require("../lib/validators.js");
 const { addDaysToDateStr } = require("../lib/onboarding-welcome.js");
 const { getDepartmentBank, pickRandom10QuestionIds, getPublicQuestionsByIds, gradeAptitudeAnswers } = require("../lib/aptitude-bank.js");
 const { mapPagarGuruLog } = require("../lib/pagarguru.js");
@@ -170,6 +170,85 @@ describe("Security helpers & input sanitization", () => {
         expect(loginSchema.safeParse({ email: "bad", password: "123" }).success).toBe(false);
         expect(approveOnboardingSchema.safeParse({ action: "APPROVE" }).success).toBe(true);
         expect(approveOnboardingSchema.safeParse({ action: "INVALID" }).success).toBe(false);
+    });
+
+    it("allows onboarding submission without PAN while still validating PAN format when provided", () => {
+        const baseSubmission = {
+            personal: {
+                fullName: "Test Candidate",
+                dob: "1995-05-10",
+                gender: "Male",
+                phone: "9876543210",
+                email: "candidate@example.com",
+                emergencyContactName: "Parent Name",
+                emergencyContactRelation: "Father",
+                emergencyContactPhone: "9876543211",
+                currentAddress: "123 Main Street, Ahmedabad",
+                permanentAddress: "123 Main Street, Ahmedabad",
+            },
+            family: {
+                fatherName: "Parent Name",
+                fatherPhone: "9876543211",
+                motherName: "Mother Name",
+            },
+            education: {
+                highestQualification: "B.Tech",
+                institution: "Test University",
+            },
+            identity: {
+                aadhaarNumber: "123456789012",
+                aadhaarFrontKey: "onboarding/aadhaar.pdf",
+                panNumber: "",
+                panDocKey: "",
+            },
+            bank: {
+                holderName: "Test Candidate",
+                bankName: "HDFC Bank",
+                accountNumber: "123456789012",
+                confirmAccountNumber: "123456789012",
+                ifsc: "HDFC0001234",
+                branch: "Navrangpura",
+                chequeKey: "onboarding/bank.pdf",
+            },
+            previousEmployment: {},
+            health: { status: "FIT" },
+            declarationAccepted: true,
+        };
+        const emptyPan = onboardingSubmitSchema.safeParse(baseSubmission);
+        expect(emptyPan.success).toBe(true);
+        expect(emptyPan.data.identity.panNumber).toBe("");
+        expect(emptyPan.data.identity.panDocKey).toBe("");
+
+        const omittedPan = onboardingSubmitSchema.safeParse({
+            ...baseSubmission,
+            identity: {
+                aadhaarNumber: "123456789012",
+                aadhaarFrontKey: "onboarding/aadhaar.pdf",
+            },
+        });
+        expect(omittedPan.success).toBe(true);
+        expect(omittedPan.data.identity.panNumber).toBe("");
+        expect(omittedPan.data.identity.panDocKey).toBe("");
+
+        const validPan = onboardingSubmitSchema.safeParse({
+            ...baseSubmission,
+            identity: {
+                ...baseSubmission.identity,
+                panNumber: " abcde1234f ",
+                panDocKey: "onboarding/pan.pdf",
+            },
+        });
+        expect(validPan.success).toBe(true);
+        expect(validPan.data.identity.panNumber).toBe("ABCDE1234F");
+
+        const invalidPan = onboardingSubmitSchema.safeParse({
+            ...baseSubmission,
+            identity: {
+                ...baseSubmission.identity,
+                panNumber: "INVALID123",
+            },
+        });
+        expect(invalidPan.success).toBe(false);
     });
 
     it("computes 5-day onboarding welcome schedule accurately across month boundaries", () => {

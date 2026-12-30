@@ -13,6 +13,7 @@ const CALL_STATUS_OPTIONS = [
     { value: "NOT_INTERESTED", label: "Not Interested" },
     { value: "NOT_PICKUP", label: "Not Pick Up" },
     { value: "INTERVIEW_SCHEDULED", label: "Interview Scheduled" },
+    { value: "COMPANY_DETAILS_SHARED", label: "Company Details Shared" },
     { value: "HOT", label: "Hot" },
     { value: "WARM", label: "Warm" },
     { value: "LOST", label: "Lost" },
@@ -35,6 +36,7 @@ const CALL_BADGE_CLS = {
     INTERESTED: "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300",
     NOT_INTERESTED: "bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300",
     INTERVIEW_SCHEDULED: "bg-sky-100 text-sky-800 dark:bg-sky-950/60 dark:text-sky-300",
+    COMPANY_DETAILS_SHARED: "bg-teal-100 text-teal-800 dark:bg-teal-950/60 dark:text-teal-300",
     HOT: "bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300",
     WARM: "bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300",
     LOST: "bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-300",
@@ -560,7 +562,7 @@ export default function LeadsPage() {
                 <option value="MASTER_DATA">master_data</option>
                 <option value="SELECTED_CANDIDATE">selected_candidate</option>
               </Select>
-              <Select value={callFilter} onChange={(e) => { setCallFilter(e.target.value); setPage(1); }} className="xl:w-40">
+              <Select value={callFilter} onChange={(e) => { setCallFilter(e.target.value); setPage(1); }} className="xl:w-48">
                 <option value="ALL">All Call Status</option>
                 {CALL_STATUS_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
               </Select>
@@ -798,7 +800,7 @@ export default function LeadsPage() {
                         <Select
                           value={lead.callStatus || "PENDING"}
                           onChange={(e) => patchLead(lead._id, { callStatus: e.target.value }, "Call status updated")}
-                          className={`w-36 h-8 py-1 text-xs font-semibold ${CALL_BADGE_CLS[lead.callStatus || "PENDING"] || ""}`}
+                          className={`w-44 h-8 py-1 text-xs font-semibold ${CALL_BADGE_CLS[lead.callStatus || "PENDING"] || ""}`}
                         >
                           {CALL_STATUS_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
                         </Select>

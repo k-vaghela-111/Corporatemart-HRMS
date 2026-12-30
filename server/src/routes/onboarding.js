@@ -127,10 +127,18 @@ router.post("/submit", async (req, res) => {
             }
         }
         const aadhaarHash = (0, crypto_2.hashField)(data.identity.aadhaarNumber);
-        const panHash = (0, crypto_2.hashField)(data.identity.panNumber);
+        const panNumber = (data.identity.panNumber || "").trim().toUpperCase();
+        const panHash = panNumber ? (0, crypto_2.hashField)(panNumber) : "";
+        const panDocKey = data.identity.panDocKey || "";
         const accountHash = (0, crypto_2.hashField)(data.bank.accountNumber);
         const emailLower = data.personal.email.toLowerCase().trim();
         const phoneTrim = data.personal.phone.trim();
+        const dupOr = [
+            { "identity.aadhaarHash": aadhaarHash },
+            ...(panHash ? [{ "identity.panHash": panHash }] : []),
+            { "personal.email": emailLower },
+            { "personal.phone": phoneTrim },
+        ];
         if (data.referenceNo) {
             const existing = await OnboardingSubmission_1.OnboardingSubmission.findOne({
                 referenceNo: data.referenceNo,
@@ -146,23 +154,13 @@ router.post("/submit", async (req, res) => {
             const [dupEmpCorr, dupSubCorr] = await Promise.all([
                 Employee_1.Employee.findOne({
                     deletedAt: null,
-                    $or: [
-                        { "identity.aadhaarHash": aadhaarHash },
-                        { "identity.panHash": panHash },
-                        { "personal.email": emailLower },
-                        { "personal.phone": phoneTrim },
-                    ],
+                    $or: dupOr,
                 }).select("_id").lean(),
                 OnboardingSubmission_1.OnboardingSubmission.findOne({
                     _id: { $ne: existing._id },
                     deletedAt: null,
                     status: { $nin: ["REJECTED"] },
-                    $or: [
-                        { "identity.aadhaarHash": aadhaarHash },
-                        { "identity.panHash": panHash },
-                        { "personal.email": emailLower },
-                        { "personal.phone": phoneTrim },
-                    ],
+                    $or: dupOr,
                 }).select("referenceNo").lean(),
             ]);
             if (dupEmpCorr) {
@@ -187,10 +185,10 @@ router.post("/submit", async (req, res) => {
                 aadhaarMasked: (0, crypto_2.maskAadhaar)(data.identity.aadhaarNumber),
                 aadhaarFrontKey: data.identity.aadhaarFrontKey,
                 aadhaarBackKey: data.identity.aadhaarBackKey || "",
-                panEnc: (0, crypto_2.encryptField)(data.identity.panNumber.toUpperCase()),
+                panEnc: panNumber ? (0, crypto_2.encryptField)(panNumber) : "",
                 panHash,
-                panMasked: (0, crypto_2.maskPan)(data.identity.panNumber),
-                panDocKey: data.identity.panDocKey,
+                panMasked: panNumber ? (0, crypto_2.maskPan)(panNumber) : "",
+                panDocKey,
             };
             existing.bank = {
                 holderName: data.bank.holderName,
@@ -252,12 +250,7 @@ router.post("/submit", async (req, res) => {
         }
         const dupEmp = await Employee_1.Employee.findOne({
             deletedAt: null,
-            $or: [
-                { "identity.aadhaarHash": aadhaarHash },
-                { "identity.panHash": panHash },
-                { "personal.email": emailLower },
-                { "personal.phone": phoneTrim },
-            ],
+            $or: dupOr,
         }).lean();
         if (dupEmp) {
             res.status(409).json({
@@ -268,12 +261,7 @@ router.post("/submit", async (req, res) => {
         const dupSub = await OnboardingSubmission_1.OnboardingSubmission.findOne({
             deletedAt: null,
             status: { $nin: ["REJECTED"] },
-            $or: [
-                { "identity.aadhaarHash": aadhaarHash },
-                { "identity.panHash": panHash },
-                { "personal.email": emailLower },
-                { "personal.phone": phoneTrim },
-            ],
+            $or: dupOr,
         }).lean();
         if (dupSub) {
             res.status(409).json({
@@ -299,10 +287,10 @@ router.post("/submit", async (req, res) => {
                 aadhaarMasked: (0, crypto_2.maskAadhaar)(data.identity.aadhaarNumber),
                 aadhaarFrontKey: data.identity.aadhaarFrontKey,
                 aadhaarBackKey: data.identity.aadhaarBackKey || "",
-                panEnc: (0, crypto_2.encryptField)(data.identity.panNumber.toUpperCase()),
+                panEnc: panNumber ? (0, crypto_2.encryptField)(panNumber) : "",
                 panHash,
-                panMasked: (0, crypto_2.maskPan)(data.identity.panNumber),
-                panDocKey: data.identity.panDocKey,
+                panMasked: panNumber ? (0, crypto_2.maskPan)(panNumber) : "",
+                panDocKey,
             },
             bank: {
                 holderName: data.bank.holderName,
@@ -406,8 +394,8 @@ router.post("/lookup", async (req, res) => {
                 aadhaarNumber: (0, crypto_2.decryptField)(sub.identity.aadhaarEnc),
                 aadhaarFrontKey: sub.identity.aadhaarFrontKey,
                 aadhaarBackKey: sub.identity.aadhaarBackKey,
-                panNumber: (0, crypto_2.decryptField)(sub.identity.panEnc),
-                panDocKey: sub.identity.panDocKey,
+                panNumber: sub.identity.panEnc ? (0, crypto_2.decryptField)(sub.identity.panEnc) : "",
+                panDocKey: sub.identity.panDocKey || "",
             },
             bank: {
                 holderName: sub.bank.holderName,
@@ -606,10 +594,10 @@ router.post("/:id/review", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route_u
                         aadhaarMasked: sub.identity.aadhaarMasked,
                         aadhaarFrontKey: sub.identity.aadhaarFrontKey,
                         aadhaarBackKey: sub.identity.aadhaarBackKey,
-                        panEnc: sub.identity.panEnc,
-                        panHash: sub.identity.panHash,
-                        panMasked: sub.identity.panMasked,
-                        panDocKey: sub.identity.panDocKey,
+                        panEnc: sub.identity.panEnc || "",
+                        panHash: sub.identity.panHash || "",
+                        panMasked: sub.identity.panMasked || "",
+                        panDocKey: sub.identity.panDocKey || "",
                     },
                     bank: {
                         holderName: sub.bank.holderName,
@@ -774,7 +762,7 @@ router.post("/:id/reveal", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route_u
     if (parsed.data.field === "aadhaar")
         value = (0, crypto_2.decryptField)(sub.identity.aadhaarEnc);
     if (parsed.data.field === "pan")
-        value = (0, crypto_2.decryptField)(sub.identity.panEnc);
+        value = sub.identity.panEnc ? (0, crypto_2.decryptField)(sub.identity.panEnc) : "";
     if (parsed.data.field === "account")
         value = (0, crypto_2.decryptField)(sub.bank.accountEnc);
     await (0, audit_1.recordAuditLog)({

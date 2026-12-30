@@ -312,10 +312,10 @@ export default function OnboardingDetailPage() {
                 <div>
                   <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">PAN Number</p>
                   <p className="font-mono font-semibold mt-0.5">
-                    {revealed.pan || sub.identity.panMasked}
+                    {revealed.pan || sub.identity.panMasked || "—"}
                   </p>
                 </div>
-                {!revealed.pan && (<button onClick={() => revealField("pan")} className="text-xs font-semibold text-sky-600 hover:underline flex items-center gap-1 shrink-0">
+                {!revealed.pan && sub.identity.panMasked && (<button onClick={() => revealField("pan")} className="text-xs font-semibold text-sky-600 hover:underline flex items-center gap-1 shrink-0">
                     <Eye className="w-3.5 h-3.5"/> Reveal
                   </button>)}
               </div>

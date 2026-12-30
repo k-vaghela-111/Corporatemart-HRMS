@@ -454,6 +454,7 @@ router.get("/dashboard", auth_1.requireAuth, (0, route_utils_1.asyncHandler)(asy
             notInterested: callByStatus.NOT_INTERESTED || 0,
             lost: callByStatus.LOST || 0,
             interviewScheduled: callByStatus.INTERVIEW_SCHEDULED || 0,
+            companyDetailsShared: callByStatus.COMPANY_DETAILS_SHARED || 0,
             recentCalls,
         },
         charts: {
@@ -508,6 +509,7 @@ router.get("/dashboard/drilldown", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0,
         not_pickup: { title: "Not Pick Up", filter: (0, branch_1.mergeBranchFilter)({ ...leadBase, callStatus: "NOT_PICKUP" }, branch) },
         not_interested_lost: { title: "Not Interested / Lost", filter: (0, branch_1.mergeBranchFilter)({ ...leadBase, callStatus: { $in: ["NOT_INTERESTED", "LOST"] } }, branch) },
         interview_scheduled: { title: "Interview / Exam Stage", filter: (0, branch_1.mergeBranchFilter)({ ...leadBase, pipelineStage: { $in: ["INTERVIEW_SCHEDULED", "INTRO_SENT", "EXAM_SENT"] } }, branch) },
+        company_details_shared: { title: "Company Details Shared", filter: (0, branch_1.mergeBranchFilter)({ ...leadBase, callStatus: "COMPANY_DETAILS_SHARED" }, branch) },
         final_selected: {
             title: "Final Selected Candidates",
             filter: (0, branch_1.mergeBranchFilter)(isAllMonths

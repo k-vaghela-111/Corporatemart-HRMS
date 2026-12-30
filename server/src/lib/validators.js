@@ -43,9 +43,12 @@ exports.onboardingSubmitSchema = zod_1.z.object({
         aadhaarBackKey: zod_1.z.string().optional(),
         panNumber: zod_1.z
             .string()
+            .trim()
             .toUpperCase()
-            .regex(/^[A-Z]{5}[0-9]{4}[A-Z]{1}$/, "PAN must match format ABCDE1234F"),
-        panDocKey: zod_1.z.string().min(1, "PAN document is required"),
+            .refine((v) => !v || /^[A-Z]{5}[0-9]{4}[A-Z]{1}$/.test(v), "PAN must match format ABCDE1234F")
+            .optional()
+            .default(""),
+        panDocKey: zod_1.z.string().optional().default(""),
     }),
     bank: zod_1.z.object({
         holderName: zod_1.z.string().min(2, "Account holder name is required"),

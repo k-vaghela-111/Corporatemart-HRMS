@@ -1240,7 +1240,7 @@ router.patch("/:id", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route_utils_1
         email: zod_1.z.string().trim().optional(),
         city: zod_1.z.string().trim().max(120).optional(),
         experience: zod_1.z.string().trim().max(200).optional(),
-        callStatus: zod_1.z.enum(["PENDING", "HOT", "WARM", "LOST", "NOT_PICKUP", "INTERESTED", "NOT_INTERESTED", "INTERVIEW_SCHEDULED"]).optional(),
+        callStatus: zod_1.z.enum(["PENDING", "HOT", "WARM", "LOST", "NOT_PICKUP", "INTERESTED", "NOT_INTERESTED", "INTERVIEW_SCHEDULED", "COMPANY_DETAILS_SHARED"]).optional(),
         leadType: zod_1.z.enum(["MASTER_DATA", "SELECTED_CANDIDATE", ""]).optional(),
         interestedRole: zod_1.z.string().trim().max(80).optional(),
         interviewDate: zod_1.z.string().trim().optional(),

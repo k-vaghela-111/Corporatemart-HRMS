@@ -14,6 +14,7 @@ const CALL_BADGE = {
     LOST: "bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300",
     NOT_PICKUP: "bg-purple-100 text-purple-800 dark:bg-purple-950/60 dark:text-purple-300",
     INTERVIEW_SCHEDULED: "bg-sky-100 text-sky-800 dark:bg-sky-950/60 dark:text-sky-300",
+    COMPANY_DETAILS_SHARED: "bg-teal-100 text-teal-800 dark:bg-teal-950/60 dark:text-teal-300",
     PENDING: "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300",
 };
 

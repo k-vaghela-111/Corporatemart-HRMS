@@ -141,7 +141,7 @@ export default function OnboardingQueuePage() {
                       </td>
                       <td className="px-4 py-3 text-xs font-mono text-slate-500">
                         <div>AAD: {s.identity.aadhaarMasked}</div>
-                        <div>PAN: {s.identity.panMasked}</div>
+                        <div>PAN: {s.identity.panMasked || "—"}</div>
                       </td>
                       <td className="px-4 py-3">
                         <StatusBadge status={s.status}/>
