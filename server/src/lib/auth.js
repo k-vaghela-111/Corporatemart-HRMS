@@ -6,6 +6,10 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.AUTH_COOKIE_NAME = void 0;
 exports.REFRESH_COOKIE_NAME = void 0;
 exports.STAFF_ROLES = void 0;
+exports.AUTH_COOKIE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+exports.REFRESH_COOKIE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+exports.SESSION_COOKIE_TTL_MS = 24 * 60 * 60 * 1000;
+exports.resolveUserFromRefreshCookie = resolveUserFromRefreshCookie;
 exports.signAuthToken = signAuthToken;
 exports.signRefreshToken = signRefreshToken;
 exports.verifyAuthToken = verifyAuthToken;
@@ -36,11 +40,12 @@ function getRefreshSecret() {
     return (process.env.JWT_REFRESH_SECRET ||
         `${getJwtSecret()}-refresh`);
 }
-function signAuthToken(payload) {
-    return jsonwebtoken_1.default.sign(payload, getJwtSecret(), { expiresIn: "7d" });
+function signAuthToken(payload, rememberMe = true) {
+    const clean = { ...payload, remember: Boolean(rememberMe) };
+    return jsonwebtoken_1.default.sign(clean, getJwtSecret(), { expiresIn: rememberMe ? "30d" : "1d" });
 }
-function signRefreshToken(userId) {
-    return jsonwebtoken_1.default.sign({ userId, type: "refresh" }, getRefreshSecret(), { expiresIn: "30d" });
+function signRefreshToken(userId, rememberMe = true) {
+    return jsonwebtoken_1.default.sign({ userId, type: "refresh", remember: Boolean(rememberMe) }, getRefreshSecret(), { expiresIn: rememberMe ? "30d" : "1d" });
 }
 function verifyAuthToken(token) {
     try {
@@ -64,29 +69,49 @@ function verifyRefreshToken(token) {
         return null;
     }
 }
-function cookieOptions(maxAgeMs) {
-    return {
+function isSecureRequest(req) {
+    if (req) {
+        if (req.secure)
+            return true;
+        const proto = String(req.headers?.["x-forwarded-proto"] || "").split(",")[0].trim().toLowerCase();
+        if (proto === "https")
+            return true;
+        const host = String(req.headers?.["x-forwarded-host"] || req.headers?.host || "").toLowerCase();
+        if (host.startsWith("localhost") || host.startsWith("127.0.0.1"))
+            return false;
+    }
+    return process.env.NODE_ENV === "production" || Boolean(process.env.VERCEL);
+}
+function cookieOptions(maxAgeMs, req) {
+    const opts = {
         httpOnly: true,
-        secure: process.env.NODE_ENV === "production",
+        secure: isSecureRequest(req),
         sameSite: "lax",
         path: "/",
-        maxAge: maxAgeMs,
     };
+    if (typeof maxAgeMs === "number" && maxAgeMs > 0) {
+        opts.maxAge = maxAgeMs;
+        opts.expires = new Date(Date.now() + maxAgeMs);
+    }
+    return opts;
 }
-function setAuthCookie(res, token) {
-    res.cookie(exports.AUTH_COOKIE_NAME, token, cookieOptions(7 * 24 * 60 * 60 * 1000));
+function setAuthCookie(res, token, req) {
+    res.cookie(exports.AUTH_COOKIE_NAME, token, cookieOptions(exports.AUTH_COOKIE_TTL_MS, req));
 }
-function setAuthCookies(res, payload) {
-    const accessToken = signAuthToken(payload);
-    const refreshToken = signRefreshToken(payload.userId);
-    res.cookie(exports.AUTH_COOKIE_NAME, accessToken, cookieOptions(7 * 24 * 60 * 60 * 1000));
-    res.cookie(exports.REFRESH_COOKIE_NAME, refreshToken, cookieOptions(30 * 24 * 60 * 60 * 1000));
+function setAuthCookies(res, payload, options = {}, req) {
+    const rememberMe = options?.rememberMe !== false;
+    const accessToken = signAuthToken(payload, rememberMe);
+    const refreshToken = signRefreshToken(payload.userId, rememberMe);
+    const ttl = rememberMe ? exports.AUTH_COOKIE_TTL_MS : undefined;
+    const refreshTtl = rememberMe ? exports.REFRESH_COOKIE_TTL_MS : undefined;
+    res.cookie(exports.AUTH_COOKIE_NAME, accessToken, cookieOptions(ttl, req));
+    res.cookie(exports.REFRESH_COOKIE_NAME, refreshToken, cookieOptions(refreshTtl, req));
     return { accessToken, refreshToken };
 }
-function clearAuthCookie(res) {
+function clearAuthCookie(res, req) {
     const baseOpts = {
         httpOnly: true,
-        secure: process.env.NODE_ENV === "production",
+        secure: isSecureRequest(req),
         sameSite: "lax",
         path: "/",
     };
@@ -130,15 +155,48 @@ async function loadActiveUserMeta(userId) {
     });
 }
 
+async function resolveUserFromRefreshCookie(req, res) {
+    const refreshToken = req.cookies?.[exports.REFRESH_COOKIE_NAME];
+    if (!refreshToken)
+        return null;
+    const decoded = verifyRefreshToken(refreshToken);
+    if (!decoded)
+        return null;
+    await (0, db_1.connectDB)();
+    const user = await User_1.User.findOne({
+        _id: decoded.userId,
+        deletedAt: null,
+        isActive: true,
+    })
+        .select("email name role employeeId")
+        .lean();
+    if (!user || !exports.ALL_ROLES.has(user.role))
+        return null;
+    const payload = {
+        userId: String(user._id),
+        email: user.email,
+        name: user.name,
+        role: user.role,
+        employeeId: user.employeeId ? String(user.employeeId) : undefined,
+    };
+    const rememberMe = decoded.remember !== false;
+    setAuthCookies(res, payload, { rememberMe }, req);
+    return { ...payload, remember: rememberMe };
+}
+
 async function resolveAuthenticatedUser(req, res) {
     const user = getOptionalUser(req);
     if (!user) {
-        res.status(401).json({ error: "Unauthorized" });
-        return null;
+        const refreshed = await resolveUserFromRefreshCookie(req, res);
+        if (!refreshed) {
+            res.status(401).json({ error: "Unauthorized" });
+            return null;
+        }
+        return refreshed;
     }
     const meta = await loadActiveUserMeta(user.userId);
     if (!meta || !meta.isActive || meta.deletedAt) {
-        clearAuthCookie(res);
+        clearAuthCookie(res, req);
         res.status(401).json({ error: "Session revoked or account disabled" });
         return null;
     }

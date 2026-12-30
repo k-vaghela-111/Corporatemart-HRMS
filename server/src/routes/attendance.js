@@ -265,10 +265,15 @@ exports.attendanceRouter.get("/bdm-report", (0, auth_1.requireRole)(["ADMIN", "E
     const today = (0, utils_1.getTodayDate)();
     const [records, leaves] = await Promise.all([
         empIds.length
-            ? Attendance_1.Attendance.find({ month, employeeId: { $in: empIds } }).sort({ date: -1 }).lean()
+            ? Attendance_1.Attendance.find({ month, employeeId: { $in: empIds } })
+                .select("employeeId date status inTime outTime lateMark earlyGoing remarks")
+                .sort({ date: -1 })
+                .lean()
             : [],
         empIds.length
-            ? Leave_1.Leave.find({ employeeId: { $in: empIds } }).lean()
+            ? Leave_1.Leave.find({ employeeId: { $in: empIds } })
+                .select("employeeId status")
+                .lean()
             : [],
     ]);
     const empMap = new Map(filteredEmps.map((e) => [String(e._id), e]));
@@ -319,7 +324,7 @@ exports.attendanceRouter.get("/bdm-report", (0, auth_1.requireRole)(["ADMIN", "E
         const pendingLeaves = empLeaves.filter((l) => l.status === "PENDING").length;
         const approvedLeaves = empLeaves.filter((l) => l.status === "APPROVED").length;
         let profilePhotoUrl = "";
-        if (emp.personal?.profilePhotoKey) {
+        if (filteredEmps.length === 1 && emp.personal?.profilePhotoKey) {
             try {
                 profilePhotoUrl = await storage_1.storageService.getSignedReadUrl(emp.personal.profilePhotoKey);
             }

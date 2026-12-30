@@ -5,6 +5,7 @@ const zod_1 = require("zod");
 exports.loginSchema = zod_1.z.object({
     email: zod_1.z.string().email("Valid email is required"),
     password: zod_1.z.string().min(6, "Password must be at least 6 characters"),
+    rememberMe: zod_1.z.boolean().optional().default(true),
 });
 exports.onboardingSubmitSchema = zod_1.z.object({
     passcode: zod_1.z.string().optional(),

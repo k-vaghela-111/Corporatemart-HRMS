@@ -367,22 +367,64 @@ router.get("/", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req, res) => {
 
     const skip = (page - 1) * limit;
     const scopedFilter = (0, branch_1.mergeBranchFilter)(filter, branch);
-    const [leads, total, allCount, masterDataCount, selectedCandidateCount, activeCount, hotCount, scheduledCount, selectedCount] = await Promise.all([
+    const scopedStatsBase = (0, branch_1.mergeBranchFilter)(statsBaseFilter, branch);
+    const extraFacetConditions = [];
+    if (callStatus && callStatus !== "ALL")
+        extraFacetConditions.push({ callStatus });
+    if (finalStatus && finalStatus !== "ALL")
+        extraFacetConditions.push({ finalStatus });
+    if (scheduledOnly)
+        extraFacetConditions.push(scheduledMatch);
+    const totalFacetStages = extraFacetConditions.length
+        ? [{ $match: extraFacetConditions.length === 1 ? extraFacetConditions[0] : { $and: extraFacetConditions } }, { $count: "n" }]
+        : [{ $count: "n" }];
+
+    const [leads, tabCounts, facetResult] = await Promise.all([
         HiringLead_1.HiringLead.find(scopedFilter)
             .select("-callLogs")
             .sort({ createdAt: -1, _id: -1 })
             .skip(skip)
             .limit(limit)
             .lean(),
-        HiringLead_1.HiringLead.countDocuments(scopedFilter),
-        HiringLead_1.HiringLead.countDocuments(scopedBaseFilter),
-        HiringLead_1.HiringLead.countDocuments((0, branch_1.mergeBranchFilter)({ ...baseFilter, leadType: "MASTER_DATA" }, branch)),
-        HiringLead_1.HiringLead.countDocuments((0, branch_1.mergeBranchFilter)({ ...baseFilter, leadType: "SELECTED_CANDIDATE" }, branch)),
-        HiringLead_1.HiringLead.countDocuments((0, branch_1.mergeBranchFilter)({ $and: [statsBaseFilter, { finalStatus: { $nin: ["SELECTED", "REJECTED", "NOT_INTERESTED"] } }] }, branch)),
-        HiringLead_1.HiringLead.countDocuments((0, branch_1.mergeBranchFilter)({ $and: [statsBaseFilter, { callStatus: "HOT" }] }, branch)),
-        HiringLead_1.HiringLead.countDocuments((0, branch_1.mergeBranchFilter)({ $and: [statsBaseFilter, scheduledMatch] }, branch)),
-        HiringLead_1.HiringLead.countDocuments((0, branch_1.mergeBranchFilter)({ $and: [statsBaseFilter, { finalStatus: "SELECTED" }] }, branch)),
+        (0, cache_1.getCachedLeadsCounts)(branch, async () => {
+            const grouped = await HiringLead_1.HiringLead.aggregate([
+                { $match: scopedBaseFilter },
+                { $group: { _id: "$leadType", count: { $sum: 1 } } },
+            ]);
+            let all = 0;
+            let masterData = 0;
+            let selectedCandidate = 0;
+            for (const row of grouped) {
+                all += row.count;
+                if (row._id === "MASTER_DATA")
+                    masterData = row.count;
+                else if (row._id === "SELECTED_CANDIDATE")
+                    selectedCandidate = row.count;
+            }
+            return { all, masterData, selectedCandidate };
+        }),
+        HiringLead_1.HiringLead.aggregate([
+            { $match: scopedStatsBase },
+            {
+                $facet: {
+                    total: totalFacetStages,
+                    active: [{ $match: { finalStatus: { $nin: ["SELECTED", "REJECTED", "NOT_INTERESTED"] } } }, { $count: "n" }],
+                    hot: [{ $match: { callStatus: "HOT" } }, { $count: "n" }],
+                    scheduled: [{ $match: scheduledMatch }, { $count: "n" }],
+                    selected: [{ $match: { finalStatus: "SELECTED" } }, { $count: "n" }],
+                },
+            },
+        ]),
     ]);
+    const facet = facetResult[0] || {};
+    const total = facet.total?.[0]?.n ?? 0;
+    const activeCount = facet.active?.[0]?.n ?? 0;
+    const hotCount = facet.hot?.[0]?.n ?? 0;
+    const scheduledCount = facet.scheduled?.[0]?.n ?? 0;
+    const selectedCount = facet.selected?.[0]?.n ?? 0;
+    const allCount = tabCounts.all;
+    const masterDataCount = tabCounts.masterData;
+    const selectedCandidateCount = tabCounts.selectedCandidate;
 
     res.json({
         leads,
@@ -477,9 +519,12 @@ router.get("/calls-overview", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, rout
     if (date !== "ALL" && /^\d{4}-\d{2}-\d{2}$/.test(date)) {
         filter["callLogs.date"] = date;
     }
+    else {
+        filter.callCount = { $gt: 0 };
+    }
     const leads = await HiringLead_1.HiringLead.find((0, branch_1.mergeBranchFilter)(filter, branch))
-        .select("name phone email city experience source interestedRole callStatus callCount interviewDate interviewTime screeningStatus pipelineStage callLogs updatedAt")
-        .sort({ updatedAt: -1 })
+        .select("name phone email interestedRole callStatus callCount interviewDate interviewTime screeningStatus pipelineStage callLogs updatedAt")
+        .sort({ lastCalledAt: -1, updatedAt: -1 })
         .limit(500)
         .lean();
 

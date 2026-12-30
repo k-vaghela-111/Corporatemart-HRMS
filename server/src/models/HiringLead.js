@@ -136,9 +136,12 @@ const HiringLeadSchema = new mongoose_1.Schema({
     deletedAt: { type: Date, default: null },
 }, { timestamps: true });
 
-HiringLeadSchema.index({ deletedAt: 1, createdAt: -1 });
-HiringLeadSchema.index({ deletedAt: 1, branch: 1, createdAt: -1 });
+HiringLeadSchema.index({ deletedAt: 1, createdAt: -1, _id: -1 });
+HiringLeadSchema.index({ deletedAt: 1, branch: 1, createdAt: -1, _id: -1 });
 HiringLeadSchema.index({ deletedAt: 1, leadType: 1, createdAt: -1 });
+HiringLeadSchema.index({ deletedAt: 1, updatedAt: -1 });
+HiringLeadSchema.index({ deletedAt: 1, callCount: 1, lastCalledAt: -1 });
+HiringLeadSchema.index({ deletedAt: 1, interviewDate: 1 });
 HiringLeadSchema.index({ sourceRowKey: 1 }, { sparse: true });
 HiringLeadSchema.index({ deletedAt: 1, callStatus: 1, finalStatus: 1 });
 HiringLeadSchema.index({ deletedAt: 1, "callLogs.date": 1 });

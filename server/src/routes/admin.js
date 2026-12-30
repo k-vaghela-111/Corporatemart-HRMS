@@ -231,7 +231,7 @@ router.get("/dashboard", auth_1.requireAuth, (0, route_utils_1.asyncHandler)(asy
         .select("_id status employment.department employment.dateOfJoining")
         .lean();
     const branchEmpIds = empDocs.map((e) => e._id);
-    const [pendingOnboarding, monthAtt, recentRuns, monthItems, settings, finalSelectedCandidates, totalLeads, interviewsScheduled, pendingLeavesCount, recentPendingLeaves, upcomingHolidays, activePoliciesCount, activeAnnouncementsCount, openTicketsCount, inProgressTicketsCount, recentTickets, callStatusAgg, todayCallsAgg, monthCallsAgg, calledCandidatesAgg, recentCallLeads] = await Promise.all([
+    const [pendingOnboarding, monthAtt, recentRuns, monthItems, settings, finalSelectedCandidates, interviewsScheduled, pendingLeavesCount, recentPendingLeaves, upcomingHolidays, activePoliciesCount, activeAnnouncementsCount, openTicketsCount, inProgressTicketsCount, recentTickets, callStatusAgg, todayCallsAgg, monthCallsAgg, calledCandidatesAgg, recentCallLeads] = await Promise.all([
         OnboardingSubmission_1.OnboardingSubmission.countDocuments((0, branch_1.mergeBranchFilter)({
             deletedAt: null,
             status: { $in: ["PENDING_REVIEW", "CORRECTION_REQUESTED"] },
@@ -249,7 +249,6 @@ router.get("/dashboard", auth_1.requireAuth, (0, route_utils_1.asyncHandler)(asy
             .lean(),
         (0, cache_1.getCachedSettings)(),
         HiringLead_1.HiringLead.countDocuments(selectedMonthFilter),
-        HiringLead_1.HiringLead.countDocuments(leadMonthMatch),
         HiringLead_1.HiringLead.countDocuments((0, branch_1.mergeBranchFilter)({
             ...(isAllMonths ? { deletedAt: null } : { deletedAt: null, createdAt: { $gte: hiringBounds.start, $lt: hiringBounds.end } }),
             $or: [
@@ -316,8 +315,10 @@ router.get("/dashboard", auth_1.requireAuth, (0, route_utils_1.asyncHandler)(asy
                 .lean(),
     ]);
     const callByStatus = {};
+    let totalLeads = 0;
     for (const row of callStatusAgg) {
         callByStatus[row._id || "PENDING"] = row.count;
+        totalLeads += row.count;
     }
     const totalCalls = monthCallsAgg[0]?.total || 0;
     const calledCandidatesCount = calledCandidatesAgg || 0;

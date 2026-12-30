@@ -145,8 +145,33 @@ function navigateToApp(win, appUrl) {
   });
 }
 
+let flushCookiesTimer = null;
+
+function flushPersistentCookies() {
+  try {
+    const appSession = session.fromPartition(PARTITION);
+    appSession.cookies.flushStore().catch(() => null);
+  } catch {
+    // Non-fatal cookie flush error
+  }
+}
+
+function scheduleCookieFlush() {
+  if (flushCookiesTimer) clearTimeout(flushCookiesTimer);
+  flushCookiesTimer = setTimeout(() => {
+    flushCookiesTimer = null;
+    flushPersistentCookies();
+  }, 250);
+}
+
 function configureSessionPermissions() {
   const appSession = session.fromPartition(PARTITION);
+
+  appSession.cookies.on("changed", (_event, cookie) => {
+    if (cookie && (cookie.name === "hr_payroll_token" || cookie.name === "hr_payroll_refresh")) {
+      scheduleCookieFlush();
+    }
+  });
 
   appSession.setPermissionRequestHandler((webContents, permission, callback, details) => {
     const reqUrl = details?.requestingUrl || webContents?.getURL() || "";
@@ -208,7 +233,10 @@ function createMainWindow() {
     win.show();
   });
 
-  win.on("close", () => persistWindowBounds(win));
+  win.on("close", () => {
+    persistWindowBounds(win);
+    flushPersistentCookies();
+  });
   win.on("closed", () => {
     mainWindow = null;
   });
@@ -586,8 +614,13 @@ if (!gotLock) {
     });
   });
 
+  app.on("before-quit", () => {
+    flushPersistentCookies();
+  });
+
   app.on("window-all-closed", () => {
     if (updateCheckTimer) clearInterval(updateCheckTimer);
+    flushPersistentCookies();
     if (process.platform !== "darwin") {
       app.quit();
     }

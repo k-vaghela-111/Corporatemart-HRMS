@@ -8,8 +8,24 @@ export default function LoginPage() {
     const navigate = useNavigate();
     const qc = useQueryClient();
     const { toast } = useToast();
-    const [email, setEmail] = useState("");
+    const [email, setEmail] = useState(() => {
+        try {
+            return localStorage.getItem("cm_remember_email") || "";
+        }
+        catch {
+            return "";
+        }
+    });
     const [password, setPassword] = useState("");
+    const [rememberMe, setRememberMe] = useState(() => {
+        try {
+            const saved = localStorage.getItem("cm_remember_me");
+            return saved === null ? true : saved === "1";
+        }
+        catch {
+            return true;
+        }
+    });
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState("");
     const [forgotOpen, setForgotOpen] = useState(false);
@@ -18,6 +34,12 @@ export default function LoginPage() {
         queryKey: ["auth-me"],
         queryFn: async () => {
             const r = await fetch("/api/auth/me", { credentials: "include" });
+            if (r.status === 401) {
+                const ref = await fetch("/api/auth/refresh", { method: "POST", credentials: "include" });
+                if (!ref.ok)
+                    return null;
+                return ref.json();
+            }
             if (!r.ok)
                 return null;
             return r.json();
@@ -34,7 +56,7 @@ export default function LoginPage() {
             }
         }
     }, [meData, navigate]);
-    async function performLogin(loginEmail, loginPassword) {
+    async function performLogin(loginEmail, loginPassword, keepSignedIn) {
         setError("");
         setLoading(true);
         try {
@@ -42,7 +64,7 @@ export default function LoginPage() {
                 method: "POST",
                 credentials: "include",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ email: loginEmail, password: loginPassword }),
+                body: JSON.stringify({ email: loginEmail, password: loginPassword, rememberMe: keepSignedIn }),
             });
             const rawText = await res.text();
             let data = {};
@@ -56,6 +78,31 @@ export default function LoginPage() {
                 const msg = data.details ? `${data.error}: ${data.details}` : data.error;
                 setError(msg || `Login failed (HTTP ${res.status})`);
                 return;
+            }
+            try {
+                localStorage.setItem("cm_remember_me", keepSignedIn ? "1" : "0");
+                if (keepSignedIn) {
+                    localStorage.setItem("cm_remember_email", loginEmail.trim().toLowerCase());
+                }
+                else {
+                    localStorage.removeItem("cm_remember_email");
+                }
+            }
+            catch {
+                // ignore storage quota errors
+            }
+            if (keepSignedIn && typeof window !== "undefined" && window.PasswordCredential && navigator.credentials?.store) {
+                try {
+                    const cred = new window.PasswordCredential({
+                        id: loginEmail.trim().toLowerCase(),
+                        password: loginPassword,
+                        name: data.user?.name || loginEmail.trim(),
+                    });
+                    navigator.credentials.store(cred).catch(() => null);
+                }
+                catch {
+                    // optional browser password store
+                }
             }
             qc.clear();
             qc.setQueryData(["auth-me"], { user: data.user });
@@ -71,7 +118,7 @@ export default function LoginPage() {
     }
     async function handleSubmit(e) {
         e.preventDefault();
-        await performLogin(email, password);
+        await performLogin(email, password, rememberMe);
     }
     async function handleForgot(e) {
         e.preventDefault();
@@ -96,22 +143,22 @@ export default function LoginPage() {
         </div>
 
         <Card className="p-7 shadow-xl shadow-slate-900/5 dark:shadow-black/30">
-          <form onSubmit={handleSubmit} className="space-y-4">
+          <form onSubmit={handleSubmit} method="post" autoComplete="on" className="space-y-4">
             {error && (<div className="rounded-lg bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 px-3.5 py-2.5 text-xs font-medium text-rose-700 dark:text-rose-300">
                 {error}
               </div>)}
 
             <div>
-              <Label required>Work Email</Label>
+              <Label htmlFor="login-email" required>Work Email</Label>
               <div className="relative">
                 <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-2.5"/>
-                <Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="name@company.com" className="pl-9" required/>
+                <Input id="login-email" name="email" type="email" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="name@company.com" className="pl-9" required/>
               </div>
             </div>
 
             <div>
               <div className="flex items-center justify-between mb-1.5">
-                <Label className="mb-0" required>
+                <Label htmlFor="login-password" className="mb-0" required>
                   Password
                 </Label>
                 <button type="button" onClick={() => setForgotOpen(true)} className="text-xs text-indigo-600 hover:underline">
@@ -120,9 +167,19 @@ export default function LoginPage() {
               </div>
               <div className="relative">
                 <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-3 z-10 pointer-events-none"/>
-                <PasswordInput value={password} onChange={(e) => setPassword(e.target.value)} placeholder="••••••••" className="pl-9" required/>
+                <PasswordInput id="login-password" name="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="••••••••" className="pl-9" required/>
               </div>
             </div>
+
+            <label className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={rememberMe}
+                onChange={(e) => setRememberMe(e.target.checked)}
+                className="h-4 w-4 rounded border-slate-300 accent-sky-600 cursor-pointer"
+              />
+              <span>Keep me signed in for 30 days</span>
+            </label>
 
             <Button type="submit" className="w-full" size="lg" disabled={loading}>
               {loading ? "Signing in..." : "Sign In"}

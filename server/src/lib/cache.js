@@ -8,11 +8,13 @@ exports.getCachedDashboard = getCachedDashboard;
 exports.invalidateDashboardCache = invalidateDashboardCache;
 exports.getCachedTodayBirthdays = getCachedTodayBirthdays;
 exports.invalidateBirthdayCache = invalidateBirthdayCache;
+exports.getCachedLeadsCounts = getCachedLeadsCounts;
+exports.invalidateLeadsCountsCache = invalidateLeadsCountsCache;
 
 const db_1 = require("./db");
 const Settings_1 = require("../models/Settings");
 
-const SETTINGS_TTL_MS = 60_000;
+const SETTINGS_TTL_MS = 300_000;
 let cachedSettings = null;
 let cachedAt = 0;
 
@@ -40,7 +42,7 @@ function invalidateSettingsCache() {
     cachedAt = 0;
 }
 
-const USER_META_TTL_MS = 60_000;
+const USER_META_TTL_MS = 180_000;
 const userMetaCache = new Map();
 
 async function getCachedUserMeta(userId, loader) {
@@ -65,7 +67,7 @@ function invalidateUserMetaCache(userId) {
         userMetaCache.clear();
 }
 
-const DASHBOARD_TTL_MS = 15_000;
+const DASHBOARD_TTL_MS = 120_000;
 const MAX_DASHBOARD_CACHE_ENTRIES = 50;
 const dashboardCache = new Map();
 
@@ -94,9 +96,29 @@ async function getCachedDashboard(cacheKey, loader) {
 
 function invalidateDashboardCache() {
     dashboardCache.clear();
+    leadsCountsCache.clear();
 }
 
-const BIRTHDAY_TTL_MS = 60_000;
+const LEADS_COUNTS_TTL_MS = 60_000;
+const leadsCountsCache = new Map();
+
+async function getCachedLeadsCounts(branch, loader) {
+    const key = String(branch || "AHMEDABAD");
+    const now = Date.now();
+    const hit = leadsCountsCache.get(key);
+    if (hit && now - hit.at < LEADS_COUNTS_TTL_MS) {
+        return hit.val;
+    }
+    const val = await loader();
+    leadsCountsCache.set(key, { val, at: now });
+    return val;
+}
+
+function invalidateLeadsCountsCache() {
+    leadsCountsCache.clear();
+}
+
+const BIRTHDAY_TTL_MS = 300_000;
 let cachedBirthdays = null;
 let cachedBirthdaysDate = "";
 let cachedBirthdaysAt = 0;

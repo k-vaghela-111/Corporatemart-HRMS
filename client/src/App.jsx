@@ -46,19 +46,41 @@ function useAuthMe() {
         queryKey: ["auth-me"],
         queryFn: async () => {
             const r = await fetch("/api/auth/me", { credentials: "include" });
-            if (!r.ok)
+            if (r.status === 401) {
+                const ref = await fetch("/api/auth/refresh", { method: "POST", credentials: "include" });
+                if (ref.status === 401 || ref.status === 403)
+                    return null;
+                if (!ref.ok)
+                    throw new Error(`Auth refresh failed (HTTP ${ref.status})`);
+                return ref.json();
+            }
+            if (r.status === 403)
                 return null;
+            if (!r.ok)
+                throw new Error(`Session check failed (HTTP ${r.status})`);
             return r.json();
         },
-        retry: false,
+        retry: 2,
+        retryDelay: 800,
         staleTime: 60_000,
     });
 }
 
 function ProtectedRoute({ allowedRoles, children }) {
-    const { data, isLoading } = useAuthMe();
+    const { data, isLoading, isError, refetch } = useAuthMe();
     if (isLoading) {
         return <BrandedLoader fullScreen label="Verifying your session..."/>;
+    }
+    if (isError && !data) {
+        return (<div className="min-h-screen flex items-center justify-center bg-[#F8FAFC] dark:bg-[#0B1120] p-6 text-center">
+          <div className="max-w-sm w-full rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-xl space-y-3">
+            <h1 className="text-lg font-bold text-slate-900 dark:text-white">Connection issue</h1>
+            <p className="text-sm text-slate-600 dark:text-slate-300">Could not verify your session right now. Your login is still saved.</p>
+            <button type="button" onClick={() => refetch()} className="inline-flex items-center justify-center rounded-xl bg-sky-600 px-4 py-2 text-sm font-semibold text-white hover:bg-sky-700 cursor-pointer">
+              Retry
+            </button>
+          </div>
+        </div>);
     }
     const user = data?.user;
     if (!user || !ALL_ROLES.includes(user.role)) {
@@ -71,9 +93,20 @@ function ProtectedRoute({ allowedRoles, children }) {
 }
 
 function RootRedirect() {
-    const { data, isLoading } = useAuthMe();
+    const { data, isLoading, isError, refetch } = useAuthMe();
     if (isLoading)
         return <BrandedLoader fullScreen label="Loading CorporateMart..."/>;
+    if (isError && !data) {
+        return (<div className="min-h-screen flex items-center justify-center bg-[#F8FAFC] dark:bg-[#0B1120] p-6 text-center">
+          <div className="max-w-sm w-full rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-xl space-y-3">
+            <h1 className="text-lg font-bold text-slate-900 dark:text-white">Server temporarily unreachable</h1>
+            <p className="text-sm text-slate-600 dark:text-slate-300">Your session is still saved. Please retry in a moment.</p>
+            <button type="button" onClick={() => refetch()} className="inline-flex items-center justify-center rounded-xl bg-sky-600 px-4 py-2 text-sm font-semibold text-white hover:bg-sky-700 cursor-pointer">
+              Retry
+            </button>
+          </div>
+        </div>);
+    }
     if (!data?.user || !ALL_ROLES.includes(data.user.role))
         return <Navigate to="/login" replace/>;
     return <Navigate to={defaultHomeForRole(data.user.role)} replace/>;

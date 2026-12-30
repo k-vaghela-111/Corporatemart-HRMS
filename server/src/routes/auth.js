@@ -123,7 +123,8 @@ router.post("/login", async (req, res) => {
             role: user.role,
             employeeId: user.employeeId ? String(user.employeeId) : undefined,
         };
-        (0, auth_1.setAuthCookies)(res, payload);
+        const rememberMe = parsed.data.rememberMe !== false;
+        (0, auth_1.setAuthCookies)(res, payload, { rememberMe }, req);
         await (0, audit_1.recordAuditLog)({
             actor: payload,
             action: "LOGIN_SUCCESS",
@@ -139,55 +140,48 @@ router.post("/login", async (req, res) => {
         res.status(500).json({ error: "Internal server error" });
     }
 });
-router.post("/logout", (_req, res) => {
-    (0, auth_1.clearAuthCookie)(res);
+router.post("/logout", (req, res) => {
+    (0, auth_1.clearAuthCookie)(res, req);
     res.json({ ok: true });
 });
-async function resolveUserFromRefreshCookie(req, res) {
-    const refreshToken = req.cookies?.[auth_1.REFRESH_COOKIE_NAME];
-    if (!refreshToken)
-        return null;
-    const decoded = (0, auth_1.verifyRefreshToken)(refreshToken);
-    if (!decoded)
-        return null;
-    await (0, db_1.connectDB)();
-    const user = await User_1.User.findOne({
-        _id: decoded.userId,
-        deletedAt: null,
-        isActive: true,
-    }).lean();
-    if (!user || !auth_1.ALL_ROLES.has(user.role))
-        return null;
-    const payload = {
-        userId: String(user._id),
-        email: user.email,
-        name: user.name,
-        role: user.role,
-        employeeId: user.employeeId ? String(user.employeeId) : undefined,
-    };
-    (0, auth_1.setAuthCookies)(res, payload);
-    return payload;
-}
 router.get("/me", async (req, res) => {
     const accessUser = (0, auth_1.getOptionalUser)(req);
     if (accessUser) {
-        const enrichedUser = await enrichUserBirthday(accessUser);
+        const meta = await (0, auth_1.loadActiveUserMeta)(accessUser.userId);
+        if (!meta || !meta.isActive || meta.deletedAt) {
+            (0, auth_1.clearAuthCookie)(res, req);
+            res.status(401).json({ error: "Session revoked or account disabled" });
+            return;
+        }
+        const safeUser = {
+            userId: accessUser.userId,
+            email: accessUser.email,
+            name: accessUser.name,
+            role: meta.role || accessUser.role,
+            employeeId: meta.employeeId ?? accessUser.employeeId,
+        };
+        // Rolling 30-day renewal: refresh persistent cookies when older than 12 hours
+        const tokenAgeSec = accessUser.iat ? (Math.floor(Date.now() / 1000) - accessUser.iat) : Infinity;
+        if (accessUser.remember !== false && tokenAgeSec > 12 * 3600) {
+            (0, auth_1.setAuthCookies)(res, safeUser, { rememberMe: true }, req);
+        }
+        const enrichedUser = await enrichUserBirthday(safeUser);
         res.json({ user: enrichedUser });
         return;
     }
-    const refreshedUser = await resolveUserFromRefreshCookie(req, res);
+    const refreshedUser = await (0, auth_1.resolveUserFromRefreshCookie)(req, res);
     if (refreshedUser) {
         const enrichedUser = await enrichUserBirthday(refreshedUser);
         res.json({ user: enrichedUser });
         return;
     }
-    (0, auth_1.clearAuthCookie)(res);
+    (0, auth_1.clearAuthCookie)(res, req);
     res.status(401).json({ error: "Unauthorized" });
 });
 router.post("/refresh", async (req, res) => {
-    const refreshedUser = await resolveUserFromRefreshCookie(req, res);
+    const refreshedUser = await (0, auth_1.resolveUserFromRefreshCookie)(req, res);
     if (!refreshedUser) {
-        (0, auth_1.clearAuthCookie)(res);
+        (0, auth_1.clearAuthCookie)(res, req);
         res.status(401).json({ error: "Invalid or expired refresh token" });
         return;
     }
@@ -597,7 +591,7 @@ router.patch("/profile", auth_1.requireAuth, async (req, res) => {
         role: dbUser.role,
         employeeId: dbUser.employeeId ? String(dbUser.employeeId) : undefined,
     };
-    (0, auth_1.setAuthCookies)(res, payload);
+    (0, auth_1.setAuthCookies)(res, payload, { rememberMe: req.user.remember !== false }, req);
     const enrichedUser = await enrichUserBirthday(payload);
     await (0, audit_1.recordAuditLog)({
         actor: payload,

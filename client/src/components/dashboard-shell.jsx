@@ -104,7 +104,7 @@ export function DashboardShell() {
             return r.json();
         },
         enabled: Boolean(user),
-        staleTime: 60_000,
+        staleTime: 120_000,
         refetchInterval: 180_000,
         refetchIntervalInBackground: false,
     });
@@ -127,7 +127,7 @@ export function DashboardShell() {
             return r.json();
         },
         enabled: Boolean(user),
-        staleTime: 60_000,
+        staleTime: 120_000,
         refetchInterval: 180_000,
         refetchIntervalInBackground: false,
     });
