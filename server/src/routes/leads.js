@@ -496,25 +496,35 @@ router.get("/calls-overview", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, rout
             screeningLinkSent++;
         }
 
-        for (const log of matchedLogs) {
+        if (matchedLogs.length > 0) {
+            let latestLog = matchedLogs[0];
+            let latestTs = new Date(latestLog.calledAt || 0).getTime() || 0;
+            for (let i = 1; i < matchedLogs.length; i++) {
+                const candidate = matchedLogs[i];
+                const ts = new Date(candidate.calledAt || 0).getTime() || 0;
+                if (ts >= latestTs) {
+                    latestLog = candidate;
+                    latestTs = ts;
+                }
+            }
             calls.push({
-                _id: String(log._id || `${lead._id}-${log.calledAt}`),
+                _id: String(lead._id),
                 leadId: String(lead._id),
                 name: lead.name,
                 phone: lead.phone,
                 email: lead.email,
                 interestedRole: lead.interestedRole || "",
-                status: log.status || st,
+                status: st,
                 currentCallStatus: st,
                 callCount: lead.callCount || logs.length,
                 interviewDate: lead.interviewDate || "",
                 interviewTime: lead.interviewTime || "",
                 screeningStatus: lead.screeningStatus || "NOT_SENT",
                 pipelineStage: lead.pipelineStage || "NONE",
-                date: log.date || "",
-                calledAt: log.calledAt,
-                calledByName: log.calledByName || "HR",
-                note: log.note || "",
+                date: latestLog.date || "",
+                calledAt: latestLog.calledAt,
+                calledByName: latestLog.calledByName || "HR",
+                note: latestLog.note || "",
             });
         }
     }
@@ -1240,7 +1250,7 @@ router.patch("/:id", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route_utils_1
         email: zod_1.z.string().trim().optional(),
         city: zod_1.z.string().trim().max(120).optional(),
         experience: zod_1.z.string().trim().max(200).optional(),
-        callStatus: zod_1.z.enum(["PENDING", "HOT", "WARM", "LOST", "NOT_PICKUP", "INTERESTED", "NOT_INTERESTED", "INTERVIEW_SCHEDULED", "COMPANY_DETAILS_SHARED"]).optional(),
+        callStatus: zod_1.z.enum(["PENDING", "HOT", "WARM", "LOST", "NOT_PICKUP", "INTERESTED", "NOT_INTERESTED", "INTERVIEW_SCHEDULED", "COMPANY_DETAILS_SHARED", "NOT_FIT"]).optional(),
         leadType: zod_1.z.enum(["MASTER_DATA", "SELECTED_CANDIDATE", ""]).optional(),
         interestedRole: zod_1.z.string().trim().max(80).optional(),
         interviewDate: zod_1.z.string().trim().optional(),

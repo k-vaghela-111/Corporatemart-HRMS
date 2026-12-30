@@ -37,7 +37,7 @@ const HiringLeadSchema = new mongoose_1.Schema({
     candidateOutcome: { type: String, default: "", trim: true, maxlength: 80 },
     callStatus: {
         type: String,
-        enum: ["PENDING", "HOT", "WARM", "LOST", "NOT_PICKUP", "INTERESTED", "NOT_INTERESTED", "INTERVIEW_SCHEDULED", "COMPANY_DETAILS_SHARED"],
+        enum: ["PENDING", "HOT", "WARM", "LOST", "NOT_PICKUP", "INTERESTED", "NOT_INTERESTED", "INTERVIEW_SCHEDULED", "COMPANY_DETAILS_SHARED", "NOT_FIT"],
         default: "PENDING",
         index: true,
     },
