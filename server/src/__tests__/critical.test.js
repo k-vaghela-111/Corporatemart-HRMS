@@ -16,6 +16,7 @@ const { approveOnboardingSchema, loginSchema } = require("../lib/validators.js")
 const { addDaysToDateStr } = require("../lib/onboarding-welcome.js");
 const { getDepartmentBank, pickRandom10QuestionIds, getPublicQuestionsByIds, gradeAptitudeAnswers } = require("../lib/aptitude-bank.js");
 const { mapPagarGuruLog } = require("../lib/pagarguru.js");
+const { normalizeBranch, getRequestBranch, branchMatch, mergeBranchFilter } = require("../lib/branch.js");
 
 describe("Payroll calculation engine", () => {
     const baseInput = {
@@ -254,6 +255,32 @@ describe("Security helpers & input sanitization", () => {
             outTime: "18:35",
             lateMark: false,
             earlyGoing: false,
+        });
+    });
+
+    it("normalizes and builds backward-compatible branch filters without clobbering $or", () => {
+        expect(normalizeBranch("chennai")).toBe("CHENNAI");
+        expect(normalizeBranch("AHMEDABAD")).toBe("AHMEDABAD");
+        expect(normalizeBranch("unknown")).toBe("AHMEDABAD");
+        expect(normalizeBranch("")).toBe("AHMEDABAD");
+        expect(getRequestBranch({ headers: { "x-branch": "CHENNAI" } })).toBe("CHENNAI");
+        expect(getRequestBranch({ query: { branch: "chennai" }, headers: { "x-branch": "AHMEDABAD" } })).toBe("CHENNAI");
+        expect(getRequestBranch({})).toBe("AHMEDABAD");
+        expect(branchMatch("CHENNAI")).toEqual({ branch: "CHENNAI" });
+        expect(branchMatch("AHMEDABAD")).toEqual({
+            $or: [
+                { branch: "AHMEDABAD" },
+                { branch: { $exists: false } },
+                { branch: null },
+                { branch: "" },
+            ],
+        });
+        const merged = mergeBranchFilter({ deletedAt: null, $or: [{ name: /a/i }] }, "CHENNAI");
+        expect(merged).toEqual({
+            $and: [
+                { deletedAt: null, $or: [{ name: /a/i }] },
+                { branch: "CHENNAI" },
+            ],
         });
     });
 });

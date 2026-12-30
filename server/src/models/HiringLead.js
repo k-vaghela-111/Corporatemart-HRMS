@@ -12,6 +12,12 @@ const mongoose_1 = __importStar(require("mongoose"));
 
 const HiringLeadSchema = new mongoose_1.Schema({
     name: { type: String, required: true, trim: true, maxlength: 160 },
+    branch: {
+        type: String,
+        enum: ["AHMEDABAD", "CHENNAI"],
+        default: "AHMEDABAD",
+        index: true,
+    },
     phone: { type: String, default: "", trim: true, maxlength: 30 },
     email: { type: String, default: "", lowercase: true, trim: true, maxlength: 160 },
     city: { type: String, default: "", trim: true, maxlength: 120 },
@@ -131,6 +137,7 @@ const HiringLeadSchema = new mongoose_1.Schema({
 }, { timestamps: true });
 
 HiringLeadSchema.index({ deletedAt: 1, createdAt: -1 });
+HiringLeadSchema.index({ deletedAt: 1, branch: 1, createdAt: -1 });
 HiringLeadSchema.index({ deletedAt: 1, leadType: 1, createdAt: -1 });
 HiringLeadSchema.index({ sourceRowKey: 1 }, { sparse: true });
 HiringLeadSchema.index({ deletedAt: 1, callStatus: 1, finalStatus: 1 });

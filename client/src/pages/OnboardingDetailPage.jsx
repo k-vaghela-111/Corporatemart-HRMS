@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, CheckCircle2, Eye, XCircle, AlertTriangle, FileText, ExternalLink, User, ShieldCheck, GraduationCap, HeartPulse, Landmark, } from "lucide-react";
@@ -16,6 +16,7 @@ export default function OnboardingDetailPage() {
     const [remarks, setRemarks] = useState("");
     const [submitting, setSubmitting] = useState(false);
     const [department, setDepartment] = useState("Sales");
+    const [branch, setBranch] = useState("AHMEDABAD");
     const [designation, setDesignation] = useState("BDE");
     const [dateOfJoining, setDateOfJoining] = useState(getTodayDate());
     const [employmentType, setEmploymentType] = useState("FULL_TIME");
@@ -38,6 +39,12 @@ export default function OnboardingDetailPage() {
         queryKey: ["onboarding-detail", id],
         queryFn: () => fetch(`/api/onboarding/${id}`, { credentials: "include" }).then((r) => r.json()),
     });
+    const sub = data?.submission;
+    useEffect(() => {
+        if (sub?._id) {
+            setBranch(sub.branch === "CHENNAI" ? "CHENNAI" : "AHMEDABAD");
+        }
+    }, [sub?._id, sub?.branch]);
     async function revealField(field) {
         const res = await fetch(`/api/onboarding/${id}/reveal`, {
             method: "POST",
@@ -69,6 +76,7 @@ export default function OnboardingDetailPage() {
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({
                     action: "APPROVE",
+                    branch,
                     employment: {
                         department,
                         designation,
@@ -159,7 +167,6 @@ export default function OnboardingDetailPage() {
     }
     if (isLoading)
         return <BrandedLoader label="Loading candidate profile..."/>;
-    const sub = data?.submission;
     const urls = data?.signedUrls || {};
     const keys = data?.docKeys || {};
     if (!sub)
@@ -428,6 +435,13 @@ export default function OnboardingDetailPage() {
       <Modal open={approveOpen} onClose={() => setApproveOpen(false)} title="Approve & Complete Employment Details" maxWidth="max-w-3xl">
         <form onSubmit={handleApprove} className="space-y-3">
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+            <div>
+              <Label required>Office Branch</Label>
+              <Select value={branch} onChange={(e) => setBranch(e.target.value)} className="h-9">
+                <option value="AHMEDABAD">Ahmedabad</option>
+                <option value="CHENNAI">Chennai</option>
+              </Select>
+            </div>
             <div>
               <Label required>Department</Label>
               <Select value={department} onChange={(e) => {

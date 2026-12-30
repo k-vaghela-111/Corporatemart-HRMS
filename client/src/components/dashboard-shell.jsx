@@ -2,8 +2,8 @@ import React, { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { Link, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { LayoutDashboard, UserPlus, Users, CalendarCheck, Calculator, Landmark, BarChart3, ShieldCheck, Settings, Bell, Moon, Sun, LogOut, Mail, Menu, X, CalendarDays, CalendarPlus, FileText, ClipboardList, Cake, Sparkles, UserCircle, Megaphone, Briefcase, PhoneCall, Video, ScrollText, LifeBuoy, RefreshCw } from "lucide-react";
-import { useTheme, useToast } from "./providers";
+import { LayoutDashboard, UserPlus, Users, CalendarCheck, Calculator, Landmark, BarChart3, ShieldCheck, Settings, Bell, Moon, Sun, LogOut, Mail, Menu, X, CalendarDays, CalendarPlus, FileText, ClipboardList, Cake, Sparkles, UserCircle, Megaphone, Briefcase, PhoneCall, Video, ScrollText, LifeBuoy, RefreshCw, MapPin } from "lucide-react";
+import { BRANCH_OPTIONS, useBranch, useTheme, useToast } from "./providers";
 import { Button, Modal } from "./ui/primitives";
 import { getTodayDate } from "../lib/utils";
 const NAV_ITEMS = [
@@ -36,6 +36,7 @@ export function DashboardShell() {
     const navigate = useNavigate();
     const qc = useQueryClient();
     const { theme, toggleTheme } = useTheme();
+    const { branch, setBranch } = useBranch();
     const { toast } = useToast();
     const [sidebarOpen, setSidebarOpen] = useState(false);
     const [notifOpen, setNotifOpen] = useState(false);
@@ -67,6 +68,7 @@ export function DashboardShell() {
         },
     });
     const user = meData?.user;
+    const showBranchSwitcher = Boolean(user && ["ADMIN", "HR", "ACCOUNTS"].includes(user.role));
     const isBirthdayToday = Boolean(user?.isBirthdayToday);
     useEffect(() => {
         const root = document.documentElement;
@@ -231,16 +233,42 @@ export function DashboardShell() {
       </aside>
 
       <div className="flex-1 flex flex-col min-w-0 lg:pl-64 min-h-screen">
-        <header className="birthday-topbar sticky top-0 z-30 h-16 bg-white/85 dark:bg-slate-900/85 backdrop-blur-md border-b border-slate-200/80 dark:border-slate-800/80 px-4 lg:px-8 flex items-center justify-between">
-          <div className="flex items-center gap-2.5 min-w-0">
+        <header className="birthday-topbar sticky top-0 z-30 h-16 bg-white/85 dark:bg-slate-900/85 backdrop-blur-md border-b border-slate-200/80 dark:border-slate-800/80 px-3 sm:px-4 lg:px-8 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
             <button onClick={() => setSidebarOpen(true)} className="lg:hidden p-2 -ml-1 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0" aria-label="Open menu">
               <Menu className="w-5 h-5"/>
             </button>
-            <div className="flex items-center gap-2 min-w-0">
+            <div className={`items-center gap-2 min-w-0 ${showBranchSwitcher ? "hidden md:flex" : "flex"}`}>
               <h1 className="text-sm sm:text-base font-semibold text-slate-800 dark:text-slate-100 truncate">
                 {currentNav?.label || "CorporateMart"}
               </h1>
             </div>
+            {showBranchSwitcher && (
+              <div
+                role="tablist"
+                aria-label="Select office branch"
+                className="inline-flex items-center gap-0.5 p-1 rounded-xl bg-slate-100/90 dark:bg-slate-800/90 border border-slate-200/80 dark:border-slate-700/80 shrink-0"
+              >
+                <MapPin className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400 ml-1.5 mr-0.5 shrink-0 hidden sm:block"/>
+                {BRANCH_OPTIONS.map((opt) => {
+                  const active = branch === opt.value;
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => setBranch(opt.value)}
+                      className={`px-2.5 sm:px-3 py-1 rounded-lg text-[11px] sm:text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${active
+                        ? "bg-white dark:bg-slate-900 text-sky-700 dark:text-sky-300 shadow-xs ring-1 ring-slate-200/80 dark:ring-slate-700"
+                        : "text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200"}`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
           <div className="flex items-center gap-2">

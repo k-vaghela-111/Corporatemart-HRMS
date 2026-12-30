@@ -20,9 +20,11 @@ const mail_1 = require("../lib/mail");
 const cache_1 = require("../lib/cache");
 const route_utils_1 = require("../lib/route-utils");
 const email_template_1 = require("../lib/email-template");
+const branch_1 = require("../lib/branch");
 const router = (0, express_1.Router)();
 const optionalTrimmed = (max = 200) => zod_1.z.string().trim().max(max).optional();
 const updateEmployeeSchema = zod_1.z.object({
+    branch: zod_1.z.enum(["AHMEDABAD", "CHENNAI"]).optional(),
     personal: zod_1.z.object({
         fullName: zod_1.z.string().trim().min(2).max(160).optional(),
         dob: optionalTrimmed(40),
@@ -115,6 +117,7 @@ router.get("/", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route_utils_1.asyn
     const department = String(req.query.department || "");
     const status = String(req.query.status || "");
     const search = String(req.query.search || "").trim();
+    const branch = (0, branch_1.getRequestBranch)(req);
     await (0, db_1.connectDB)();
     const filter = { deletedAt: null };
     if (department && department !== "ALL")
@@ -131,7 +134,7 @@ router.get("/", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route_utils_1.asyn
         ];
     }
     const [employees, salaryList] = await Promise.all([
-        Employee_1.Employee.find(filter)
+        Employee_1.Employee.find((0, branch_1.mergeBranchFilter)(filter, branch))
             .select("-identity.aadhaarEnc -identity.panEnc -bank.accountEnc -identity.aadhaarHash -identity.panHash -documents -family -education -health")
             .sort({ employeeCode: 1 })
             .lean(),
@@ -149,9 +152,9 @@ router.get("/", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route_utils_1.asyn
             missingDocs.push("PAN");
         if (!emp.bank?.chequeKey)
             missingDocs.push("Bank Account PDF");
-        return { ...emp, salaryStructure: sal || null, missingDocs };
+        return { ...emp, branch: (0, branch_1.normalizeBranch)(emp.branch), salaryStructure: sal || null, missingDocs };
     });
-    res.json({ employees: enriched });
+    res.json({ employees: enriched, branch });
 }));
 router.get("/me", (0, auth_1.requireRole)(["EMPLOYEE"]), (0, route_utils_1.asyncHandler)(async (req, res) => {
     if (!req.user.employeeId) {
@@ -241,7 +244,7 @@ router.get("/:id", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route_utils_1.v
         certificate: emp.documents?.certificateKey || emp.education?.certificateKey || "",
     };
     res.json({
-        employee: emp,
+        employee: { ...emp, branch: (0, branch_1.normalizeBranch)(emp.branch) },
         salaryStructure: salary,
         recentAttendance,
         payrollHistory,
@@ -329,6 +332,11 @@ router.patch("/:id", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route_utils_1
     }
     const updatedSections = [];
     let shouldInvalidateBirthday = false;
+    if (parsed.data.branch !== undefined) {
+        emp.branch = (0, branch_1.normalizeBranch)(parsed.data.branch);
+        updatedSections.push("branch");
+        shouldInvalidateBirthday = true;
+    }
     if (parsed.data.personal) {
         const p = parsed.data.personal;
         for (const [k, v] of Object.entries(p)) {

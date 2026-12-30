@@ -1,6 +1,27 @@
-import React, { createContext, useContext, useEffect, useState } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { CheckCircle2, AlertCircle, Info, X } from "lucide-react";
+export const BRANCH_OPTIONS = [
+    { value: "AHMEDABAD", label: "Ahmedabad", shortLabel: "AMD" },
+    { value: "CHENNAI", label: "Chennai", shortLabel: "CHN" },
+];
+const BranchContext = createContext({
+    branch: "AHMEDABAD",
+    branchLabel: "Ahmedabad",
+    setBranch: () => { },
+});
+export function useBranch() {
+    return useContext(BranchContext);
+}
+function readInitialBranch() {
+    try {
+        const saved = localStorage.getItem("cm_branch");
+        return String(saved || "").toUpperCase() === "CHENNAI" ? "CHENNAI" : "AHMEDABAD";
+    }
+    catch {
+        return "AHMEDABAD";
+    }
+}
 const ThemeContext = createContext({
     theme: "light",
     toggleTheme: () => { },
@@ -24,7 +45,69 @@ export function Providers({ children }) {
         },
     }));
     const [theme, setTheme] = useState("light");
+    const [branch, setBranchState] = useState(readInitialBranch);
+    const branchRef = useRef(branch);
     const [toasts, setToasts] = useState([]);
+    useEffect(() => {
+        branchRef.current = branch;
+    }, [branch]);
+    useEffect(() => {
+        if (typeof window === "undefined" || typeof window.fetch !== "function")
+            return;
+        const origFetch = window.fetch.bind(window);
+        const wrappedFetch = (input, init) => {
+            let urlStr = "";
+            if (typeof input === "string")
+                urlStr = input;
+            else if (input instanceof URL)
+                urlStr = input.toString();
+            else if (input && typeof input === "object" && "url" in input)
+                urlStr = String(input.url || "");
+            const isSameOriginApi = urlStr.startsWith("/api/") || urlStr.startsWith(`${window.location.origin}/api/`);
+            if (!isSameOriginApi) {
+                return origFetch(input, init);
+            }
+            const headers = new Headers(input instanceof Request ? input.headers : undefined);
+            if (init?.headers) {
+                new Headers(init.headers).forEach((v, k) => headers.set(k, v));
+            }
+            if (!headers.has("x-branch")) {
+                headers.set("X-Branch", branchRef.current);
+            }
+            return origFetch(input, { ...init, headers });
+        };
+        window.fetch = wrappedFetch;
+        return () => {
+            if (window.fetch === wrappedFetch) {
+                window.fetch = origFetch;
+            }
+        };
+    }, []);
+    const toast = useCallback((title, type = "info") => {
+        const id = Math.random().toString(36).slice(2);
+        setToasts((prev) => [...prev, { id, title, type }]);
+        setTimeout(() => {
+            setToasts((prev) => prev.filter((t) => t.id !== id));
+        }, 4000);
+    }, []);
+    const setBranch = useCallback((next) => {
+        const normalized = String(next || "").toUpperCase() === "CHENNAI" ? "CHENNAI" : "AHMEDABAD";
+        if (normalized === branchRef.current)
+            return;
+        branchRef.current = normalized;
+        setBranchState(normalized);
+        try {
+            localStorage.setItem("cm_branch", normalized);
+        }
+        catch {
+            // ignore storage quota errors
+        }
+        queryClient.invalidateQueries({
+            predicate: (q) => q.queryKey[0] !== "auth-me" && q.queryKey[0] !== "dev-emails",
+        });
+        toast(`Switched to ${normalized === "CHENNAI" ? "Chennai" : "Ahmedabad"} branch`, "info");
+    }, [queryClient, toast]);
+    const branchLabel = branch === "CHENNAI" ? "Chennai" : "Ahmedabad";
     useEffect(() => {
         const saved = localStorage.getItem("hr_theme");
         if (saved === "dark") {
@@ -40,17 +123,11 @@ export function Providers({ children }) {
             return next;
         });
     };
-    const toast = (title, type = "info") => {
-        const id = Math.random().toString(36).slice(2);
-        setToasts((prev) => [...prev, { id, title, type }]);
-        setTimeout(() => {
-            setToasts((prev) => prev.filter((t) => t.id !== id));
-        }, 4000);
-    };
     return (<QueryClientProvider client={queryClient}>
       <ThemeContext.Provider value={{ theme, toggleTheme }}>
-        <ToastContext.Provider value={{ toast }}>
-          {children}
+        <BranchContext.Provider value={{ branch, branchLabel, setBranch }}>
+          <ToastContext.Provider value={{ toast }}>
+            {children}
           <div className="fixed bottom-4 left-3 right-3 sm:left-auto sm:right-4 z-[120] flex flex-col gap-2 sm:max-w-sm">
             {toasts.map((t) => (<div key={t.id} className={`flex items-center gap-2.5 px-4 py-3 rounded-xl shadow-lg border text-sm font-medium transition-all ${t.type === "success"
                 ? "bg-emerald-50 border-emerald-200 text-emerald-900 dark:bg-emerald-950 dark:border-emerald-800 dark:text-emerald-100"
@@ -66,7 +143,8 @@ export function Providers({ children }) {
                 </button>
               </div>))}
           </div>
-        </ToastContext.Provider>
+          </ToastContext.Provider>
+        </BranchContext.Provider>
       </ThemeContext.Provider>
     </QueryClientProvider>);
 }

@@ -24,18 +24,20 @@ const cache_1 = require("../lib/cache");
 const sunday_attendance_1 = require("../lib/sunday-attendance");
 const route_utils_1 = require("../lib/route-utils");
 const email_template_1 = require("../lib/email-template");
+const branch_1 = require("../lib/branch");
 exports.payrollRouter = (0, express_1.Router)();
 exports.accountsRouter = (0, express_1.Router)();
 exports.slipsRouter = (0, express_1.Router)();
 // --- PAYROLL ---
 exports.payrollRouter.get("/", (0, auth_1.requireRole)(["ADMIN", "HR", "ACCOUNTS"]), (0, route_utils_1.asyncHandler)(async (req, res) => {
     await (0, db_1.connectDB)();
+    const branch = (0, branch_1.getRequestBranch)(req);
     const filter = { deletedAt: null };
     if (req.user.role === "ACCOUNTS") {
         filter.status = { $ne: "HR_DRAFT" };
     }
-    const runs = await PayrollRun_1.PayrollRun.find(filter).sort({ month: -1, createdAt: -1 }).lean();
-    res.json({ runs });
+    const runs = await PayrollRun_1.PayrollRun.find((0, branch_1.mergeBranchFilter)(filter, branch)).sort({ month: -1, createdAt: -1 }).lean();
+    res.json({ runs, branch });
 }));
 exports.payrollRouter.post("/calculate", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route_utils_1.asyncHandler)(async (req, res) => {
     const parsed = zod_1.z
@@ -46,33 +48,42 @@ exports.payrollRouter.post("/calculate", (0, auth_1.requireRole)(["ADMIN", "HR"]
         return;
     }
     const { month } = parsed.data;
+    const branch = (0, branch_1.getRequestBranch)(req);
     await (0, db_1.connectDB)();
     await (0, sunday_attendance_1.ensureSundayAttendanceAutoFilled)().catch(() => null);
-    // Drop legacy unique month index if it exists so supplementary runs for mid-month joiners work
+    // Drop legacy unique month indexes if they exist without branch so Ahmedabad and Chennai drafts coexist
     try {
         const idxs = await PayrollRun_1.PayrollRun.collection.indexes();
         const uniqueMonthIdx = idxs.find((i) => i.name === "month_1" && i.unique);
         if (uniqueMonthIdx) {
             await PayrollRun_1.PayrollRun.collection.dropIndex("month_1");
         }
+        const oldDraftIdx = idxs.find((i) => i.name === "uniq_hr_draft_month" && !i.key?.branch);
+        if (oldDraftIdx) {
+            await PayrollRun_1.PayrollRun.collection.dropIndex("uniq_hr_draft_month");
+            await PayrollRun_1.PayrollRun.collection.createIndex(
+                { month: 1, branch: 1 },
+                { name: "uniq_hr_draft_month", unique: true, partialFilterExpression: { status: "HR_DRAFT", deletedAt: null } }
+            );
+        }
     }
     catch {
-        // Ignore if index already dropped or non-unique
+        // Ignore if index already dropped or recreated
     }
     const [existingDraftRun, nonDraftRun] = await Promise.all([
-        PayrollRun_1.PayrollRun.findOne({ month, status: "HR_DRAFT", deletedAt: null }),
-        PayrollRun_1.PayrollRun.findOne({ month, status: { $ne: "HR_DRAFT" }, deletedAt: null }).select("_id status").lean(),
+        PayrollRun_1.PayrollRun.findOne((0, branch_1.mergeBranchFilter)({ month, status: "HR_DRAFT", deletedAt: null }, branch)),
+        PayrollRun_1.PayrollRun.findOne((0, branch_1.mergeBranchFilter)({ month, status: { $ne: "HR_DRAFT" }, deletedAt: null }, branch)).select("_id status").lean(),
     ]);
     if (nonDraftRun) {
         res.status(400).json({
-            error: `Payroll for ${month} has already been submitted to Accounts.`,
+            error: `Payroll for ${month} (${branch_1.BRANCH_LABELS[branch]}) has already been submitted to Accounts.`,
         });
         return;
     }
-    const [settings, holidays, employees, salaryStructures, attendances] = await Promise.all([
+    const [settings, holidays, employees, salaryStructures] = await Promise.all([
         (0, cache_1.getCachedSettings)(),
         Holiday_1.Holiday.find({ date: { $regex: `^${month}` } }).select("date -_id").lean(),
-        Employee_1.Employee.find({
+        Employee_1.Employee.find((0, branch_1.mergeBranchFilter)({
             deletedAt: null,
             $or: [
                 { status: "ACTIVE" },
@@ -81,16 +92,17 @@ exports.payrollRouter.post("/calculate", (0, auth_1.requireRole)(["ADMIN", "HR"]
                     "exitInfo.lastWorkingDay": { $gte: `${month}-01` },
                 },
             ],
-        })
+        }, branch))
             .select("employeeCode personal.fullName personal.email employment.department employment.designation employment.dateOfJoining exitInfo.lastWorkingDay")
             .lean(),
         SalaryStructure_1.SalaryStructure.find({ isActive: true }).lean(),
-        Attendance_1.Attendance.find({ month }).select("employeeId date status overtimeHours lateMark earlyGoing inTime outTime -_id").lean(),
     ]);
     if (employees.length === 0) {
-        res.status(400).json({ error: `No eligible employees found for ${month}.` });
+        res.status(400).json({ error: `No eligible ${branch_1.BRANCH_LABELS[branch]} employees found for ${month}.` });
         return;
     }
+    const empIds = employees.map((e) => e._id);
+    const attendances = await Attendance_1.Attendance.find({ month, employeeId: { $in: empIds } }).select("employeeId date status overtimeHours lateMark earlyGoing inTime outTime -_id").lean();
     const salaryMap = new Map(salaryStructures.map((s) => [String(s.employeeId), s]));
     const attByEmp = new Map();
     for (const att of attendances) {
@@ -109,10 +121,11 @@ exports.payrollRouter.post("/calculate", (0, auth_1.requireRole)(["ADMIN", "HR"]
         if (!run) {
             try {
                 run = await PayrollRun_1.PayrollRun.findOneAndUpdate(
-                    { month, status: "HR_DRAFT", deletedAt: null },
+                    (0, branch_1.mergeBranchFilter)({ month, status: "HR_DRAFT", deletedAt: null }, branch),
                     {
                         $setOnInsert: {
                             month,
+                            branch,
                             status: "HR_DRAFT",
                             calculatedBy: req.user.userId,
                             calculatedAt: new Date(),
@@ -123,7 +136,7 @@ exports.payrollRouter.post("/calculate", (0, auth_1.requireRole)(["ADMIN", "HR"]
             }
             catch (err) {
                 if (err?.code === 11000) {
-                    run = await PayrollRun_1.PayrollRun.findOne({ month, status: "HR_DRAFT", deletedAt: null }).session(session ?? null);
+                    run = await PayrollRun_1.PayrollRun.findOne((0, branch_1.mergeBranchFilter)({ month, status: "HR_DRAFT", deletedAt: null }, branch)).session(session ?? null);
                 }
                 else {
                     throw err;
@@ -195,6 +208,7 @@ exports.payrollRouter.post("/calculate", (0, auth_1.requireRole)(["ADMIN", "HR"]
                     update: {
                         $set: {
                             month,
+                            branch,
                             employeeCode: emp.employeeCode,
                             employeeName: emp.personal.fullName,
                             employeeEmail: emp.personal.email,
@@ -238,7 +252,7 @@ exports.payrollRouter.post("/calculate", (0, auth_1.requireRole)(["ADMIN", "HR"]
         action: "PAYROLL_CALCULATED",
         entityType: "PayrollRun",
         entityId: String(result._id),
-        details: { month, employeeCount: result.employeeCount },
+        details: { month, branch, employeeCount: result.employeeCount },
     });
     res.json({ run: result });
 }));

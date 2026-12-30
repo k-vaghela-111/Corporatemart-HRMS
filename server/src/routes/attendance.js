@@ -23,6 +23,7 @@ const storage_1 = require("../lib/storage");
 const route_utils_1 = require("../lib/route-utils");
 const email_template_1 = require("../lib/email-template");
 const pagarguru_1 = require("../lib/pagarguru");
+const branch_1 = require("../lib/branch");
 async function getLockedEmployeeSet(month) {
     const nonDraftRuns = await PayrollRun_1.PayrollRun.find({
         month,
@@ -80,6 +81,8 @@ exports.attendanceRouter.get("/", (0, auth_1.requireRole)(["ADMIN", "HR", "EMPLO
     await (0, db_1.connectDB)();
     await (0, sunday_attendance_1.ensureSundayAttendanceAutoFilled)().catch(() => null);
     const empFilter = { deletedAt: null, status: "ACTIVE" };
+    const branch = (0, branch_1.getRequestBranch)(req);
+    let finalEmpFilter = empFilter;
     if (req.user.role === "EMPLOYEE") {
         if (!req.user.employeeId) {
             res.json({ records: [], employees: [], isLocked: false });
@@ -87,18 +90,27 @@ exports.attendanceRouter.get("/", (0, auth_1.requireRole)(["ADMIN", "HR", "EMPLO
         }
         empFilter._id = req.user.employeeId;
     }
+    else {
+        finalEmpFilter = (0, branch_1.mergeBranchFilter)(empFilter, branch);
+    }
+    const employees = await Employee_1.Employee.find(finalEmpFilter)
+        .select("employeeCode personal.fullName employment.department employment.designation branch")
+        .sort({ employeeCode: 1 })
+        .lean();
+    const empIds = employees.map((e) => e._id);
     const attFilter = date ? { date } : { month };
     if (req.user.role === "EMPLOYEE" && req.user.employeeId) {
         attFilter.employeeId = req.user.employeeId;
     }
-    const [employees, records, lockDoc, holidays, nonDraftRuns, lockedItems] = await Promise.all([
-        Employee_1.Employee.find(empFilter)
-            .select("employeeCode personal.fullName employment.department employment.designation")
-            .sort({ employeeCode: 1 })
-            .lean(),
-        Attendance_1.Attendance.find(attFilter)
-            .select("employeeId date month status inTime outTime overtimeHours lateMark earlyGoing remarks")
-            .lean(),
+    else {
+        attFilter.employeeId = { $in: empIds };
+    }
+    const [records, lockDoc, holidays, nonDraftRuns, lockedItems] = await Promise.all([
+        empIds.length
+            ? Attendance_1.Attendance.find(attFilter)
+                .select("employeeId date month status inTime outTime overtimeHours lateMark earlyGoing remarks")
+                .lean()
+            : [],
         Attendance_1.AttendanceLock.findOne({ month }).lean(),
         Holiday_1.Holiday.find({ date: { $regex: `^${month}` } }).select("date name isOptional").lean(),
         PayrollRun_1.PayrollRun.find({ month, status: { $ne: "HR_DRAFT" }, deletedAt: null }).select("_id").lean(),
@@ -226,6 +238,8 @@ exports.attendanceRouter.get("/bdm-report", (0, auth_1.requireRole)(["ADMIN", "E
     await (0, db_1.connectDB)();
     await (0, sunday_attendance_1.ensureSundayAttendanceAutoFilled)().catch(() => null);
     const empFilter = { deletedAt: null, status: "ACTIVE" };
+    const branch = (0, branch_1.getRequestBranch)(req);
+    let finalEmpFilter = empFilter;
     if (req.user.role === "EMPLOYEE") {
         if (!req.user.employeeId) {
             res.json({ month, employees: [], summary: null, dailyLogs: [], todayRecord: null });
@@ -238,8 +252,9 @@ exports.attendanceRouter.get("/bdm-report", (0, auth_1.requireRole)(["ADMIN", "E
             empFilter["employment.department"] = department;
         if (targetEmpId)
             empFilter._id = targetEmpId;
+        finalEmpFilter = (0, branch_1.mergeBranchFilter)(empFilter, branch);
     }
-    const employees = await Employee_1.Employee.find(empFilter)
+    const employees = await Employee_1.Employee.find(finalEmpFilter)
         .select("employeeCode personal.fullName personal.email personal.profilePhotoKey employment.department employment.designation employment.dateOfJoining leaveBalances")
         .sort({ employeeCode: 1 })
         .lean();
@@ -402,12 +417,13 @@ exports.attendanceRouter.post("/bulk", (0, auth_1.requireRole)(["ADMIN", "HR"]),
         res.status(423).json({ error: `Attendance for ${month} is locked.` });
         return;
     }
+    const branch = (0, branch_1.getRequestBranch)(req);
     if (action === "COPY_YESTERDAY") {
         const dt = new Date(date + "T00:00:00Z");
         dt.setUTCDate(dt.getUTCDate() - 1);
         const yesterday = dt.toISOString().slice(0, 10);
         const [activeEmps, prevRecords] = await Promise.all([
-            Employee_1.Employee.find({ deletedAt: null, status: "ACTIVE" }).select("_id").lean(),
+            Employee_1.Employee.find((0, branch_1.mergeBranchFilter)({ deletedAt: null, status: "ACTIVE" }, branch)).select("_id").lean(),
             Attendance_1.Attendance.find({ date: yesterday }).lean(),
         ]);
         const activeEmpSet = new Set(activeEmps.map((e) => String(e._id)));
@@ -448,7 +464,7 @@ exports.attendanceRouter.post("/bulk", (0, auth_1.requireRole)(["ADMIN", "HR"]),
     const empFilter = { deletedAt: null, status: "ACTIVE" };
     if (employeeIds?.length)
         empFilter._id = { $in: employeeIds };
-    const allEmployees = await Employee_1.Employee.find(empFilter).select("_id").lean();
+    const allEmployees = await Employee_1.Employee.find((0, branch_1.mergeBranchFilter)(empFilter, branch)).select("_id").lean();
     const employees = allEmployees.filter((e) => !lockedSet.has(String(e._id)));
     const skippedLocked = allEmployees.length - employees.length;
     const ops = employees.map((e) => ({
@@ -551,10 +567,12 @@ exports.attendanceRouter.get("/export", (0, auth_1.requireRole)(["ADMIN", "HR"])
         return;
     }
     await (0, db_1.connectDB)();
-    const [employees, records] = await Promise.all([
-        Employee_1.Employee.find({ deletedAt: null }).select("employeeCode personal.fullName").lean(),
-        Attendance_1.Attendance.find({ month }).sort({ date: 1 }).lean(),
-    ]);
+    const branch = (0, branch_1.getRequestBranch)(req);
+    const employees = await Employee_1.Employee.find((0, branch_1.mergeBranchFilter)({ deletedAt: null }, branch)).select("employeeCode personal.fullName").lean();
+    const empIds = employees.map((e) => e._id);
+    const records = empIds.length
+        ? await Attendance_1.Attendance.find({ month, employeeId: { $in: empIds } }).sort({ date: 1 }).lean()
+        : [];
     const empMap = new Map(employees.map((e) => [String(e._id), e]));
     const rows = [
         ["EmployeeCode", "EmployeeName", "Date", "Status", "InTime", "OutTime", "TotalHours", "LateMark", "EarlyLeaving", "PunchOutMiss"].join(","),
@@ -673,6 +691,11 @@ exports.leavesRouter.get("/", (0, auth_1.requireRole)(["ADMIN", "HR", "EMPLOYEE"
             return;
         }
         filter.employeeId = req.user.employeeId;
+    }
+    else {
+        const branch = (0, branch_1.getRequestBranch)(req);
+        const branchEmps = await Employee_1.Employee.find((0, branch_1.mergeBranchFilter)({ deletedAt: null }, branch)).select("_id").lean();
+        filter.employeeId = { $in: branchEmps.map((e) => e._id) };
     }
     const leaves = await Leave_1.Leave.find(filter)
         .populate("employeeId", "employeeCode personal.fullName employment.department leaveBalances")

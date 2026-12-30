@@ -11,6 +11,7 @@ exports.onboardingSubmitSchema = zod_1.z.object({
     honeypot: zod_1.z.string().max(0, "Invalid submission").optional(),
     referenceNo: zod_1.z.string().optional(), // present when updating correction
     onboardingToken: zod_1.z.string().trim().optional(),
+    branch: zod_1.z.enum(["AHMEDABAD", "CHENNAI"]).optional(),
     personal: zod_1.z.object({
         fullName: zod_1.z.string().min(2, "Full name is required"),
         dob: zod_1.z.string().min(4, "Date of birth is required"),
@@ -91,6 +92,7 @@ exports.onboardingSubmitSchema = zod_1.z.object({
 exports.approveOnboardingSchema = zod_1.z.object({
     action: zod_1.z.enum(["APPROVE", "REJECT", "REQUEST_CORRECTION"]),
     remarks: zod_1.z.string().optional(),
+    branch: zod_1.z.enum(["AHMEDABAD", "CHENNAI"]).optional(),
     employment: zod_1.z
         .object({
         department: zod_1.z.string().min(2),

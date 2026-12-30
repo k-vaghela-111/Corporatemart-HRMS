@@ -10,6 +10,7 @@
     "build": "node -c src/app.js && node -c src/index.js",
     "start": "node src/index.js",
     "seed": "node src/scripts/seed.js",
+    "seed:chennai": "node src/scripts/seed-chennai.js",
     "seed:reset": "node src/scripts/seed.js --reset",
     "test": "vitest run"
   },

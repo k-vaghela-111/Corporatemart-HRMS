@@ -49,6 +49,12 @@ const PayrollItemSchema = new mongoose_1.Schema({
         index: true,
     },
     month: { type: String, required: true, index: true },
+    branch: {
+        type: String,
+        enum: ["AHMEDABAD", "CHENNAI"],
+        default: "AHMEDABAD",
+        index: true,
+    },
     employeeCode: { type: String, required: true },
     employeeName: { type: String, required: true },
     employeeEmail: { type: String, required: true },
@@ -126,6 +132,7 @@ const PayrollItemSchema = new mongoose_1.Schema({
 PayrollItemSchema.index({ runId: 1, employeeId: 1 }, { unique: true, partialFilterExpression: { deletedAt: null } });
 PayrollItemSchema.index({ deletedAt: 1, runId: 1, employeeCode: 1 });
 PayrollItemSchema.index({ deletedAt: 1, month: 1, employeeCode: 1 });
+PayrollItemSchema.index({ deletedAt: 1, branch: 1, month: 1, employeeCode: 1 });
 PayrollItemSchema.index({ deletedAt: 1, month: 1, attendanceLocked: 1 });
 PayrollItemSchema.index({ deletedAt: 1, employeeId: 1, month: -1 });
 PayrollItemSchema.index({ deletedAt: 1, paymentStatus: 1, sentBackToHr: 1 });

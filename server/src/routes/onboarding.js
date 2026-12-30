@@ -27,6 +27,7 @@ const cache_1 = require("../lib/cache");
 const email_template_1 = require("../lib/email-template");
 const onboarding_welcome_1 = require("../lib/onboarding-welcome");
 const route_utils_1 = require("../lib/route-utils");
+const branch_1 = require("../lib/branch");
 const router = (0, express_1.Router)();
 router.get("/status", async (req, res) => {
     const settings = await (0, cache_1.getCachedSettings)();
@@ -220,6 +221,7 @@ router.post("/submit", async (req, res) => {
             res.json({ referenceNo: existing.referenceNo, status: existing.status });
             return;
         }
+        let submissionBranch = (0, branch_1.normalizeBranch)(data.branch);
         const inviteToken = String(data.onboardingToken || "").trim();
         if (inviteToken) {
             if (inviteToken.length < 12) {
@@ -231,7 +233,7 @@ router.post("/submit", async (req, res) => {
             const invitedLead = await HiringLead_1.HiringLead.findOne({
                 onboardingToken: inviteToken,
                 deletedAt: null,
-            }).select("email").lean();
+            }).select("email branch").lean();
             if (!invitedLead) {
                 res.status(403).json({
                     error: "Invalid or expired onboarding invitation link. Please contact HR.",
@@ -243,6 +245,9 @@ router.post("/submit", async (req, res) => {
                     error: `Please submit using the invited email address (${invitedLead.email}).`,
                 });
                 return;
+            }
+            if (invitedLead.branch) {
+                submissionBranch = (0, branch_1.normalizeBranch)(invitedLead.branch);
             }
         }
         const dupEmp = await Employee_1.Employee.findOne({
@@ -282,6 +287,7 @@ router.post("/submit", async (req, res) => {
             .toUpperCase()}`;
         const created = await OnboardingSubmission_1.OnboardingSubmission.create({
             referenceNo,
+            branch: submissionBranch,
             status: "PENDING_REVIEW",
             personal: { ...data.personal, email: emailLower },
             family: data.family,
@@ -423,6 +429,7 @@ router.post("/lookup", async (req, res) => {
 router.get("/", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route_utils_1.asyncHandler)(async (req, res) => {
     const status = String(req.query.status || "");
     const search = String(req.query.search || "").trim();
+    const branch = (0, branch_1.getRequestBranch)(req);
     await (0, db_1.connectDB)();
     const filter = { deletedAt: null };
     if (status && status !== "ALL")
@@ -436,15 +443,16 @@ router.get("/", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route_utils_1.asyn
             { "personal.phone": { $regex: safeSearch, $options: "i" } },
         ];
     }
-    const submissions = await OnboardingSubmission_1.OnboardingSubmission.find(filter)
+    const submissions = await OnboardingSubmission_1.OnboardingSubmission.find((0, branch_1.mergeBranchFilter)(filter, branch))
         .select("-identity.aadhaarEnc -identity.panEnc -bank.accountEnc -identity.aadhaarHash -identity.panHash -bank.accountHash")
         .sort({ createdAt: -1 })
         .lean();
     const enriched = await Promise.all(submissions.map(async (s) => ({
         ...s,
+        branch: (0, branch_1.normalizeBranch)(s.branch),
         profilePhotoUrl: await safeSign(s.profilePhotoKey),
     })));
-    res.json({ submissions: enriched });
+    res.json({ submissions: enriched, branch });
 }));
 async function safeSign(key) {
     if (!key)
@@ -497,7 +505,7 @@ router.get("/:id", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route_utils_1.v
         experienceLetter: sub.previousEmployment?.experienceLetterKey || "",
         certificate: sub.education?.certificateKey || sub.previousEmployment?.certificateKey || "",
     };
-    res.json({ submission: sub, signedUrls, docKeys });
+    res.json({ submission: { ...sub, branch: (0, branch_1.normalizeBranch)(sub.branch) }, signedUrls, docKeys });
 }));
 router.post("/:id/review", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route_utils_1.validateObjectIdParam)("id"), (0, route_utils_1.asyncHandler)(async (req, res) => {
     const parsed = validators_1.approveOnboardingSchema.safeParse(req.body);
@@ -572,6 +580,7 @@ router.post("/:id/review", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route_u
     }
     const tempPassword = `CM-${crypto_1.default.randomBytes(3).toString("hex").toUpperCase()}`;
     const scheduledWelcomeDate = (0, onboarding_welcome_1.addDaysToDateStr)(employment.dateOfJoining, 5) || employment.dateOfJoining;
+    const employeeBranch = (0, branch_1.normalizeBranch)(parsed.data.branch || sub.branch);
     try {
         const result = await (0, db_1.withTransaction)(async (session) => {
             const count = await Employee_1.Employee.countDocuments({}, { session: session ?? undefined });
@@ -584,6 +593,7 @@ router.post("/:id/review", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route_u
             const [createdEmp] = await Employee_1.Employee.create([
                 {
                     employeeCode,
+                    branch: employeeBranch,
                     status: "ACTIVE",
                     onboardingId: sub._id,
                     personal: { ...sub.personal, profilePhotoKey: sub.profilePhotoKey },
@@ -699,6 +709,7 @@ router.post("/:id/review", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route_u
                 details: {
                     referenceNo: sub.referenceNo,
                     employeeCode: result.employeeCode,
+                    branch: employeeBranch,
                     department: employment.department,
                     scheduledWelcomeDate,
                 },

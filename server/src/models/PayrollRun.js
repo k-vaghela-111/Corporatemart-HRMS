@@ -37,6 +37,12 @@ exports.PayrollRun = void 0;
 const mongoose_1 = __importStar(require("mongoose"));
 const PayrollRunSchema = new mongoose_1.Schema({
     month: { type: String, required: true },
+    branch: {
+        type: String,
+        enum: ["AHMEDABAD", "CHENNAI"],
+        default: "AHMEDABAD",
+        index: true,
+    },
     status: {
         type: String,
         enum: [
@@ -84,9 +90,10 @@ const PayrollRunSchema = new mongoose_1.Schema({
     deletedAt: { type: Date, default: null },
 }, { timestamps: true });
 PayrollRunSchema.index({ deletedAt: 1, month: -1, createdAt: -1 });
+PayrollRunSchema.index({ deletedAt: 1, branch: 1, month: -1, createdAt: -1 });
 PayrollRunSchema.index({ deletedAt: 1, status: 1, month: -1 });
 PayrollRunSchema.index(
-    { month: 1 },
+    { month: 1, branch: 1 },
     { name: "uniq_hr_draft_month", unique: true, partialFilterExpression: { status: "HR_DRAFT", deletedAt: null } }
 );
 exports.PayrollRun = mongoose_1.default.models.PayrollRun ||

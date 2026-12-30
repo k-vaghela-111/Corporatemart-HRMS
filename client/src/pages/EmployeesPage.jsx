@@ -70,6 +70,7 @@ export default function EmployeesPage() {
     function handleExportExcel() {
         exportToExcel("employees-directory.xlsx", "Employees", [
             { header: "Emp ID", key: "employeeCode" },
+            { header: "Branch", value: (e) => e.branch === "CHENNAI" ? "Chennai" : "Ahmedabad" },
             { header: "Full Name", value: (e) => e.personal?.fullName || "" },
             { header: "Email", value: (e) => e.personal?.email || "" },
             { header: "Phone", value: (e) => e.personal?.phone || "" },

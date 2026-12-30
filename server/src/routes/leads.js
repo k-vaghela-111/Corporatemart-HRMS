@@ -26,6 +26,7 @@ const utils_1 = require("../lib/utils");
 const route_utils_1 = require("../lib/route-utils");
 const aptitude_bank_1 = require("../lib/aptitude-bank");
 const email_template_1 = require("../lib/email-template");
+const branch_1 = require("../lib/branch");
 
 const router = (0, express_1.Router)();
 
@@ -308,7 +309,9 @@ router.get("/", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req, res) => {
     const limit = isAdminExport ? 10000 : (Number.isFinite(limitRaw) && limitRaw > 0 ? Math.min(limitRaw, 500) : 20);
 
     await (0, db_1.connectDB)();
+    const branch = (0, branch_1.getRequestBranch)(req);
     const baseFilter = { deletedAt: null };
+    const scopedBaseFilter = (0, branch_1.mergeBranchFilter)(baseFilter, branch);
     const filter = { ...baseFilter };
     if (leadType === "MASTER_DATA" || leadType === "SELECTED_CANDIDATE") {
         filter.leadType = leadType;
@@ -349,21 +352,22 @@ router.get("/", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req, res) => {
     }
 
     const skip = (page - 1) * limit;
+    const scopedFilter = (0, branch_1.mergeBranchFilter)(filter, branch);
     const [leads, total, allCount, masterDataCount, selectedCandidateCount, activeCount, hotCount, scheduledCount, selectedCount] = await Promise.all([
-        HiringLead_1.HiringLead.find(filter)
+        HiringLead_1.HiringLead.find(scopedFilter)
             .select("-callLogs")
             .sort({ createdAt: -1, _id: -1 })
             .skip(skip)
             .limit(limit)
             .lean(),
-        HiringLead_1.HiringLead.countDocuments(filter),
-        HiringLead_1.HiringLead.countDocuments(baseFilter),
-        HiringLead_1.HiringLead.countDocuments({ ...baseFilter, leadType: "MASTER_DATA" }),
-        HiringLead_1.HiringLead.countDocuments({ ...baseFilter, leadType: "SELECTED_CANDIDATE" }),
-        HiringLead_1.HiringLead.countDocuments({ ...filter, finalStatus: { $nin: ["SELECTED", "REJECTED", "NOT_INTERESTED"] } }),
-        HiringLead_1.HiringLead.countDocuments({ ...filter, callStatus: "HOT" }),
-        HiringLead_1.HiringLead.countDocuments({ ...filter, interviewDate: { $ne: "" } }),
-        HiringLead_1.HiringLead.countDocuments({ ...filter, finalStatus: "SELECTED" }),
+        HiringLead_1.HiringLead.countDocuments(scopedFilter),
+        HiringLead_1.HiringLead.countDocuments(scopedBaseFilter),
+        HiringLead_1.HiringLead.countDocuments((0, branch_1.mergeBranchFilter)({ ...baseFilter, leadType: "MASTER_DATA" }, branch)),
+        HiringLead_1.HiringLead.countDocuments((0, branch_1.mergeBranchFilter)({ ...baseFilter, leadType: "SELECTED_CANDIDATE" }, branch)),
+        HiringLead_1.HiringLead.countDocuments((0, branch_1.mergeBranchFilter)({ ...filter, finalStatus: { $nin: ["SELECTED", "REJECTED", "NOT_INTERESTED"] } }, branch)),
+        HiringLead_1.HiringLead.countDocuments((0, branch_1.mergeBranchFilter)({ ...filter, callStatus: "HOT" }, branch)),
+        HiringLead_1.HiringLead.countDocuments((0, branch_1.mergeBranchFilter)({ ...filter, interviewDate: { $ne: "" } }, branch)),
+        HiringLead_1.HiringLead.countDocuments((0, branch_1.mergeBranchFilter)({ ...filter, finalStatus: "SELECTED" }, branch)),
     ]);
 
     res.json({
@@ -390,10 +394,11 @@ router.get("/daily-calls", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req,
     const today = (0, utils_1.getISTDateTime)().dateStr;
     const date = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.date || "")) ? String(req.query.date) : today;
     await (0, db_1.connectDB)();
-    const leads = await HiringLead_1.HiringLead.find({
+    const branch = (0, branch_1.getRequestBranch)(req);
+    const leads = await HiringLead_1.HiringLead.find((0, branch_1.mergeBranchFilter)({
         deletedAt: null,
         "callLogs.date": date,
-    })
+    }, branch))
         .select("name phone email city interestedRole callStatus callCount callLogs")
         .lean();
 
@@ -442,11 +447,12 @@ router.get("/calls-overview", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, rout
     const date = String(req.query.date || "ALL");
     const search = String(req.query.search || "").trim().toLowerCase();
     await (0, db_1.connectDB)();
+    const branch = (0, branch_1.getRequestBranch)(req);
     const filter = { deletedAt: null };
     if (date !== "ALL" && /^\d{4}-\d{2}-\d{2}$/.test(date)) {
         filter["callLogs.date"] = date;
     }
-    const leads = await HiringLead_1.HiringLead.find(filter)
+    const leads = await HiringLead_1.HiringLead.find((0, branch_1.mergeBranchFilter)(filter, branch))
         .select("name phone email city experience source interestedRole callStatus callCount interviewDate interviewTime screeningStatus pipelineStage callLogs updatedAt")
         .sort({ updatedAt: -1 })
         .limit(500)
@@ -557,7 +563,7 @@ router.get("/interviews", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route_ut
         ];
     }
 
-    const docs = await HiringLead_1.HiringLead.find(filter)
+    const docs = await HiringLead_1.HiringLead.find((0, branch_1.mergeBranchFilter)(filter, (0, branch_1.getRequestBranch)(req)))
         .select("-callLogs")
         .sort({ updatedAt: -1 })
         .limit(300)
@@ -697,6 +703,7 @@ router.post("/", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req, res) => {
     await (0, db_1.connectDB)();
     const created = await HiringLead_1.HiringLead.create({
         ...parsed.data,
+        branch: (0, branch_1.getRequestBranch)(req),
         email: parsed.data.email.toLowerCase(),
         createdBy: req.user.userId,
         updatedBy: req.user.userId,
@@ -745,6 +752,7 @@ router.post("/import", (0, auth_1.requireRole)(["ADMIN", "HR"]), memUpload.singl
 
             docs.push({
                 name,
+                branch: (0, branch_1.getRequestBranch)(req),
                 phone,
                 email,
                 city,

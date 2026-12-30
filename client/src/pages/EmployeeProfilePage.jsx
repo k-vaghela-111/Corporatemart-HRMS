@@ -212,6 +212,7 @@ export default function EmployeeProfilePage() {
     }
     function openEditWork() {
         setWorkForm({
+            branch: emp.branch === "CHENNAI" ? "CHENNAI" : "AHMEDABAD",
             department: emp.employment?.department || "",
             designation: emp.employment?.designation || "",
             dateOfJoining: emp.employment?.dateOfJoining || "",
@@ -237,6 +238,7 @@ export default function EmployeeProfilePage() {
         setSavingWork(true);
         try {
             const payload = {
+                branch: workForm.branch === "CHENNAI" ? "CHENNAI" : "AHMEDABAD",
                 employment: {
                     department: workForm.department,
                     designation: workForm.designation,
@@ -549,6 +551,9 @@ export default function EmployeeProfilePage() {
             <div className="flex flex-wrap items-center gap-2.5">
               <h1 className="text-2xl font-bold tracking-tight">{emp.personal.fullName}</h1>
               <StatusBadge status={emp.status}/>
+              <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-sky-50 text-sky-700 border border-sky-200 dark:bg-sky-950/60 dark:text-sky-300 dark:border-sky-800">
+                {emp.branch === "CHENNAI" ? "Chennai" : "Ahmedabad"} Branch
+              </span>
             </div>
             <p className="text-sm font-medium text-slate-600 dark:text-slate-300">
               {emp.employment.designation} &middot; {emp.employment.department}
@@ -979,6 +984,13 @@ export default function EmployeeProfilePage() {
         <form onSubmit={saveWorkDetails} className="space-y-4 max-h-[75vh] overflow-y-auto pr-1">
           <p className="text-xs font-bold uppercase text-slate-400">Employment Details</p>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <Label required>Office Branch</Label>
+              <Select value={workForm.branch || "AHMEDABAD"} onChange={(e) => setWorkForm((p) => ({ ...p, branch: e.target.value }))}>
+                <option value="AHMEDABAD">Ahmedabad</option>
+                <option value="CHENNAI">Chennai</option>
+              </Select>
+            </div>
             <div>
               <Label required>Department</Label>
               <Select value={workForm.department || ""} onChange={(e) => {

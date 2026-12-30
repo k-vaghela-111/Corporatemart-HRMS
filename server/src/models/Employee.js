@@ -37,6 +37,12 @@ exports.Employee = void 0;
 const mongoose_1 = __importStar(require("mongoose"));
 const EmployeeSchema = new mongoose_1.Schema({
     employeeCode: { type: String, required: true, unique: true },
+    branch: {
+        type: String,
+        enum: ["AHMEDABAD", "CHENNAI"],
+        default: "AHMEDABAD",
+        index: true,
+    },
     status: {
         type: String,
         enum: ["ACTIVE", "EXITED", "INACTIVE"],
@@ -147,6 +153,7 @@ const EmployeeSchema = new mongoose_1.Schema({
     deletedAt: { type: Date, default: null },
 }, { timestamps: true });
 EmployeeSchema.index({ deletedAt: 1, status: 1, employeeCode: 1 });
+EmployeeSchema.index({ deletedAt: 1, branch: 1, status: 1 });
 EmployeeSchema.index({ deletedAt: 1, "employment.department": 1 });
 EmployeeSchema.index({ deletedAt: 1, "employment.dateOfJoining": 1 });
 EmployeeSchema.index({ deletedAt: 1, status: 1, "exitInfo.lastWorkingDay": 1 });
