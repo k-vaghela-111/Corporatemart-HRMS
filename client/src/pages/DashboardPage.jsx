@@ -319,6 +319,7 @@ export default function DashboardPage() {
     function exportDrillExcel() {
         if (!filteredDrillRows.length)
             return;
+        const isCallsToday = drillData?.type === "calls_today" || drillType === "calls_today";
         const cols = [
             { header: "Code / ID", value: (r) => r.code || "-" },
             { header: "Name / Title", value: (r) => r.name || "-" },
@@ -326,8 +327,10 @@ export default function DashboardPage() {
             { header: "Email", value: (r) => r.email || "-" },
             { header: "Role / Dept", value: (r) => r.department ? `${r.department} / ${r.role || ""}` : (r.role || "-") },
             { header: "Status", value: (r) => r.status || "-" },
-            { header: "Caller / By", value: (r) => r.caller || "-" },
-            { header: "Date / Time", value: (r) => r.date || r.inTime || "-" },
+            ...(!isCallsToday ? [
+                { header: "Caller / By", value: (r) => r.caller || "-" },
+                { header: "Date / Time", value: (r) => r.date || r.inTime || "-" },
+            ] : []),
             { header: "Note", value: (r) => r.note || "" },
         ];
         exportToExcel(`${drillData?.type || "dashboard"}-${selectedMonth}.xlsx`, "Data", cols, filteredDrillRows);
@@ -1036,7 +1039,7 @@ export default function DashboardPage() {
                       <th className="px-3.5 py-2.5">Contact / ID</th>
                       <th className="px-3.5 py-2.5">Role / Dept</th>
                       <th className="px-3.5 py-2.5">Status</th>
-                      <th className="px-3.5 py-2.5">Details / Date</th>
+                      {drillType !== "calls_today" && <th className="px-3.5 py-2.5">Details / Date</th>}
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -1059,11 +1062,13 @@ export default function DashboardPage() {
                             {String(r.status || "-").replace(/_/g, " ")}
                           </span>
                         </td>
-                        <td className="px-3.5 py-3 text-slate-500 whitespace-nowrap">
-                          <div>{r.date || (r.inTime ? `In: ${r.inTime}${r.outTime ? ` · Out: ${r.outTime}` : ""}` : "-")}</div>
-                          {r.caller && <div className="text-[10px] text-slate-400">By {r.caller}</div>}
-                          {typeof r.calls === "number" && r.calls > 0 && <div className="text-[10px] text-slate-400">{r.calls} call{r.calls === 1 ? "" : "s"}</div>}
-                        </td>
+                        {drillType !== "calls_today" && (
+                          <td className="px-3.5 py-3 text-slate-500 whitespace-nowrap">
+                            <div>{r.date || (r.inTime ? `In: ${r.inTime}${r.outTime ? ` · Out: ${r.outTime}` : ""}` : "-")}</div>
+                            {r.caller && <div className="text-[10px] text-slate-400">By {r.caller}</div>}
+                            {typeof r.calls === "number" && r.calls > 0 && <div className="text-[10px] text-slate-400">{r.calls} call{r.calls === 1 ? "" : "s"}</div>}
+                          </td>
+                        )}
                       </tr>
                     ))}
                   </tbody>
