@@ -1286,11 +1286,10 @@ router.patch("/:id", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route_utils_1
     const { sendOffer, logCall, callNote, isJoiningLetter: _isJoiningLetter, ...updates } = parsed.data;
     if (updates.email !== undefined)
         updates.email = updates.email.toLowerCase();
-    const shouldLogCall = Boolean(logCall) || (updates.callStatus !== undefined && updates.callStatus !== "PENDING");
     Object.assign(lead, updates);
     lead.updatedBy = req.user.userId;
 
-    if (shouldLogCall) {
+    if (logCall) {
         const now = new Date();
         const todayStr = (0, utils_1.getISTDateTime)().dateStr;
         lead.callCount = (lead.callCount || 0) + 1;
@@ -1305,6 +1304,16 @@ router.patch("/:id", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route_utils_1
             note: callNote || "",
             calledByName: req.user.name || "HR",
         });
+    }
+    else if (updates.callStatus !== undefined && Array.isArray(lead.callLogs) && lead.callLogs.length > 0) {
+        const todayStr = (0, utils_1.getISTDateTime)().dateStr;
+        const lastLog = lead.callLogs[lead.callLogs.length - 1];
+        if (lastLog && lastLog.date === todayStr) {
+            lastLog.status = lead.callStatus;
+            if (callNote)
+                lastLog.note = callNote;
+            lead.markModified("callLogs");
+        }
     }
 
     let offerEmailSent = false;
