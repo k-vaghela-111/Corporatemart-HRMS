@@ -1,0 +1,6 @@
+{
+  "appUrl": "https://corporatemart-hrms.vercel.app",
+  "appName": "CorporateMart HRMS",
+  "checkUpdatesOnLaunch": true,
+  "updateCheckIntervalHours": 4
+}

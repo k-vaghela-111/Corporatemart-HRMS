@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>CorporateMart HRMS — Server Setup</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+    font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+    background: radial-gradient(circle at top, #0c2340 0%, #0b1120 55%, #070b14 100%);
+    color: #f8fafc;
+  }
+  .card {
+    width: 100%;
+    max-width: 460px;
+    background: rgba(15, 23, 42, 0.92);
+    border: 1px solid rgba(148, 163, 184, 0.22);
+    border-radius: 18px;
+    padding: 34px 30px;
+    box-shadow: 0 24px 64px rgba(0, 0, 0, 0.45);
+  }
+  .logo {
+    display: block;
+    height: 30px;
+    margin-bottom: 18px;
+  }
+  h1 {
+    margin: 0 0 8px 0;
+    font-size: 20px;
+    font-weight: 800;
+    letter-spacing: -0.02em;
+  }
+  p.sub {
+    margin: 0 0 22px 0;
+    font-size: 13px;
+    line-height: 1.5;
+    color: #94a3b8;
+  }
+  label {
+    display: block;
+    font-size: 12px;
+    font-weight: 700;
+    color: #cbd5e1;
+    margin-bottom: 6px;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+  }
+  input[type="url"] {
+    width: 100%;
+    padding: 12px 14px;
+    border-radius: 10px;
+    border: 1px solid #334155;
+    background: #0f172a;
+    color: #f8fafc;
+    font-size: 14px;
+    outline: none;
+    transition: border-color 0.15s;
+  }
+  input[type="url"]:focus {
+    border-color: #0ea5e9;
+    box-shadow: 0 0 0 3px rgba(14, 165, 233, 0.18);
+  }
+  .err {
+    margin-top: 10px;
+    padding: 9px 12px;
+    border-radius: 8px;
+    background: rgba(225, 29, 72, 0.14);
+    border: 1px solid rgba(251, 113, 133, 0.35);
+    color: #fda4af;
+    font-size: 12px;
+    display: none;
+  }
+  .btns {
+    display: flex;
+    gap: 10px;
+    margin-top: 18px;
+  }
+  button {
+    flex: 1;
+    padding: 11px 16px;
+    border-radius: 10px;
+    font-size: 13px;
+    font-weight: 700;
+    cursor: pointer;
+    border: none;
+    transition: opacity 0.15s, transform 0.08s;
+  }
+  button:active { transform: scale(0.99); }
+  .primary {
+    background: linear-gradient(135deg, #0284c7, #4f46e5);
+    color: #fff;
+  }
+  .primary:hover { opacity: 0.94; }
+  .secondary {
+    flex: 0 0 auto;
+    background: #1e293b;
+    color: #cbd5e1;
+    border: 1px solid #334155;
+  }
+  .footer {
+    margin-top: 18px;
+    padding-top: 14px;
+    border-top: 1px solid rgba(148, 163, 184, 0.16);
+    font-size: 11px;
+    color: #64748b;
+    display: flex;
+    justify-content: space-between;
+  }
+</style>
+</head>
+<body>
+  <div class="card">
+    <img src="../assets/logo-white.png" alt="CorporateMart" class="logo" />
+    <h1>Connect to Your HR Server</h1>
+    <p class="sub">Enter your live CorporateMart HRMS web address (for example, your Vercel URL). You can change this anytime from <strong>File → Change Server URL…</strong>.</p>
+
+    <form id="form">
+      <label for="url">Server URL</label>
+      <input id="url" type="url" placeholder="https://corporatemart-hrms.vercel.app" required autocomplete="url" />
+      <div id="err" class="err"></div>
+      <div class="btns">
+        <button type="submit" class="primary">Connect &amp; Open App</button>
+        <button type="button" id="resetBtn" class="secondary">Reset</button>
+      </div>
+    </form>
+
+    <div class="footer">
+      <span>CorporateMart Desktop App</span>
+      <span id="ver">v1.0.0</span>
+    </div>
+  </div>
+
+<script>
+  const form = document.getElementById("form");
+  const input = document.getElementById("url");
+  const errEl = document.getElementById("err");
+  const verEl = document.getElementById("ver");
+  const resetBtn = document.getElementById("resetBtn");
+
+  function showError(msg) {
+    errEl.textContent = msg;
+    errEl.style.display = msg ? "block" : "none";
+  }
+
+  (async () => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("error")) showError(params.get("error"));
+    if (window.desktopAPI) {
+      const cfg = await window.desktopAPI.getConfig();
+      if (cfg?.appUrl) input.value = cfg.appUrl;
+      if (cfg?.version) verEl.textContent = "v" + cfg.version;
+    }
+  })();
+
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    showError("");
+    if (!window.desktopAPI) return;
+    const res = await window.desktopAPI.saveUrl(input.value);
+    if (!res?.ok) showError(res?.error || "Invalid URL.");
+  });
+
+  resetBtn.addEventListener("click", async () => {
+    showError("");
+    if (!window.desktopAPI) return;
+    const res = await window.desktopAPI.resetUrl();
+    if (!res?.appUrl) input.value = "";
+  });
+</script>
+</body>
+</html>
