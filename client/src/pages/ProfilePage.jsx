@@ -1,8 +1,50 @@
 import React, { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { UserCircle, Mail, Phone, Calendar, ShieldCheck, KeyRound, Briefcase, MapPin, Save, Camera, Loader2 } from "lucide-react";
-import { BrandedLoader, Button, Card, ConfirmModal, Input, Label, PasswordInput, StatusBadge, Textarea } from "../components/ui/primitives";
+import {
+    UserCircle,
+    Mail,
+    Phone,
+    Calendar,
+    ShieldCheck,
+    KeyRound,
+    Briefcase,
+    MapPin,
+    Save,
+    Camera,
+    Loader2,
+    Users,
+    GraduationCap,
+    Landmark,
+    FileText,
+    Upload,
+} from "lucide-react";
+import {
+    BrandedLoader,
+    Button,
+    Card,
+    ConfirmModal,
+    Input,
+    Label,
+    Modal,
+    PasswordInput,
+    Select,
+    StatusBadge,
+    Textarea,
+} from "../components/ui/primitives";
+import { FileUpload } from "../components/ui/file-upload";
 import { useToast } from "../components/providers";
+
+const EMPLOYEE_DOC_DEFS = [
+    { field: "profilePhoto", label: "Profile Photo (JPG/PNG)", folder: "avatars", accept: "image/jpeg,image/png" },
+    { field: "aadhaar", label: "Aadhaar Front", folder: "onboarding", accept: "application/pdf,image/jpeg,image/png" },
+    { field: "aadhaarBack", label: "Aadhaar Back", folder: "onboarding", accept: "application/pdf,image/jpeg,image/png" },
+    { field: "panDoc", label: "PAN Document", folder: "onboarding", accept: "application/pdf,image/jpeg,image/png" },
+    { field: "cheque", label: "Bank Account Proof PDF", folder: "onboarding", accept: "application/pdf", acceptPdfOnly: true },
+    { field: "certificate", label: "Qualification Certificate", folder: "onboarding", accept: "application/pdf,image/jpeg,image/png" },
+    { field: "lastSlip", label: "Last Salary Slip", folder: "onboarding", accept: "application/pdf,image/jpeg,image/png" },
+    { field: "joiningLetter", label: "Joining Letter (Last Company)", folder: "onboarding", accept: "application/pdf,image/jpeg,image/png" },
+    { field: "experienceLetter", label: "Experience / Relieving Letter", folder: "onboarding", accept: "application/pdf,image/jpeg,image/png" },
+];
 
 export default function ProfilePage() {
     const qc = useQueryClient();
@@ -25,12 +67,41 @@ export default function ProfilePage() {
     const [email, setEmail] = useState("");
     const [phone, setPhone] = useState("");
     const [dob, setDob] = useState("");
+    const [gender, setGender] = useState("Male");
     const [currentAddress, setCurrentAddress] = useState("");
     const [permanentAddress, setPermanentAddress] = useState("");
     const [emergencyContactName, setEmergencyContactName] = useState("");
+    const [emergencyContactRelation, setEmergencyContactRelation] = useState("");
     const [emergencyContactPhone, setEmergencyContactPhone] = useState("");
+
+    const [fatherName, setFatherName] = useState("");
+    const [fatherPhone, setFatherPhone] = useState("");
+    const [motherName, setMotherName] = useState("");
+    const [spouseName, setSpouseName] = useState("");
+
+    const [highestQualification, setHighestQualification] = useState("");
+    const [institution, setInstitution] = useState("");
+    const [passingYear, setPassingYear] = useState("");
+    const [percentage, setPercentage] = useState("");
+    const [uan, setUan] = useState("");
+    const [lastSalary, setLastSalary] = useState("");
+    const [healthStatus, setHealthStatus] = useState("FIT");
+    const [healthDescription, setHealthDescription] = useState("");
+
+    const [aadhaarNumber, setAadhaarNumber] = useState("");
+    const [panNumber, setPanNumber] = useState("");
+    const [bankHolderName, setBankHolderName] = useState("");
+    const [bankName, setBankName] = useState("");
+    const [bankAccountNumber, setBankAccountNumber] = useState("");
+    const [bankIfsc, setBankIfsc] = useState("");
+    const [bankBranch, setBankBranch] = useState("");
+
     const [profilePhotoPreview, setProfilePhotoPreview] = useState("");
     const [uploadingPhoto, setUploadingPhoto] = useState(false);
+    const [uploadingDocField, setUploadingDocField] = useState("");
+    const [docsOpen, setDocsOpen] = useState(false);
+    const [docEdits, setDocEdits] = useState({});
+    const [savingDocs, setSavingDocs] = useState(false);
 
     const [savingProfile, setSavingProfile] = useState(false);
     const [confirmSaveOpen, setConfirmSaveOpen] = useState(false);
@@ -49,10 +120,32 @@ export default function ProfilePage() {
         setDob(profile.dob || "");
         setProfilePhotoPreview(profile.profilePhotoUrl || "");
         if (profile.employee) {
-            setCurrentAddress(profile.employee.currentAddress || "");
-            setPermanentAddress(profile.employee.permanentAddress || "");
-            setEmergencyContactName(profile.employee.emergencyContactName || "");
-            setEmergencyContactPhone(profile.employee.emergencyContactPhone || "");
+            const e = profile.employee;
+            setGender(e.gender || "Male");
+            setCurrentAddress(e.currentAddress || "");
+            setPermanentAddress(e.permanentAddress || "");
+            setEmergencyContactName(e.emergencyContactName || "");
+            setEmergencyContactRelation(e.emergencyContactRelation || "");
+            setEmergencyContactPhone(e.emergencyContactPhone || "");
+            setFatherName(e.family?.fatherName || "");
+            setFatherPhone(e.family?.fatherPhone || "");
+            setMotherName(e.family?.motherName || "");
+            setSpouseName(e.family?.spouseName || "");
+            setHighestQualification(e.education?.highestQualification || e.documents?.highestQualification || "");
+            setInstitution(e.education?.institution || "");
+            setPassingYear(e.education?.passingYear || "");
+            setPercentage(e.education?.percentage || "");
+            setUan(e.documents?.uan || "");
+            setLastSalary(e.documents?.lastSalary || "");
+            setHealthStatus(e.health?.status || "FIT");
+            setHealthDescription(e.health?.description || "");
+            setBankHolderName(e.bank?.holderName || "");
+            setBankName(e.bank?.bankName || "");
+            setBankIfsc(e.bank?.ifsc || "");
+            setBankBranch(e.bank?.branch || "");
+            setAadhaarNumber("");
+            setPanNumber("");
+            setBankAccountNumber("");
         }
     }, [profile]);
 
@@ -88,11 +181,8 @@ export default function ProfilePage() {
                 credentials: "include",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({
-                    name: (name || profile?.name || "").trim(),
-                    email: (email || profile?.email || "").trim(),
-                    phone: (phone || profile?.phone || "").trim(),
-                    dob: (dob || profile?.dob || "").trim(),
                     profilePhotoKey: upData.key,
+                    ...(emp ? { docKeys: { profilePhoto: upData.key } } : {}),
                 }),
             });
             const patchData = await patchRes.json().catch(() => ({}));
@@ -115,6 +205,122 @@ export default function ProfilePage() {
         }
     }
 
+    async function uploadSingleDoc(field, file, label, opts = {}) {
+        if (!file)
+            return;
+        if (file.size > 5 * 1024 * 1024) {
+            toast(`${label} exceeds 5 MB limit`, "error");
+            return;
+        }
+        const allowed = opts.acceptPdfOnly
+            ? ["application/pdf"]
+            : opts.folder === "avatars"
+                ? ["image/jpeg", "image/jpg", "image/png"]
+                : ["application/pdf", "image/jpeg", "image/jpg", "image/png"];
+        if (!allowed.includes(file.type)) {
+            toast(opts.acceptPdfOnly
+                ? `${label} must be a PDF file`
+                : opts.folder === "avatars"
+                    ? `${label} must be JPG or PNG`
+                    : `${label} must be PDF, JPG, or PNG`, "error");
+            return;
+        }
+        setUploadingDocField(field);
+        try {
+            const fd = new FormData();
+            fd.append("folder", opts.folder || "onboarding");
+            fd.append("file", file);
+            const upRes = await fetch("/api/files/upload", {
+                method: "POST",
+                credentials: "include",
+                body: fd,
+            });
+            const upData = await upRes.json().catch(() => ({}));
+            if (!upRes.ok || !upData.key) {
+                toast(upData.error || `Failed to upload ${label}`, "error");
+                return;
+            }
+            const patchRes = await fetch("/api/auth/profile", {
+                method: "PATCH",
+                credentials: "include",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ docKeys: { [field]: upData.key } }),
+            });
+            const patchData = await patchRes.json().catch(() => ({}));
+            if (!patchRes.ok) {
+                toast(patchData.error || `Failed to save ${label}`, "error");
+                return;
+            }
+            if (field === "profilePhoto" && patchData.user) {
+                qc.setQueryData(["auth-me"], { user: patchData.user });
+                setProfilePhotoPreview(URL.createObjectURL(file));
+            }
+            qc.invalidateQueries({ queryKey: ["auth-profile"] });
+            qc.invalidateQueries({ queryKey: ["auth-me"] });
+            toast(`${label} updated!`, "success");
+        }
+        finally {
+            setUploadingDocField("");
+        }
+    }
+
+    function openEditDocs() {
+        const k = emp?.docKeys || {};
+        setDocEdits({
+            profilePhoto: k.profilePhoto || "",
+            aadhaar: k.aadhaar || "",
+            aadhaarBack: k.aadhaarBack || "",
+            panDoc: k.panDoc || "",
+            cheque: k.cheque || "",
+            certificate: k.certificate || "",
+            lastSlip: k.lastSlip || "",
+            joiningLetter: k.joiningLetter || "",
+            experienceLetter: k.experienceLetter || "",
+        });
+        setDocsOpen(true);
+    }
+
+    async function handleSaveAllDocs(e) {
+        e.preventDefault();
+        setSavingDocs(true);
+        try {
+            const payload = {};
+            for (const [k, v] of Object.entries(docEdits)) {
+                if (v)
+                    payload[k] = v;
+            }
+            const res = await fetch("/api/auth/profile", {
+                method: "PATCH",
+                credentials: "include",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ docKeys: payload }),
+            });
+            const out = await res.json().catch(() => ({}));
+            if (!res.ok) {
+                toast(out.error || "Failed to update documents", "error");
+                return;
+            }
+            if (out.user) {
+                qc.setQueryData(["auth-me"], { user: out.user });
+            }
+            qc.invalidateQueries({ queryKey: ["auth-profile"] });
+            qc.invalidateQueries({ queryKey: ["auth-me"] });
+            setDocsOpen(false);
+            toast("Documents updated successfully!", "success");
+        }
+        finally {
+            setSavingDocs(false);
+        }
+    }
+
+    function openDocUrl(url, label) {
+        if (!url) {
+            toast(`${label} is not uploaded yet`, "error");
+            return;
+        }
+        window.open(url, "_blank", "noopener,noreferrer");
+    }
+
     async function handleSaveProfile() {
         setSavingProfile(true);
         try {
@@ -125,10 +331,50 @@ export default function ProfilePage() {
                 dob: dob.trim(),
             };
             if (emp) {
+                body.gender = gender;
                 body.currentAddress = currentAddress.trim();
                 body.permanentAddress = permanentAddress.trim();
                 body.emergencyContactName = emergencyContactName.trim();
+                body.emergencyContactRelation = emergencyContactRelation.trim();
                 body.emergencyContactPhone = emergencyContactPhone.trim();
+                body.family = {
+                    fatherName: fatherName.trim(),
+                    fatherPhone: fatherPhone.trim(),
+                    motherName: motherName.trim(),
+                    spouseName: spouseName.trim(),
+                };
+                body.education = {
+                    highestQualification: highestQualification.trim(),
+                    institution: institution.trim(),
+                    passingYear: passingYear.trim(),
+                    percentage: percentage.trim(),
+                };
+                body.health = {
+                    status: healthStatus,
+                    description: healthDescription.trim(),
+                };
+                body.documents = {
+                    uan: uan.trim(),
+                    lastSalary: lastSalary.trim(),
+                    highestQualification: highestQualification.trim(),
+                };
+                const identity = {};
+                if (aadhaarNumber.trim())
+                    identity.aadhaarNumber = aadhaarNumber.trim();
+                if (panNumber.trim())
+                    identity.panNumber = panNumber.trim().toUpperCase();
+                if (Object.keys(identity).length > 0)
+                    body.identity = identity;
+
+                const bank = {
+                    holderName: bankHolderName.trim(),
+                    bankName: bankName.trim(),
+                    ifsc: bankIfsc.trim().toUpperCase(),
+                    branch: bankBranch.trim(),
+                };
+                if (bankAccountNumber.trim())
+                    bank.accountNumber = bankAccountNumber.trim();
+                body.bank = bank;
             }
             const res = await fetch("/api/auth/profile", {
                 method: "PATCH",
@@ -144,6 +390,9 @@ export default function ProfilePage() {
             if (out.user) {
                 qc.setQueryData(["auth-me"], { user: out.user });
             }
+            setAadhaarNumber("");
+            setPanNumber("");
+            setBankAccountNumber("");
             qc.invalidateQueries({ queryKey: ["auth-profile"] });
             qc.invalidateQueries({ queryKey: ["employee-me"] });
             toast("Profile details updated successfully", "success");
@@ -197,13 +446,18 @@ export default function ProfilePage() {
         return <BrandedLoader label="Loading your profile..."/>;
     }
 
+    const docKeys = emp?.docKeys || {};
+    const docUrls = emp?.docUrls || {};
+
     return (
       <div className="space-y-6">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
-            <h1 className="text-2xl font-bold tracking-tight">My Profile &amp; Security</h1>
+            <h1 className="text-2xl font-bold tracking-tight">My Profile &amp; Documents</h1>
             <p className="text-sm text-slate-500">
-              View your account details, update contact information, and manage your login password.
+              {emp
+                  ? "Update your personal details, family, education, bank & KYC info, upload all documents, and manage your password."
+                  : "View your account details, update contact information, and manage your login password."}
             </p>
           </div>
           <StatusBadge status={profile.role}/>
@@ -274,7 +528,7 @@ export default function ProfilePage() {
                 <h3 className="text-base font-bold">Personal &amp; Contact Details</h3>
               </div>
 
-              <form onSubmit={onSubmitProfile} className="space-y-4">
+              <form onSubmit={onSubmitProfile} className="space-y-5">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
                     <Label required>Full Name</Label>
@@ -301,33 +555,184 @@ export default function ProfilePage() {
                       <Input type="date" value={dob} onChange={(e) => setDob(e.target.value)} className="pl-9"/>
                     </div>
                   </div>
+                  {emp && (
+                    <div>
+                      <Label>Gender</Label>
+                      <Select value={gender} onChange={(e) => setGender(e.target.value)}>
+                        <option value="Male">Male</option>
+                        <option value="Female">Female</option>
+                        <option value="Other">Other</option>
+                      </Select>
+                    </div>
+                  )}
                 </div>
 
                 {emp && (
-                  <div className="pt-4 border-t border-slate-200/80 dark:border-slate-800 space-y-4">
-                    <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-500">
-                      <MapPin className="w-3.5 h-3.5 text-sky-600"/>
-                      Address &amp; Emergency Contact
+                  <>
+                    <div className="pt-4 border-t border-slate-200/80 dark:border-slate-800 space-y-4">
+                      <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-500">
+                        <MapPin className="w-3.5 h-3.5 text-sky-600"/>
+                        Address &amp; Emergency Contact
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div>
+                          <Label>Current Address</Label>
+                          <Textarea rows={2} value={currentAddress} onChange={(e) => setCurrentAddress(e.target.value)} placeholder="Current residential address"/>
+                        </div>
+                        <div>
+                          <Label>Permanent Address</Label>
+                          <Textarea rows={2} value={permanentAddress} onChange={(e) => setPermanentAddress(e.target.value)} placeholder="Permanent address"/>
+                        </div>
+                        <div>
+                          <Label>Emergency Contact Name</Label>
+                          <Input value={emergencyContactName} onChange={(e) => setEmergencyContactName(e.target.value)} placeholder="Contact person name"/>
+                        </div>
+                        <div>
+                          <Label>Emergency Relation</Label>
+                          <Input value={emergencyContactRelation} onChange={(e) => setEmergencyContactRelation(e.target.value)} placeholder="e.g. Father / Spouse"/>
+                        </div>
+                        <div className="sm:col-span-2">
+                          <Label>Emergency Contact Phone</Label>
+                          <Input type="tel" value={emergencyContactPhone} onChange={(e) => setEmergencyContactPhone(e.target.value)} placeholder="Emergency phone number"/>
+                        </div>
+                      </div>
                     </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                      <div>
-                        <Label>Current Address</Label>
-                        <Textarea rows={2} value={currentAddress} onChange={(e) => setCurrentAddress(e.target.value)} placeholder="Current residential address"/>
+
+                    <div className="pt-4 border-t border-slate-200/80 dark:border-slate-800 space-y-4">
+                      <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-500">
+                        <Users className="w-3.5 h-3.5 text-sky-600"/>
+                        Family Details
                       </div>
-                      <div>
-                        <Label>Permanent Address</Label>
-                        <Textarea rows={2} value={permanentAddress} onChange={(e) => setPermanentAddress(e.target.value)} placeholder="Permanent address"/>
-                      </div>
-                      <div>
-                        <Label>Emergency Contact Name</Label>
-                        <Input value={emergencyContactName} onChange={(e) => setEmergencyContactName(e.target.value)} placeholder="Contact person name"/>
-                      </div>
-                      <div>
-                        <Label>Emergency Contact Phone</Label>
-                        <Input type="tel" value={emergencyContactPhone} onChange={(e) => setEmergencyContactPhone(e.target.value)} placeholder="Emergency phone number"/>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div>
+                          <Label>Father&apos;s Name</Label>
+                          <Input value={fatherName} onChange={(e) => setFatherName(e.target.value)} placeholder="Father's full name"/>
+                        </div>
+                        <div>
+                          <Label>Father&apos;s Phone</Label>
+                          <Input type="tel" value={fatherPhone} onChange={(e) => setFatherPhone(e.target.value)} placeholder="Father's mobile number"/>
+                        </div>
+                        <div>
+                          <Label>Mother&apos;s Name</Label>
+                          <Input value={motherName} onChange={(e) => setMotherName(e.target.value)} placeholder="Mother's full name"/>
+                        </div>
+                        <div>
+                          <Label>Spouse Name</Label>
+                          <Input value={spouseName} onChange={(e) => setSpouseName(e.target.value)} placeholder="Optional"/>
+                        </div>
                       </div>
                     </div>
-                  </div>
+
+                    <div className="pt-4 border-t border-slate-200/80 dark:border-slate-800 space-y-4">
+                      <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-500">
+                        <GraduationCap className="w-3.5 h-3.5 text-sky-600"/>
+                        Education, Health &amp; Previous Job
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div>
+                          <Label>Highest Qualification</Label>
+                          <Input value={highestQualification} onChange={(e) => setHighestQualification(e.target.value)} placeholder="e.g. BBA / B.Tech"/>
+                        </div>
+                        <div>
+                          <Label>Institution / University</Label>
+                          <Input value={institution} onChange={(e) => setInstitution(e.target.value)} placeholder="College / University name"/>
+                        </div>
+                        <div>
+                          <Label>Passing Year</Label>
+                          <Input value={passingYear} onChange={(e) => setPassingYear(e.target.value)} placeholder="e.g. 2023"/>
+                        </div>
+                        <div>
+                          <Label>Percentage / CGPA</Label>
+                          <Input value={percentage} onChange={(e) => setPercentage(e.target.value)} placeholder="e.g. 74% / 7.8"/>
+                        </div>
+                        <div>
+                          <Label>UAN</Label>
+                          <Input value={uan} onChange={(e) => setUan(e.target.value)} placeholder="Optional UAN number"/>
+                        </div>
+                        <div>
+                          <Label>Last Salary</Label>
+                          <Input value={lastSalary} onChange={(e) => setLastSalary(e.target.value)} placeholder="Optional previous salary"/>
+                        </div>
+                        <div>
+                          <Label>Health Status</Label>
+                          <Select value={healthStatus} onChange={(e) => setHealthStatus(e.target.value)}>
+                            <option value="FIT">Fit</option>
+                            <option value="HAS_CONCERN">Has Concern</option>
+                          </Select>
+                        </div>
+                        <div>
+                          <Label>Health Description</Label>
+                          <Input value={healthDescription} onChange={(e) => setHealthDescription(e.target.value)} placeholder="Optional notes"/>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="pt-4 border-t border-slate-200/80 dark:border-slate-800 space-y-4">
+                      <div>
+                        <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-500">
+                          <Landmark className="w-3.5 h-3.5 text-sky-600"/>
+                          Identity (KYC) &amp; Bank Details
+                        </div>
+                        <p className="text-xs text-slate-500 mt-1">
+                          Leave Aadhaar, PAN, or Bank Account Number blank to keep your existing saved value.
+                        </p>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div>
+                          <Label>New Aadhaar Number (12 digits)</Label>
+                          <Input
+                            value={aadhaarNumber}
+                            onChange={(e) => setAadhaarNumber(e.target.value.replace(/\D/g, ""))}
+                            placeholder={emp.identity?.aadhaarMasked || "12 digits"}
+                            maxLength={12}
+                            className="font-mono"
+                          />
+                        </div>
+                        <div>
+                          <Label>New PAN Number</Label>
+                          <Input
+                            value={panNumber}
+                            onChange={(e) => setPanNumber(e.target.value.toUpperCase())}
+                            placeholder={emp.identity?.panMasked || "ABCDE1234F"}
+                            maxLength={10}
+                            className="font-mono"
+                          />
+                        </div>
+                        <div>
+                          <Label>Account Holder Name</Label>
+                          <Input value={bankHolderName} onChange={(e) => setBankHolderName(e.target.value)}/>
+                        </div>
+                        <div>
+                          <Label>Bank Name</Label>
+                          <Input value={bankName} onChange={(e) => setBankName(e.target.value)}/>
+                        </div>
+                        <div>
+                          <Label>New Account Number</Label>
+                          <Input
+                            value={bankAccountNumber}
+                            onChange={(e) => setBankAccountNumber(e.target.value.replace(/\D/g, ""))}
+                            placeholder={emp.bank?.accountMasked || "9-18 digits"}
+                            maxLength={18}
+                            className="font-mono"
+                          />
+                        </div>
+                        <div>
+                          <Label>IFSC Code</Label>
+                          <Input
+                            value={bankIfsc}
+                            onChange={(e) => setBankIfsc(e.target.value.toUpperCase())}
+                            placeholder="HDFC0001234"
+                            maxLength={11}
+                            className="font-mono"
+                          />
+                        </div>
+                        <div className="sm:col-span-2">
+                          <Label>Bank Branch</Label>
+                          <Input value={bankBranch} onChange={(e) => setBankBranch(e.target.value)} placeholder="Branch name"/>
+                        </div>
+                      </div>
+                    </div>
+                  </>
                 )}
 
                 <div className="pt-2 flex justify-end">
@@ -338,6 +743,68 @@ export default function ProfilePage() {
                 </div>
               </form>
             </Card>
+
+            {emp && (
+              <Card className="p-5 sm:p-6 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <FileText className="w-5 h-5 text-sky-600"/>
+                    <div>
+                      <h3 className="text-base font-bold">My Documents &amp; Uploads</h3>
+                      <p className="text-xs text-slate-500">Upload or replace your KYC, bank, education, and employment documents (PDF, JPG, PNG · max 5 MB).</p>
+                    </div>
+                  </div>
+                  <Button size="sm" variant="outline" onClick={openEditDocs}>
+                    <Upload className="w-3.5 h-3.5"/> Upload / Update All
+                  </Button>
+                </div>
+
+                <div className="divide-y divide-slate-100 dark:divide-slate-800 rounded-xl border border-slate-200/80 dark:border-slate-800 overflow-hidden">
+                  {EMPLOYEE_DOC_DEFS.map((doc) => {
+                      const key = docKeys[doc.field] || "";
+                      const url = docUrls[doc.field] || "";
+                      const hasDoc = Boolean(key || url);
+                      const busy = uploadingDocField === doc.field;
+                      return (
+                        <div key={doc.field} className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-3 text-xs bg-white dark:bg-slate-900">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span className="font-medium text-slate-700 dark:text-slate-200">{doc.label}</span>
+                            <span className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${hasDoc
+                                ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300"
+                                : "bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300"}`}>
+                              {hasDoc ? "Uploaded" : "Pending"}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-2 shrink-0">
+                            {hasDoc && (
+                              <button type="button" onClick={() => openDocUrl(url, doc.label)} className="font-semibold text-sky-600 dark:text-sky-400 hover:underline cursor-pointer">
+                                Open ↗
+                              </button>
+                            )}
+                            <label className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition-colors ${busy
+                                ? "opacity-60 cursor-wait border-slate-200 text-slate-500"
+                                : "cursor-pointer border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200"}`}>
+                              {busy ? <Loader2 className="w-3 h-3 animate-spin"/> : <Upload className="w-3 h-3 text-sky-600"/>}
+                              <span>{busy ? "Uploading..." : hasDoc ? "Replace" : "Upload"}</span>
+                              <input
+                                type="file"
+                                accept={doc.accept}
+                                disabled={busy}
+                                className="hidden"
+                                onChange={(e) => {
+                                    const f = e.target.files?.[0];
+                                    e.target.value = "";
+                                    uploadSingleDoc(doc.field, f, doc.label, { folder: doc.folder, acceptPdfOnly: doc.acceptPdfOnly });
+                                }}
+                              />
+                            </label>
+                          </div>
+                        </div>
+                      );
+                  })}
+                </div>
+              </Card>
+            )}
 
             {emp && (
               <Card className="p-5 sm:p-6">
@@ -418,6 +885,27 @@ export default function ProfilePage() {
             </Card>
           </div>
         </div>
+
+        {emp && (
+          <Modal open={docsOpen} onClose={() => setDocsOpen(false)} title="Update All Documents" maxWidth="max-w-lg">
+            <form onSubmit={handleSaveAllDocs} className="space-y-4 max-h-[75vh] overflow-y-auto pr-1">
+              {EMPLOYEE_DOC_DEFS.map((doc) => (
+                <FileUpload
+                  key={doc.field}
+                  label={doc.label}
+                  folder={doc.folder}
+                  accept={doc.accept}
+                  value={docEdits[doc.field] || ""}
+                  onChange={(k) => setDocEdits((p) => ({ ...p, [doc.field]: k }))}
+                />
+              ))}
+              <div className="flex justify-end gap-2 pt-2">
+                <Button type="button" variant="outline" onClick={() => setDocsOpen(false)}>Cancel</Button>
+                <Button type="submit" disabled={savingDocs}>{savingDocs ? "Saving..." : "Save Documents"}</Button>
+              </div>
+            </form>
+          </Modal>
+        )}
 
         <ConfirmModal
           open={confirmSaveOpen}

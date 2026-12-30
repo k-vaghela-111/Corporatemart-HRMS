@@ -194,6 +194,31 @@ router.post("/refresh", async (req, res) => {
     const enrichedUser = await enrichUserBirthday(refreshedUser);
     res.json({ user: enrichedUser });
 });
+async function safeSignProfileFile(key) {
+    if (!key)
+        return "";
+    try {
+        return await storage_1.storageService.getSignedReadUrl(key);
+    }
+    catch {
+        return "";
+    }
+}
+function isSafeProfileFileKey(key) {
+    if (!key)
+        return false;
+    const s = String(key).trim();
+    if (!s || s.includes("..") || s.startsWith("/"))
+        return false;
+    return s.startsWith("avatars/") || s.startsWith("onboarding/");
+}
+const optionalProfileTrimmed = (max = 200) => zod_1.z.string().trim().max(max).optional();
+const safeDocKeySchema = zod_1.z
+    .string()
+    .trim()
+    .max(400)
+    .refine((v) => !v || isSafeProfileFileKey(v), "Invalid document file key")
+    .optional();
 router.get("/profile", auth_1.requireAuth, async (req, res) => {
     await (0, db_1.connectDB)();
     const dbUser = await User_1.User.findOne({ _id: req.user.userId, deletedAt: null })
@@ -214,19 +239,48 @@ router.get("/profile", auth_1.requireAuth, async (req, res) => {
     }
     const emp = dbUser.employeeId
         ? await Employee_1.Employee.findOne({ _id: dbUser.employeeId, deletedAt: null })
-            .select("employeeCode status personal.fullName personal.email personal.phone personal.dob personal.gender personal.profilePhotoKey personal.currentAddress personal.permanentAddress personal.emergencyContactName personal.emergencyContactPhone employment")
+            .select("-identity.aadhaarEnc -identity.panEnc -bank.accountEnc -identity.aadhaarHash -identity.panHash")
             .lean()
         : null;
     const photoKey = dbUser.profilePhotoKey || emp?.personal?.profilePhotoKey || "";
-    let profilePhotoUrl = "";
-    if (photoKey) {
-        try {
-            profilePhotoUrl = await storage_1.storageService.getSignedReadUrl(photoKey);
+    const certificateKey = emp?.documents?.certificateKey || emp?.education?.certificateKey || "";
+    const docKeys = emp
+        ? {
+            profilePhoto: photoKey,
+            aadhaar: emp.identity?.aadhaarFrontKey || "",
+            aadhaarBack: emp.identity?.aadhaarBackKey || "",
+            panDoc: emp.identity?.panDocKey || "",
+            cheque: emp.bank?.chequeKey || "",
+            certificate: certificateKey,
+            lastSlip: emp.documents?.lastSlipKey || "",
+            joiningLetter: emp.documents?.joiningLetterKey || "",
+            experienceLetter: emp.documents?.experienceLetterKey || "",
         }
-        catch {
-            profilePhotoUrl = "";
+        : null;
+    const [profilePhotoUrl, aadhaarUrl, aadhaarBackUrl, panDocUrl, chequeUrl, certificateUrl, lastSlipUrl, joiningLetterUrl, experienceLetterUrl] = await Promise.all([
+        safeSignProfileFile(photoKey),
+        safeSignProfileFile(docKeys?.aadhaar),
+        safeSignProfileFile(docKeys?.aadhaarBack),
+        safeSignProfileFile(docKeys?.panDoc),
+        safeSignProfileFile(docKeys?.cheque),
+        safeSignProfileFile(docKeys?.certificate),
+        safeSignProfileFile(docKeys?.lastSlip),
+        safeSignProfileFile(docKeys?.joiningLetter),
+        safeSignProfileFile(docKeys?.experienceLetter),
+    ]);
+    const docUrls = emp
+        ? {
+            profilePhoto: profilePhotoUrl,
+            aadhaar: aadhaarUrl,
+            aadhaarBack: aadhaarBackUrl,
+            panDoc: panDocUrl,
+            cheque: chequeUrl,
+            certificate: certificateUrl,
+            lastSlip: lastSlipUrl,
+            joiningLetter: joiningLetterUrl,
+            experienceLetter: experienceLetterUrl,
         }
-    }
+        : null;
     res.json({
         profile: {
             userId: String(dbUser._id),
@@ -255,7 +309,42 @@ router.get("/profile", auth_1.requireAuth, async (req, res) => {
                     currentAddress: emp.personal?.currentAddress || "",
                     permanentAddress: emp.personal?.permanentAddress || "",
                     emergencyContactName: emp.personal?.emergencyContactName || "",
+                    emergencyContactRelation: emp.personal?.emergencyContactRelation || "",
                     emergencyContactPhone: emp.personal?.emergencyContactPhone || "",
+                    family: {
+                        fatherName: emp.family?.fatherName || "",
+                        fatherPhone: emp.family?.fatherPhone || "",
+                        motherName: emp.family?.motherName || "",
+                        spouseName: emp.family?.spouseName || "",
+                    },
+                    education: {
+                        highestQualification: emp.education?.highestQualification || emp.documents?.highestQualification || "",
+                        institution: emp.education?.institution || "",
+                        passingYear: emp.education?.passingYear || "",
+                        percentage: emp.education?.percentage || "",
+                    },
+                    health: {
+                        status: emp.health?.status || "FIT",
+                        description: emp.health?.description || "",
+                    },
+                    identity: {
+                        aadhaarMasked: emp.identity?.aadhaarMasked || "",
+                        panMasked: emp.identity?.panMasked || "",
+                    },
+                    bank: {
+                        holderName: emp.bank?.holderName || "",
+                        bankName: emp.bank?.bankName || "",
+                        accountMasked: emp.bank?.accountMasked || "",
+                        ifsc: emp.bank?.ifsc || "",
+                        branch: emp.bank?.branch || "",
+                    },
+                    documents: {
+                        uan: emp.documents?.uan || "",
+                        lastSalary: emp.documents?.lastSalary || "",
+                        highestQualification: emp.documents?.highestQualification || emp.education?.highestQualification || "",
+                    },
+                    docKeys,
+                    docUrls,
                 }
                 : null,
         },
@@ -264,90 +353,240 @@ router.get("/profile", auth_1.requireAuth, async (req, res) => {
 router.patch("/profile", auth_1.requireAuth, async (req, res) => {
     const parsed = zod_1.z
         .object({
-        name: zod_1.z.string().trim().min(2, "Name must be at least 2 characters").max(120),
-        email: zod_1.z.string().trim().email("Valid email address is required"),
-        phone: zod_1.z.string().trim().max(20).optional().default(""),
+        name: zod_1.z.string().trim().min(2, "Name must be at least 2 characters").max(120).optional(),
+        email: zod_1.z.string().trim().email("Valid email address is required").optional(),
+        phone: zod_1.z.string().trim().max(20).optional(),
         dob: zod_1.z
             .string()
             .trim()
             .refine((v) => !v || /^\d{4}-\d{2}-\d{2}$/.test(v), "DOB must be YYYY-MM-DD")
-            .optional()
-            .default(""),
-        profilePhotoKey: zod_1.z.string().trim().max(300).optional(),
-        currentAddress: zod_1.z.string().trim().max(500).optional(),
-        permanentAddress: zod_1.z.string().trim().max(500).optional(),
-        emergencyContactName: zod_1.z.string().trim().max(120).optional(),
-        emergencyContactPhone: zod_1.z.string().trim().max(20).optional(),
+            .optional(),
+        gender: zod_1.z.enum(["Male", "Female", "Other"]).optional(),
+        profilePhotoKey: safeDocKeySchema,
+        currentAddress: optionalProfileTrimmed(500),
+        permanentAddress: optionalProfileTrimmed(500),
+        emergencyContactName: optionalProfileTrimmed(120),
+        emergencyContactRelation: optionalProfileTrimmed(80),
+        emergencyContactPhone: optionalProfileTrimmed(30),
+        family: zod_1.z.object({
+            fatherName: optionalProfileTrimmed(160),
+            fatherPhone: optionalProfileTrimmed(30),
+            motherName: optionalProfileTrimmed(160),
+            spouseName: optionalProfileTrimmed(160),
+        }).optional(),
+        education: zod_1.z.object({
+            highestQualification: optionalProfileTrimmed(160),
+            institution: optionalProfileTrimmed(240),
+            passingYear: optionalProfileTrimmed(20),
+            percentage: optionalProfileTrimmed(30),
+        }).optional(),
+        health: zod_1.z.object({
+            status: zod_1.z.enum(["FIT", "HAS_CONCERN"]).optional(),
+            description: optionalProfileTrimmed(500),
+        }).optional(),
+        documents: zod_1.z.object({
+            uan: optionalProfileTrimmed(60),
+            lastSalary: optionalProfileTrimmed(60),
+            highestQualification: optionalProfileTrimmed(160),
+        }).optional(),
+        identity: zod_1.z.object({
+            aadhaarNumber: zod_1.z.string().trim().refine((v) => !v || /^\d{12}$/.test(v), "Aadhaar must be exactly 12 digits").optional(),
+            panNumber: zod_1.z.string().trim().toUpperCase().refine((v) => !v || /^[A-Z]{5}[0-9]{4}[A-Z]{1}$/.test(v), "PAN must match format ABCDE1234F").optional(),
+        }).optional(),
+        bank: zod_1.z.object({
+            holderName: optionalProfileTrimmed(160),
+            bankName: optionalProfileTrimmed(160),
+            accountNumber: zod_1.z.string().trim().refine((v) => !v || /^\d{9,18}$/.test(v), "Account number must be 9-18 digits").optional(),
+            ifsc: zod_1.z.string().trim().toUpperCase().refine((v) => !v || /^[A-Z]{4}0[A-Z0-9]{6}$/.test(v), "Invalid IFSC code (e.g. HDFC0001234)").optional(),
+            branch: optionalProfileTrimmed(160),
+        }).optional(),
+        docKeys: zod_1.z.object({
+            profilePhoto: safeDocKeySchema,
+            aadhaar: safeDocKeySchema,
+            aadhaarBack: safeDocKeySchema,
+            panDoc: safeDocKeySchema,
+            cheque: safeDocKeySchema,
+            lastSlip: safeDocKeySchema,
+            joiningLetter: safeDocKeySchema,
+            experienceLetter: safeDocKeySchema,
+            certificate: safeDocKeySchema,
+        }).optional(),
     })
         .safeParse(req.body);
     if (!parsed.success) {
         res.status(400).json({ error: parsed.error.issues[0]?.message || "Invalid profile details" });
         return;
     }
-    const cleanPhone = parsed.data.phone.trim();
+    const data = parsed.data;
+    const cleanPhone = data.phone !== undefined ? data.phone.trim() : undefined;
     if (cleanPhone && cleanPhone.replace(/\D/g, "").length < 10) {
         res.status(400).json({ error: "Phone number must contain at least 10 digits" });
         return;
     }
-    const nextEmail = parsed.data.email.toLowerCase();
     await (0, db_1.connectDB)();
     const dbUser = await User_1.User.findOne({ _id: req.user.userId, deletedAt: null });
     if (!dbUser) {
         res.status(404).json({ error: "User not found" });
         return;
     }
-    const duplicateUser = await User_1.User.findOne({
-        email: nextEmail,
-        deletedAt: null,
-        _id: { $ne: dbUser._id },
-    })
-        .select("_id")
-        .lean();
-    if (duplicateUser) {
-        res.status(409).json({ error: "This email is already used by another account" });
-        return;
-    }
-    if (dbUser.employeeId) {
-        const duplicateEmp = await Employee_1.Employee.findOne({
-            "personal.email": nextEmail,
+    const nextEmail = data.email !== undefined ? data.email.toLowerCase() : dbUser.email;
+    if (nextEmail !== dbUser.email) {
+        const duplicateUser = await User_1.User.findOne({
+            email: nextEmail,
             deletedAt: null,
-            _id: { $ne: dbUser.employeeId },
+            _id: { $ne: dbUser._id },
         })
             .select("_id")
             .lean();
-        if (duplicateEmp) {
-            res.status(409).json({ error: "This email is already registered with another employee" });
+        if (duplicateUser) {
+            res.status(409).json({ error: "This email is already used by another account" });
             return;
         }
+        if (dbUser.employeeId) {
+            const duplicateEmp = await Employee_1.Employee.findOne({
+                "personal.email": nextEmail,
+                deletedAt: null,
+                _id: { $ne: dbUser.employeeId },
+            })
+                .select("_id")
+                .lean();
+            if (duplicateEmp) {
+                res.status(409).json({ error: "This email is already registered with another employee" });
+                return;
+            }
+        }
     }
-    dbUser.name = parsed.data.name;
-    dbUser.email = nextEmail;
-    dbUser.phone = cleanPhone;
-    dbUser.dob = parsed.data.dob || "";
-    if (parsed.data.profilePhotoKey !== undefined) {
-        dbUser.profilePhotoKey = parsed.data.profilePhotoKey;
+    const dobChanged = data.dob !== undefined && data.dob !== dbUser.dob;
+    if (data.name !== undefined)
+        dbUser.name = data.name;
+    if (data.email !== undefined)
+        dbUser.email = nextEmail;
+    if (cleanPhone !== undefined)
+        dbUser.phone = cleanPhone;
+    if (data.dob !== undefined)
+        dbUser.dob = data.dob || "";
+    const nextPhotoKey = data.docKeys?.profilePhoto || data.profilePhotoKey;
+    if (nextPhotoKey) {
+        dbUser.profilePhotoKey = nextPhotoKey;
     }
     await dbUser.save();
+    const updatedSections = [];
     if (dbUser.employeeId) {
-        const empUpdate = {
-            "personal.fullName": parsed.data.name,
-            "personal.email": nextEmail,
-        };
+        const empUpdate = {};
+        if (data.name !== undefined) {
+            empUpdate["personal.fullName"] = data.name;
+            updatedSections.push("personal");
+        }
+        if (data.email !== undefined)
+            empUpdate["personal.email"] = nextEmail;
         if (cleanPhone)
             empUpdate["personal.phone"] = cleanPhone;
-        if (parsed.data.dob)
-            empUpdate["personal.dob"] = parsed.data.dob;
-        if (parsed.data.profilePhotoKey !== undefined)
-            empUpdate["personal.profilePhotoKey"] = parsed.data.profilePhotoKey;
-        if (parsed.data.currentAddress !== undefined)
-            empUpdate["personal.currentAddress"] = parsed.data.currentAddress;
-        if (parsed.data.permanentAddress !== undefined)
-            empUpdate["personal.permanentAddress"] = parsed.data.permanentAddress;
-        if (parsed.data.emergencyContactName !== undefined)
-            empUpdate["personal.emergencyContactName"] = parsed.data.emergencyContactName;
-        if (parsed.data.emergencyContactPhone !== undefined)
-            empUpdate["personal.emergencyContactPhone"] = parsed.data.emergencyContactPhone;
-        await Employee_1.Employee.updateOne({ _id: dbUser.employeeId, deletedAt: null }, { $set: empUpdate });
+        if (data.dob)
+            empUpdate["personal.dob"] = data.dob;
+        if (data.gender !== undefined)
+            empUpdate["personal.gender"] = data.gender;
+        if (nextPhotoKey)
+            empUpdate["personal.profilePhotoKey"] = nextPhotoKey;
+        if (data.currentAddress !== undefined)
+            empUpdate["personal.currentAddress"] = data.currentAddress;
+        if (data.permanentAddress !== undefined)
+            empUpdate["personal.permanentAddress"] = data.permanentAddress;
+        if (data.emergencyContactName !== undefined)
+            empUpdate["personal.emergencyContactName"] = data.emergencyContactName;
+        if (data.emergencyContactRelation !== undefined)
+            empUpdate["personal.emergencyContactRelation"] = data.emergencyContactRelation;
+        if (data.emergencyContactPhone !== undefined)
+            empUpdate["personal.emergencyContactPhone"] = data.emergencyContactPhone;
+        if (data.family) {
+            for (const [k, v] of Object.entries(data.family)) {
+                if (v !== undefined)
+                    empUpdate[`family.${k}`] = v;
+            }
+            updatedSections.push("family");
+        }
+        if (data.education) {
+            for (const [k, v] of Object.entries(data.education)) {
+                if (v !== undefined)
+                    empUpdate[`education.${k}`] = v;
+            }
+            if (data.education.highestQualification !== undefined) {
+                empUpdate["documents.highestQualification"] = data.education.highestQualification;
+            }
+            updatedSections.push("education");
+        }
+        if (data.health) {
+            for (const [k, v] of Object.entries(data.health)) {
+                if (v !== undefined)
+                    empUpdate[`health.${k}`] = v;
+            }
+            updatedSections.push("health");
+        }
+        if (data.documents) {
+            for (const [k, v] of Object.entries(data.documents)) {
+                if (v !== undefined)
+                    empUpdate[`documents.${k}`] = v;
+            }
+            updatedSections.push("documents");
+        }
+        if (data.identity) {
+            if (data.identity.aadhaarNumber) {
+                empUpdate["identity.aadhaarEnc"] = (0, crypto_2.encryptField)(data.identity.aadhaarNumber);
+                empUpdate["identity.aadhaarHash"] = (0, crypto_2.hashField)(data.identity.aadhaarNumber);
+                empUpdate["identity.aadhaarMasked"] = (0, crypto_2.maskAadhaar)(data.identity.aadhaarNumber);
+                updatedSections.push("identity");
+            }
+            if (data.identity.panNumber) {
+                empUpdate["identity.panEnc"] = (0, crypto_2.encryptField)(data.identity.panNumber);
+                empUpdate["identity.panHash"] = (0, crypto_2.hashField)(data.identity.panNumber);
+                empUpdate["identity.panMasked"] = (0, crypto_2.maskPan)(data.identity.panNumber);
+                updatedSections.push("identity");
+            }
+        }
+        if (data.bank) {
+            if (data.bank.holderName !== undefined && data.bank.holderName !== "")
+                empUpdate["bank.holderName"] = data.bank.holderName;
+            if (data.bank.bankName !== undefined && data.bank.bankName !== "")
+                empUpdate["bank.bankName"] = data.bank.bankName;
+            if (data.bank.ifsc !== undefined && data.bank.ifsc !== "")
+                empUpdate["bank.ifsc"] = data.bank.ifsc.toUpperCase();
+            if (data.bank.branch !== undefined)
+                empUpdate["bank.branch"] = data.bank.branch;
+            if (data.bank.accountNumber) {
+                empUpdate["bank.accountEnc"] = (0, crypto_2.encryptField)(data.bank.accountNumber);
+                empUpdate["bank.accountMasked"] = `XXXX-XXXX-${data.bank.accountNumber.slice(-4)}`;
+            }
+            updatedSections.push("bank");
+        }
+        if (data.docKeys) {
+            const dk = data.docKeys;
+            if (dk.profilePhoto)
+                empUpdate["personal.profilePhotoKey"] = dk.profilePhoto;
+            if (dk.aadhaar)
+                empUpdate["identity.aadhaarFrontKey"] = dk.aadhaar;
+            if (dk.aadhaarBack)
+                empUpdate["identity.aadhaarBackKey"] = dk.aadhaarBack;
+            if (dk.panDoc)
+                empUpdate["identity.panDocKey"] = dk.panDoc;
+            if (dk.cheque)
+                empUpdate["bank.chequeKey"] = dk.cheque;
+            if (dk.lastSlip)
+                empUpdate["documents.lastSlipKey"] = dk.lastSlip;
+            if (dk.joiningLetter)
+                empUpdate["documents.joiningLetterKey"] = dk.joiningLetter;
+            if (dk.experienceLetter)
+                empUpdate["documents.experienceLetterKey"] = dk.experienceLetter;
+            if (dk.certificate) {
+                empUpdate["documents.certificateKey"] = dk.certificate;
+                empUpdate["education.certificateKey"] = dk.certificate;
+            }
+            updatedSections.push("docKeys");
+        }
+        if (Object.keys(empUpdate).length > 0) {
+            await Employee_1.Employee.updateOne({ _id: dbUser.employeeId, deletedAt: null }, { $set: empUpdate });
+        }
+    }
+    if (dobChanged) {
+        (0, cache_1.invalidateBirthdayCache)();
     }
     (0, cache_1.invalidateUserMetaCache)(dbUser._id);
     (0, cache_1.invalidateDashboardCache)();
@@ -365,7 +604,7 @@ router.patch("/profile", auth_1.requireAuth, async (req, res) => {
         action: "PROFILE_UPDATED",
         entityType: "User",
         entityId: payload.userId,
-        details: { email: nextEmail, phone: cleanPhone },
+        details: { email: nextEmail, sections: Array.from(new Set(updatedSections)) },
         ip: (0, rate_limit_1.getClientIp)(req),
     });
     res.json({ ok: true, user: enrichedUser });

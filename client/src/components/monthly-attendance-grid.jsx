@@ -97,10 +97,15 @@ export function MonthlyAttendanceGrid({ month, employees = [], records = [], tit
                         const dStr = `${month}-${String(i + 1).padStart(2, "0")}`;
                         const rec = recMap.get(`${empId}:${dStr}`);
                         const meta = rec ? ATTENDANCE_SHORT_CODE[rec.status] : null;
+                        const tooltip = rec ? [
+                            ATTENDANCE_STATUS_LABELS[rec.status] || rec.status,
+                            rec.inTime ? `In: ${rec.inTime}` : "",
+                            rec.outTime ? `Out: ${rec.outTime}` : "",
+                        ].filter(Boolean).join(" · ") : "";
                         return (
                           <td key={i} className="p-1 text-center">
                             {meta ? (
-                              <span className={`inline-block w-6 py-0.5 rounded text-[10px] font-bold ${meta.cls}`}>
+                              <span title={tooltip} className={`inline-block w-6 py-0.5 rounded text-[10px] font-bold ${meta.cls}`}>
                                 {meta.code}
                               </span>
                             ) : (

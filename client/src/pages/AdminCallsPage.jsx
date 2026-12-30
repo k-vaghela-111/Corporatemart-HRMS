@@ -23,6 +23,7 @@ export default function AdminCallsPage() {
     const [date, setDate] = useState(getTodayDate());
     const [search, setSearch] = useState("");
     const deferredSearch = useDeferredValue(search);
+    const [widgetFilter, setWidgetFilter] = useState("ALL");
     const [page, setPage] = useState(1);
     const PAGE_SIZE = 15;
 
@@ -33,10 +34,28 @@ export default function AdminCallsPage() {
     });
 
     const summary = data?.summary || {};
-    const calls = data?.calls || [];
+    const allCalls = data?.calls || [];
+    const calls = allCalls.filter((c) => {
+        const st = c.currentCallStatus || c.status || "PENDING";
+        if (widgetFilter === "INTERESTED")
+            return st === "INTERESTED" || st === "HOT" || st === "WARM";
+        if (widgetFilter === "NOT_INTERESTED")
+            return st === "NOT_INTERESTED" || st === "LOST";
+        if (widgetFilter === "NOT_PICKUP")
+            return st === "NOT_PICKUP";
+        if (widgetFilter === "SCREENING_SENT")
+            return Boolean(c.screeningStatus && c.screeningStatus !== "NOT_SENT");
+        if (widgetFilter === "INTERVIEW_SCHEDULED")
+            return st === "INTERVIEW_SCHEDULED" || Boolean(c.interviewDate);
+        return true;
+    });
     const totalPages = Math.max(1, Math.ceil(calls.length / PAGE_SIZE));
     const safePage = Math.min(page, totalPages);
     const paginated = calls.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
+    const toggleWidgetFilter = (key) => {
+        setWidgetFilter((prev) => (prev === key ? "ALL" : key));
+        setPage(1);
+    };
 
     function handleExportExcel() {
         exportToExcel(`hr-calls-${date}.xlsx`, "HR Calls", [
@@ -70,48 +89,60 @@ export default function AdminCallsPage() {
         </div>
 
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4">
-          <Card className="p-4 flex items-center justify-between">
-            <div>
-              <p className="text-xs font-semibold text-slate-500">Total Calls</p>
-              <p className="text-2xl font-extrabold mt-1">{summary.totalCalls ?? 0}</p>
-            </div>
-            <PhoneCall className="w-6 h-6 text-indigo-500 shrink-0"/>
-          </Card>
-          <Card className="p-4 flex items-center justify-between">
-            <div>
-              <p className="text-xs font-semibold text-emerald-600">Interested</p>
-              <p className="text-2xl font-extrabold mt-1 text-emerald-600">{summary.interested ?? 0}</p>
-            </div>
-            <ThumbsUp className="w-6 h-6 text-emerald-500 shrink-0"/>
-          </Card>
-          <Card className="p-4 flex items-center justify-between">
-            <div>
-              <p className="text-xs font-semibold text-rose-600">Not Interested</p>
-              <p className="text-2xl font-extrabold mt-1 text-rose-600">{summary.notInterested ?? 0}</p>
-            </div>
-            <ThumbsDown className="w-6 h-6 text-rose-500 shrink-0"/>
-          </Card>
-          <Card className="p-4 flex items-center justify-between">
-            <div>
-              <p className="text-xs font-semibold text-purple-600">Not Picked Up</p>
-              <p className="text-2xl font-extrabold mt-1 text-purple-600">{summary.notPickup ?? 0}</p>
-            </div>
-            <PhoneMissed className="w-6 h-6 text-purple-500 shrink-0"/>
-          </Card>
-          <Card className="p-4 flex items-center justify-between">
-            <div>
-              <p className="text-xs font-semibold text-indigo-600">Screening Link Sent</p>
-              <p className="text-2xl font-extrabold mt-1 text-indigo-600">{summary.screeningLinkSent ?? 0}</p>
-            </div>
-            <Video className="w-6 h-6 text-indigo-500 shrink-0"/>
-          </Card>
-          <Card className="p-4 flex items-center justify-between">
-            <div>
-              <p className="text-xs font-semibold text-sky-600">Interview Scheduled</p>
-              <p className="text-2xl font-extrabold mt-1 text-sky-600">{summary.interviewScheduled ?? 0}</p>
-            </div>
-            <CalendarClock className="w-6 h-6 text-sky-500 shrink-0"/>
-          </Card>
+          <button type="button" onClick={() => { setWidgetFilter("ALL"); setPage(1); }} className="text-left w-full">
+            <Card className={`p-4 flex items-center justify-between cursor-pointer transition-all hover:shadow-md hover:border-indigo-300 dark:hover:border-indigo-700 ${widgetFilter === "ALL" ? "ring-2 ring-indigo-500/70 bg-indigo-50/40 dark:bg-indigo-950/20" : ""}`}>
+              <div>
+                <p className="text-xs font-semibold text-slate-500">Total Calls</p>
+                <p className="text-2xl font-extrabold mt-1">{summary.totalCalls ?? 0}</p>
+              </div>
+              <PhoneCall className="w-6 h-6 text-indigo-500 shrink-0"/>
+            </Card>
+          </button>
+          <button type="button" onClick={() => toggleWidgetFilter("INTERESTED")} className="text-left w-full">
+            <Card className={`p-4 flex items-center justify-between cursor-pointer transition-all hover:shadow-md hover:border-emerald-300 dark:hover:border-emerald-700 ${widgetFilter === "INTERESTED" ? "ring-2 ring-emerald-500/70 bg-emerald-50/40 dark:bg-emerald-950/20" : ""}`}>
+              <div>
+                <p className="text-xs font-semibold text-emerald-600">Interested</p>
+                <p className="text-2xl font-extrabold mt-1 text-emerald-600">{summary.interested ?? 0}</p>
+              </div>
+              <ThumbsUp className="w-6 h-6 text-emerald-500 shrink-0"/>
+            </Card>
+          </button>
+          <button type="button" onClick={() => toggleWidgetFilter("NOT_INTERESTED")} className="text-left w-full">
+            <Card className={`p-4 flex items-center justify-between cursor-pointer transition-all hover:shadow-md hover:border-rose-300 dark:hover:border-rose-700 ${widgetFilter === "NOT_INTERESTED" ? "ring-2 ring-rose-500/70 bg-rose-50/40 dark:bg-rose-950/20" : ""}`}>
+              <div>
+                <p className="text-xs font-semibold text-rose-600">Not Interested</p>
+                <p className="text-2xl font-extrabold mt-1 text-rose-600">{summary.notInterested ?? 0}</p>
+              </div>
+              <ThumbsDown className="w-6 h-6 text-rose-500 shrink-0"/>
+            </Card>
+          </button>
+          <button type="button" onClick={() => toggleWidgetFilter("NOT_PICKUP")} className="text-left w-full">
+            <Card className={`p-4 flex items-center justify-between cursor-pointer transition-all hover:shadow-md hover:border-purple-300 dark:hover:border-purple-700 ${widgetFilter === "NOT_PICKUP" ? "ring-2 ring-purple-500/70 bg-purple-50/40 dark:bg-purple-950/20" : ""}`}>
+              <div>
+                <p className="text-xs font-semibold text-purple-600">Not Picked Up</p>
+                <p className="text-2xl font-extrabold mt-1 text-purple-600">{summary.notPickup ?? 0}</p>
+              </div>
+              <PhoneMissed className="w-6 h-6 text-purple-500 shrink-0"/>
+            </Card>
+          </button>
+          <button type="button" onClick={() => toggleWidgetFilter("SCREENING_SENT")} className="text-left w-full">
+            <Card className={`p-4 flex items-center justify-between cursor-pointer transition-all hover:shadow-md hover:border-indigo-300 dark:hover:border-indigo-700 ${widgetFilter === "SCREENING_SENT" ? "ring-2 ring-indigo-500/70 bg-indigo-50/40 dark:bg-indigo-950/20" : ""}`}>
+              <div>
+                <p className="text-xs font-semibold text-indigo-600">Screening Link Sent</p>
+                <p className="text-2xl font-extrabold mt-1 text-indigo-600">{summary.screeningLinkSent ?? 0}</p>
+              </div>
+              <Video className="w-6 h-6 text-indigo-500 shrink-0"/>
+            </Card>
+          </button>
+          <button type="button" onClick={() => toggleWidgetFilter("INTERVIEW_SCHEDULED")} className="text-left w-full">
+            <Card className={`p-4 flex items-center justify-between cursor-pointer transition-all hover:shadow-md hover:border-sky-300 dark:hover:border-sky-700 ${widgetFilter === "INTERVIEW_SCHEDULED" ? "ring-2 ring-sky-500/70 bg-sky-50/40 dark:bg-sky-950/20" : ""}`}>
+              <div>
+                <p className="text-xs font-semibold text-sky-600">Interview Scheduled</p>
+                <p className="text-2xl font-extrabold mt-1 text-sky-600">{summary.interviewScheduled ?? 0}</p>
+              </div>
+              <CalendarClock className="w-6 h-6 text-sky-500 shrink-0"/>
+            </Card>
+          </button>
         </div>
 
         <Card className="p-4">
@@ -125,8 +156,8 @@ export default function AdminCallsPage() {
               <Button type="button" size="sm" variant="outline" onClick={() => { setDate((d) => d === getTodayDate() ? "ALL" : getTodayDate()); setPage(1); }}>
                 {date === getTodayDate() ? "All Dates" : "Today"}
               </Button>
-              {(date !== "ALL" || search.trim()) && (
-                <Button type="button" size="sm" variant="outline" onClick={() => { setDate("ALL"); setSearch(""); setPage(1); }}>
+              {(date !== "ALL" || search.trim() || widgetFilter !== "ALL") && (
+                <Button type="button" size="sm" variant="outline" onClick={() => { setDate("ALL"); setSearch(""); setWidgetFilter("ALL"); setPage(1); }}>
                   <RotateCcw className="w-3.5 h-3.5"/> Reset
                 </Button>
               )}

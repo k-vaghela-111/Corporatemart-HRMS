@@ -564,7 +564,7 @@ export default function LeadsPage() {
                 <option value="MASTER_DATA">master_data</option>
                 <option value="SELECTED_CANDIDATE">selected_candidate</option>
               </Select>
-              <Select value={callFilter} onChange={(e) => { setCallFilter(e.target.value); setPage(1); }} className="xl:w-48">
+              <Select value={callFilter} onChange={(e) => { setCallFilter(e.target.value); if (e.target.value !== "ALL") setScheduledOnly(false); setPage(1); }} className="xl:w-48">
                 <option value="ALL">All Call Status</option>
                 {CALL_STATUS_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
               </Select>
@@ -1149,7 +1149,7 @@ export default function LeadsPage() {
               </div>
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 text-center">
+            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2.5 text-center">
               <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 p-2.5">
                 <p className="text-[11px] text-slate-500 font-semibold">Total Calls</p>
                 <p className="text-lg font-extrabold tabular-nums">{dailyCallsData?.totalCalls ?? 0}</p>
@@ -1157,6 +1157,14 @@ export default function LeadsPage() {
               <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 p-2.5">
                 <p className="text-[11px] text-slate-500 font-semibold">Candidates</p>
                 <p className="text-lg font-extrabold tabular-nums">{dailyCallsData?.uniqueLeads ?? 0}</p>
+              </div>
+              <div className="rounded-xl bg-emerald-50 dark:bg-emerald-950/30 p-2.5">
+                <p className="text-[11px] text-emerald-600 font-semibold">Interested</p>
+                <p className="text-lg font-extrabold text-emerald-600 tabular-nums">{dailyCallsData?.breakdown?.INTERESTED ?? 0}</p>
+              </div>
+              <div className="rounded-xl bg-sky-50 dark:bg-sky-950/30 p-2.5">
+                <p className="text-[11px] text-sky-600 font-semibold">Scheduled</p>
+                <p className="text-lg font-extrabold text-sky-600 tabular-nums">{dailyCallsData?.breakdown?.INTERVIEW_SCHEDULED ?? 0}</p>
               </div>
               <div className="rounded-xl bg-rose-50 dark:bg-rose-950/30 p-2.5">
                 <p className="text-[11px] text-rose-600 font-semibold">Hot</p>
@@ -1171,8 +1179,8 @@ export default function LeadsPage() {
                 <p className="text-lg font-extrabold text-purple-600 tabular-nums">{dailyCallsData?.breakdown?.NOT_PICKUP ?? 0}</p>
               </div>
               <div className="rounded-xl bg-slate-100 dark:bg-slate-800 p-2.5">
-                <p className="text-[11px] text-slate-600 dark:text-slate-300 font-semibold">Lost</p>
-                <p className="text-lg font-extrabold tabular-nums">{dailyCallsData?.breakdown?.LOST ?? 0}</p>
+                <p className="text-[11px] text-slate-600 dark:text-slate-300 font-semibold">Not Int. / Lost</p>
+                <p className="text-lg font-extrabold tabular-nums">{(dailyCallsData?.breakdown?.NOT_INTERESTED ?? 0) + (dailyCallsData?.breakdown?.LOST ?? 0)}</p>
               </div>
             </div>
 

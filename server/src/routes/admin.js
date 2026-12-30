@@ -252,7 +252,11 @@ router.get("/dashboard", auth_1.requireAuth, (0, route_utils_1.asyncHandler)(asy
         HiringLead_1.HiringLead.countDocuments(leadMonthMatch),
         HiringLead_1.HiringLead.countDocuments((0, branch_1.mergeBranchFilter)({
             ...(isAllMonths ? { deletedAt: null } : { deletedAt: null, createdAt: { $gte: hiringBounds.start, $lt: hiringBounds.end } }),
-            pipelineStage: { $in: ["INTERVIEW_SCHEDULED", "INTRO_SENT", "EXAM_SENT"] },
+            $or: [
+                { callStatus: "INTERVIEW_SCHEDULED" },
+                { interviewDate: { $nin: ["", null] } },
+                { pipelineStage: { $in: ["LINK_SENT", "SCREENING", "APTITUDE", "HR_ROUND", "MANAGER_ROUND", "FINAL_ROUND"] } },
+            ],
         }, branch)),
         branchEmpIds.length ? Leave_1.Leave.countDocuments({ status: "PENDING", employeeId: { $in: branchEmpIds } }) : Promise.resolve(0),
         branchEmpIds.length
@@ -509,7 +513,21 @@ router.get("/dashboard/drilldown", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0,
         pending_calls: { title: "Pending to Call", filter: (0, branch_1.mergeBranchFilter)({ ...leadBase, callStatus: "PENDING" }, branch) },
         not_pickup: { title: "Not Pick Up", filter: (0, branch_1.mergeBranchFilter)({ ...leadBase, callStatus: "NOT_PICKUP" }, branch) },
         not_interested_lost: { title: "Not Interested / Lost", filter: (0, branch_1.mergeBranchFilter)({ ...leadBase, callStatus: { $in: ["NOT_INTERESTED", "LOST"] } }, branch) },
-        interview_scheduled: { title: "Interview / Exam Stage", filter: (0, branch_1.mergeBranchFilter)({ ...leadBase, pipelineStage: { $in: ["INTERVIEW_SCHEDULED", "INTRO_SENT", "EXAM_SENT"] } }, branch) },
+        interview_scheduled: {
+            title: "Interview Scheduled / Active Stage",
+            filter: (0, branch_1.mergeBranchFilter)({
+                $and: [
+                    leadBase,
+                    {
+                        $or: [
+                            { callStatus: "INTERVIEW_SCHEDULED" },
+                            { interviewDate: { $nin: ["", null] } },
+                            { pipelineStage: { $in: ["LINK_SENT", "SCREENING", "APTITUDE", "HR_ROUND", "MANAGER_ROUND", "FINAL_ROUND"] } },
+                        ],
+                    },
+                ],
+            }, branch),
+        },
         company_details_shared: { title: "Company Details Shared", filter: (0, branch_1.mergeBranchFilter)({ ...leadBase, callStatus: "COMPANY_DETAILS_SHARED" }, branch) },
         not_fit: { title: "Not Fit", filter: (0, branch_1.mergeBranchFilter)({ ...leadBase, callStatus: "NOT_FIT" }, branch) },
         final_selected: {

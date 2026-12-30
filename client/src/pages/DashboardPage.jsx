@@ -825,7 +825,7 @@ export default function DashboardPage() {
               <StatCard label="Total Leads" value={kpis.totalLeads ?? 0} sub={`${kpis.interviewsScheduled ?? 0} in interview`} icon={Briefcase} tone="slate" onClick={() => openDrill("leads")}/>
               <StatCard label="Called Candidates" value={calling.calledCandidatesCount ?? 0} sub={`${calling.totalCalls ?? 0} total call logs`} icon={PhoneCall} tone="indigo" onClick={() => openDrill("called_candidates")}/>
               <StatCard label="Calls Today" value={calling.callsToday ?? 0} sub="Logged today (IST)" icon={Clock} tone="sky" onClick={() => openDrill("calls_today")}/>
-              <StatCard label="Interested / Hot" value={(calling.interested ?? 0) + (calling.hot ?? 0)} sub={`Interview set: ${calling.interviewScheduled ?? 0}`} icon={CheckCircle2} tone="emerald" onClick={() => openDrill("interested_hot")}/>
+              <StatCard label="Interested / Hot" value={(calling.interested ?? 0) + (calling.hot ?? 0)} sub={`Interview set: ${kpis.interviewsScheduled ?? 0}`} icon={CheckCircle2} tone="emerald" onClick={() => openDrill("interested_hot")}/>
               <StatCard label="Final Selected" value={kpis.finalSelectedCandidates ?? 0} sub={`${kpis.newJoinersThisMonth ?? 0} joined this month`} icon={UserPlus} tone="amber" onClick={() => openDrill("final_selected")}/>
             </div>
 
@@ -840,7 +840,7 @@ export default function DashboardPage() {
                   <ProgressRow label="Interested / Hot" count={(calling.interested ?? 0) + (calling.hot ?? 0)} total={totalLeadStatusCount} barColor="bg-emerald-500" onClick={() => openDrill("interested_hot")}/>
                   <ProgressRow label="Warm Follow-up" count={calling.warm ?? 0} total={totalLeadStatusCount} barColor="bg-sky-500" onClick={() => openDrill("warm")}/>
                   <ProgressRow label="Company Details Shared" count={calling.companyDetailsShared ?? 0} total={totalLeadStatusCount} barColor="bg-teal-500" onClick={() => openDrill("company_details_shared")}/>
-                  <ProgressRow label="Interview Scheduled" count={calling.interviewScheduled ?? 0} total={totalLeadStatusCount} barColor="bg-indigo-500" onClick={() => openDrill("interview_scheduled")}/>
+                  <ProgressRow label="Interview Scheduled" count={kpis.interviewsScheduled ?? 0} total={totalLeadStatusCount} barColor="bg-indigo-500" onClick={() => openDrill("interview_scheduled")}/>
                   <ProgressRow label="Not Pick Up" count={calling.notPickup ?? 0} total={totalLeadStatusCount} barColor="bg-amber-500" onClick={() => openDrill("not_pickup")}/>
                   <ProgressRow label="Not Fit" count={calling.notFit ?? 0} total={totalLeadStatusCount} barColor="bg-orange-500" onClick={() => openDrill("not_fit")}/>
                   <ProgressRow label="Not Interested / Lost" count={(calling.notInterested ?? 0) + (calling.lost ?? 0)} total={totalLeadStatusCount} barColor="bg-rose-500" onClick={() => openDrill("not_interested_lost")}/>

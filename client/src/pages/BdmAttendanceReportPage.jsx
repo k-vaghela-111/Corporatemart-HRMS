@@ -441,13 +441,15 @@ export default function BdmAttendanceReportPage() {
                   <th className="px-4 py-3">Date</th>
                   {!isEmployee && <th className="px-4 py-3">Employee</th>}
                   <th className="px-4 py-3">Status</th>
+                  <th className="px-4 py-3 whitespace-nowrap">In Time</th>
+                  <th className="px-4 py-3 whitespace-nowrap">Out Time</th>
                   <th className="px-4 py-3">Flags</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
                 {paginatedLogs.length === 0 ? (
                   <tr>
-                    <td colSpan={isEmployee ? 3 : 4} className="px-4 py-10 text-center text-slate-500 dark:text-slate-400">
+                    <td colSpan={isEmployee ? 5 : 6} className="px-4 py-10 text-center text-slate-500 dark:text-slate-400">
                       No attendance logs found for this filter in {month}.
                     </td>
                   </tr>
@@ -461,6 +463,12 @@ export default function BdmAttendanceReportPage() {
                       </td>
                     )}
                     <td className="px-4 py-3"><StatusBadge status={l.status}/></td>
+                    <td className="px-4 py-3 whitespace-nowrap font-mono text-xs tabular-nums text-slate-700 dark:text-slate-200">
+                      {l.inTime || <span className="text-slate-400">-</span>}
+                    </td>
+                    <td className="px-4 py-3 whitespace-nowrap font-mono text-xs tabular-nums text-slate-700 dark:text-slate-200">
+                      {l.outTime || <span className="text-slate-400">-</span>}
+                    </td>
                     <td className="px-4 py-3">
                       <div className="flex flex-wrap gap-1">
                         {l.lateComing && <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-orange-100 text-orange-800 dark:bg-orange-900/50 dark:text-orange-300">Late Coming</span>}

@@ -8,6 +8,7 @@ import { Button, Modal } from "./ui/primitives";
 import { getTodayDate } from "../lib/utils";
 const NAV_ITEMS = [
     { label: "Dashboard", href: "/dashboard", icon: LayoutDashboard, roles: ["ADMIN", "HR", "ACCOUNTS"] },
+    { label: "Dashboard", href: "/employee/dashboard", icon: LayoutDashboard, roles: ["EMPLOYEE"] },
     { label: "Calls", href: "/calls", icon: PhoneCall, roles: ["ADMIN"] },
     { label: "Leads", href: "/leads", icon: Briefcase, roles: ["ADMIN", "HR"] },
     { label: "Interviews", href: "/interviews", icon: Video, roles: ["ADMIN", "HR"] },
@@ -24,7 +25,6 @@ const NAV_ITEMS = [
     { label: "Raise Ticket", href: "/tickets", icon: LifeBuoy, roles: ["ADMIN", "HR", "ACCOUNTS", "EMPLOYEE"] },
     { label: "Audit Logs", href: "/audit-logs", icon: ShieldCheck, roles: ["ADMIN"] },
     { label: "Settings", href: "/settings", icon: Settings, roles: ["ADMIN"] },
-    { label: "Dashboard", href: "/employee/dashboard", icon: LayoutDashboard, roles: ["EMPLOYEE"] },
     { label: "BDM & Attendance", href: "/employee", icon: CalendarCheck, roles: ["EMPLOYEE"] },
     { label: "Advance Leave", href: "/employee/leaves", icon: CalendarPlus, roles: ["EMPLOYEE"] },
     { label: "Holiday Calendar", href: "/employee/holidays", icon: CalendarDays, roles: ["EMPLOYEE"] },

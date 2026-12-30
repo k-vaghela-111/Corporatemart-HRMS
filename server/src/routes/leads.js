@@ -312,44 +312,58 @@ router.get("/", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req, res) => {
     const branch = (0, branch_1.getRequestBranch)(req);
     const baseFilter = { deletedAt: null };
     const scopedBaseFilter = (0, branch_1.mergeBranchFilter)(baseFilter, branch);
-    const filter = { ...baseFilter };
+    const baseConditions = [baseFilter];
     if (leadType === "MASTER_DATA" || leadType === "SELECTED_CANDIDATE") {
-        filter.leadType = leadType;
+        baseConditions.push({ leadType });
     }
     if (exactDate) {
-        filter.createdAt = {
-            $gte: new Date(`${exactDate}T00:00:00.000Z`),
-            $lte: new Date(`${exactDate}T23:59:59.999Z`),
-        };
+        baseConditions.push({
+            createdAt: {
+                $gte: new Date(`${exactDate}T00:00:00.000Z`),
+                $lte: new Date(`${exactDate}T23:59:59.999Z`),
+            },
+        });
     }
     else if (fromDate || toDate) {
-        filter.createdAt = {};
+        const createdAt = {};
         if (fromDate)
-            filter.createdAt.$gte = new Date(`${fromDate}T00:00:00.000Z`);
+            createdAt.$gte = new Date(`${fromDate}T00:00:00.000Z`);
         if (toDate)
-            filter.createdAt.$lte = new Date(`${toDate}T23:59:59.999Z`);
+            createdAt.$lte = new Date(`${toDate}T23:59:59.999Z`);
+        baseConditions.push({ createdAt });
     }
-    if (callStatus && callStatus !== "ALL")
-        filter.callStatus = callStatus;
-    if (finalStatus && finalStatus !== "ALL")
-        filter.finalStatus = finalStatus;
     if (interestedRole && interestedRole !== "ALL")
-        filter.interestedRole = interestedRole;
-    if (scheduledOnly)
-        filter.interviewDate = { $ne: "" };
+        baseConditions.push({ interestedRole });
     if (search) {
         const safeSearch = (0, route_utils_1.escapeRegex)(search);
-        filter.$or = [
-            { name: { $regex: safeSearch, $options: "i" } },
-            { phone: { $regex: safeSearch, $options: "i" } },
-            { email: { $regex: safeSearch, $options: "i" } },
-            { city: { $regex: safeSearch, $options: "i" } },
-            { interestedRole: { $regex: safeSearch, $options: "i" } },
-            { source: { $regex: safeSearch, $options: "i" } },
-            { department: { $regex: safeSearch, $options: "i" } },
-            { candidateOutcome: { $regex: safeSearch, $options: "i" } },
-        ];
+        baseConditions.push({
+            $or: [
+                { name: { $regex: safeSearch, $options: "i" } },
+                { phone: { $regex: safeSearch, $options: "i" } },
+                { email: { $regex: safeSearch, $options: "i" } },
+                { city: { $regex: safeSearch, $options: "i" } },
+                { interestedRole: { $regex: safeSearch, $options: "i" } },
+                { source: { $regex: safeSearch, $options: "i" } },
+                { department: { $regex: safeSearch, $options: "i" } },
+                { candidateOutcome: { $regex: safeSearch, $options: "i" } },
+            ],
+        });
     }
+    const scheduledMatch = {
+        $or: [
+            { interviewDate: { $nin: ["", null] } },
+            { callStatus: "INTERVIEW_SCHEDULED" },
+        ],
+    };
+    const statsBaseFilter = baseConditions.length === 1 ? baseConditions[0] : { $and: baseConditions };
+    const filterConditions = [...baseConditions];
+    if (callStatus && callStatus !== "ALL")
+        filterConditions.push({ callStatus });
+    if (finalStatus && finalStatus !== "ALL")
+        filterConditions.push({ finalStatus });
+    if (scheduledOnly)
+        filterConditions.push(scheduledMatch);
+    const filter = filterConditions.length === 1 ? filterConditions[0] : { $and: filterConditions };
 
     const skip = (page - 1) * limit;
     const scopedFilter = (0, branch_1.mergeBranchFilter)(filter, branch);
@@ -364,10 +378,10 @@ router.get("/", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req, res) => {
         HiringLead_1.HiringLead.countDocuments(scopedBaseFilter),
         HiringLead_1.HiringLead.countDocuments((0, branch_1.mergeBranchFilter)({ ...baseFilter, leadType: "MASTER_DATA" }, branch)),
         HiringLead_1.HiringLead.countDocuments((0, branch_1.mergeBranchFilter)({ ...baseFilter, leadType: "SELECTED_CANDIDATE" }, branch)),
-        HiringLead_1.HiringLead.countDocuments((0, branch_1.mergeBranchFilter)({ ...filter, finalStatus: { $nin: ["SELECTED", "REJECTED", "NOT_INTERESTED"] } }, branch)),
-        HiringLead_1.HiringLead.countDocuments((0, branch_1.mergeBranchFilter)({ ...filter, callStatus: "HOT" }, branch)),
-        HiringLead_1.HiringLead.countDocuments((0, branch_1.mergeBranchFilter)({ ...filter, interviewDate: { $ne: "" } }, branch)),
-        HiringLead_1.HiringLead.countDocuments((0, branch_1.mergeBranchFilter)({ ...filter, finalStatus: "SELECTED" }, branch)),
+        HiringLead_1.HiringLead.countDocuments((0, branch_1.mergeBranchFilter)({ $and: [statsBaseFilter, { finalStatus: { $nin: ["SELECTED", "REJECTED", "NOT_INTERESTED"] } }] }, branch)),
+        HiringLead_1.HiringLead.countDocuments((0, branch_1.mergeBranchFilter)({ $and: [statsBaseFilter, { callStatus: "HOT" }] }, branch)),
+        HiringLead_1.HiringLead.countDocuments((0, branch_1.mergeBranchFilter)({ $and: [statsBaseFilter, scheduledMatch] }, branch)),
+        HiringLead_1.HiringLead.countDocuments((0, branch_1.mergeBranchFilter)({ $and: [statsBaseFilter, { finalStatus: "SELECTED" }] }, branch)),
     ]);
 
     res.json({
@@ -404,7 +418,18 @@ router.get("/daily-calls", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req,
 
     const calls = [];
     const uniqueLeadIds = new Set();
-    const breakdown = { HOT: 0, WARM: 0, NOT_PICKUP: 0, LOST: 0 };
+    const breakdown = {
+        HOT: 0,
+        WARM: 0,
+        INTERESTED: 0,
+        INTERVIEW_SCHEDULED: 0,
+        NOT_PICKUP: 0,
+        NOT_INTERESTED: 0,
+        COMPANY_DETAILS_SHARED: 0,
+        NOT_FIT: 0,
+        LOST: 0,
+        PENDING: 0,
+    };
 
     for (const lead of leads) {
         const matchingLogs = (lead.callLogs || []).filter((l) => l.date === date);
@@ -486,10 +511,8 @@ router.get("/calls-overview", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, rout
             notInterested++;
         else if (st === "NOT_PICKUP")
             notPickup++;
-        else if (st === "INTERVIEW_SCHEDULED" || Boolean(lead.interviewDate))
-            interviewScheduled++;
 
-        if (st !== "INTERVIEW_SCHEDULED" && Boolean(lead.interviewDate) && (st === "INTERESTED" || st === "HOT" || st === "WARM")) {
+        if (st === "INTERVIEW_SCHEDULED" || Boolean(lead.interviewDate)) {
             interviewScheduled++;
         }
         if (lead.screeningStatus && lead.screeningStatus !== "NOT_SENT") {
@@ -718,6 +741,7 @@ router.post("/", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req, res) => {
         createdBy: req.user.userId,
         updatedBy: req.user.userId,
     });
+    (0, cache_1.invalidateDashboardCache)();
     res.status(201).json({ lead: created });
 });
 
@@ -782,6 +806,7 @@ router.post("/import", (0, auth_1.requireRole)(["ADMIN", "HR"]), memUpload.singl
 
         await (0, db_1.connectDB)();
         const inserted = await HiringLead_1.HiringLead.insertMany(docs);
+        (0, cache_1.invalidateDashboardCache)();
         await (0, audit_1.recordAuditLog)({
             actor: req.user,
             action: "LEADS_IMPORTED",
@@ -1344,6 +1369,7 @@ router.patch("/:id", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route_utils_1
     }
 
     await lead.save();
+    (0, cache_1.invalidateDashboardCache)();
     res.json({ lead, offerEmailSent, offerEmailError });
 }));
 
@@ -1396,6 +1422,7 @@ router.get("/:id/offer-pdf", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route
 router.delete("/:id", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route_utils_1.validateObjectIdParam)("id"), (0, route_utils_1.asyncHandler)(async (req, res) => {
     await (0, db_1.connectDB)();
     await HiringLead_1.HiringLead.updateOne({ _id: req.params.id, deletedAt: null }, { $set: { deletedAt: new Date() } });
+    (0, cache_1.invalidateDashboardCache)();
     res.json({ ok: true });
 }));
 
