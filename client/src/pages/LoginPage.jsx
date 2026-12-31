@@ -1,10 +1,11 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Lock, Mail, ArrowRight } from "lucide-react";
 import { Button, Card, Input, Label, Modal, PasswordInput } from "../components/ui/primitives";
 import { useToast } from "../components/providers";
-import { fetchAuthMe } from "../lib/auth-query";
+import { AUTH_ME_QUERY_OPTIONS } from "../lib/auth-query";
+import { parseJsonSafe } from "../lib/api";
 export default function LoginPage() {
     const navigate = useNavigate();
     const qc = useQueryClient();
@@ -28,14 +29,13 @@ export default function LoginPage() {
         }
     });
     const [loading, setLoading] = useState(false);
+    const loginRef = useRef(false);
     const [error, setError] = useState("");
     const [forgotOpen, setForgotOpen] = useState(false);
     const [forgotEmail, setForgotEmail] = useState("");
-    const { data: meData } = useQuery({
-        queryKey: ["auth-me"],
-        queryFn: fetchAuthMe,
-        retry: false,
-    });
+    const [forgotLoading, setForgotLoading] = useState(false);
+    const forgotRef = useRef(false);
+    const { data: meData } = useQuery(AUTH_ME_QUERY_OPTIONS);
     useEffect(() => {
         if (meData?.user) {
             if (meData.user.role === "EMPLOYEE") {
@@ -46,7 +46,16 @@ export default function LoginPage() {
             }
         }
     }, [meData, navigate]);
+    function closeForgotModal() {
+        if (forgotLoading || forgotRef.current)
+            return;
+        setForgotOpen(false);
+        setForgotEmail("");
+    }
     async function performLogin(loginEmail, loginPassword, keepSignedIn) {
+        if (loginRef.current)
+            return;
+        loginRef.current = true;
         setError("");
         setLoading(true);
         try {
@@ -56,14 +65,7 @@ export default function LoginPage() {
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({ email: loginEmail, password: loginPassword, rememberMe: keepSignedIn }),
             });
-            const rawText = await res.text();
-            let data = {};
-            try {
-                data = rawText ? JSON.parse(rawText) : {};
-            }
-            catch {
-                data = {};
-            }
+            const data = await parseJsonSafe(res);
             if (!res.ok) {
                 const msg = data.details ? `${data.error}: ${data.details}` : data.error;
                 setError(msg || `Login failed (HTTP ${res.status})`);
@@ -94,6 +96,7 @@ export default function LoginPage() {
                     // optional browser password store
                 }
             }
+            await qc.cancelQueries({ queryKey: ["auth-me"] });
             qc.clear();
             qc.setQueryData(["auth-me"], { user: data.user });
             toast(`Welcome back, ${data.user.name}`, "success");
@@ -103,6 +106,7 @@ export default function LoginPage() {
             setError("Network error. Please try again.");
         }
         finally {
+            loginRef.current = false;
             setLoading(false);
         }
     }
@@ -112,22 +116,31 @@ export default function LoginPage() {
     }
     async function handleForgot(e) {
         e.preventDefault();
+        if (forgotRef.current)
+            return;
+        forgotRef.current = true;
+        setForgotLoading(true);
         try {
             const res = await fetch("/api/auth/forgot-password", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({ email: forgotEmail }),
             });
-            const data = await res.json().catch(() => ({}));
+            const data = await parseJsonSafe(res);
             if (!res.ok) {
                 toast(data.error || "Failed to send reset link", "error");
                 return;
             }
             toast(data.message || "Reset link sent", "success");
             setForgotOpen(false);
+            setForgotEmail("");
         }
         catch {
             toast("Network error. Please try again.", "error");
+        }
+        finally {
+            forgotRef.current = false;
+            setForgotLoading(false);
         }
     }
     return (<div className="relative min-h-screen flex items-center justify-center overflow-hidden bg-[#F8FAFC] dark:bg-[#0B1120] p-4">
@@ -188,7 +201,7 @@ export default function LoginPage() {
         </Card>
       </div>
 
-      <Modal open={forgotOpen} onClose={() => setForgotOpen(false)} title="Reset Password">
+      <Modal open={forgotOpen} onClose={closeForgotModal} disableClose={forgotLoading} title="Reset Password">
         <form onSubmit={handleForgot} className="space-y-4">
           <p className="text-xs text-slate-500">
             Enter your registered email. In local dev mode, the reset link is
@@ -196,13 +209,15 @@ export default function LoginPage() {
           </p>
           <div>
             <Label required>Email</Label>
-            <Input type="email" value={forgotEmail} onChange={(e) => setForgotEmail(e.target.value)} required/>
+            <Input type="email" value={forgotEmail} onChange={(e) => setForgotEmail(e.target.value)} disabled={forgotLoading} required/>
           </div>
           <div className="flex justify-end gap-2">
-            <Button type="button" variant="outline" onClick={() => setForgotOpen(false)}>
+            <Button type="button" variant="outline" onClick={closeForgotModal} disabled={forgotLoading}>
               Cancel
             </Button>
-            <Button type="submit">Send Reset Link</Button>
+            <Button type="submit" loading={forgotLoading} disabled={forgotLoading}>
+              {forgotLoading ? "Sending..." : "Send Reset Link"}
+            </Button>
           </div>
         </form>
       </Modal>

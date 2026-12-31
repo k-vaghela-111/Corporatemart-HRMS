@@ -1,40 +1,95 @@
-import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useEffect, useMemo, useState } from "react";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Search, FileSpreadsheet, RotateCcw } from "lucide-react";
 import { BrandedLoader, Button, Card, Input, Select, StatusBadge } from "../components/ui/primitives";
+import { Pagination } from "../components/ui/pagination";
+import { apiJson } from "../lib/api";
+import { useDebounce } from "../lib/use-debounce";
+import { EMPTY_ARRAY } from "../lib/utils";
 import { exportToExcel } from "../lib/export-excel";
 
-function toLocalDateStr(iso) {
+const IST_DATE_FMT = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kolkata",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+});
+
+const IST_DATETIME_FMT = new Intl.DateTimeFormat("en-IN", {
+    timeZone: "Asia/Kolkata",
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: true,
+});
+
+function toISTDateStr(iso) {
+    if (!iso)
+        return "";
     const d = new Date(iso);
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    if (Number.isNaN(d.getTime()))
+        return "";
+    return IST_DATE_FMT.format(d);
 }
+
+function formatISTDateTime(iso) {
+    if (!iso)
+        return "—";
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime()))
+        return String(iso);
+    return IST_DATETIME_FMT.format(d);
+}
+
+const PAGE_SIZE = 20;
 
 export default function AuditLogsPage() {
     const [search, setSearch] = useState("");
+    const debouncedSearch = useDebounce(search, 280);
     const [roleFilter, setRoleFilter] = useState("ALL");
     const [actionFilter, setActionFilter] = useState("ALL");
     const [entityFilter, setEntityFilter] = useState("ALL");
     const [dateFilter, setDateFilter] = useState("");
+    const [page, setPage] = useState(1);
 
-    const { data, isLoading } = useQuery({
-        queryKey: ["audit-logs", search],
-        queryFn: () => fetch(`/api/audit-logs?search=${encodeURIComponent(search)}`, { credentials: "include" }).then((r) => r.json()),
+    useEffect(() => {
+        setPage(1);
+    }, [debouncedSearch, roleFilter, actionFilter, entityFilter, dateFilter]);
+
+    const { data, isLoading, isError, error, isFetching, refetch } = useQuery({
+        queryKey: ["audit-logs", debouncedSearch],
+        queryFn: ({ signal }) => apiJson(`/api/audit-logs?search=${encodeURIComponent(debouncedSearch)}`, { signal }),
+        placeholderData: keepPreviousData,
     });
 
-    const rawLogs = data?.logs || [];
-    const distinctActions = Array.from(new Set(rawLogs.map((l) => l.action))).sort();
-    const distinctEntities = Array.from(new Set(rawLogs.map((l) => l.entityType).filter(Boolean))).sort();
-    const logs = rawLogs.filter((l) => {
+    const rawLogs = data?.logs ?? EMPTY_ARRAY;
+    const distinctActions = useMemo(
+        () => Array.from(new Set(rawLogs.map((l) => l.action).filter(Boolean))).sort(),
+        [rawLogs]
+    );
+    const distinctEntities = useMemo(
+        () => Array.from(new Set(rawLogs.map((l) => l.entityType).filter(Boolean))).sort(),
+        [rawLogs]
+    );
+    const logs = useMemo(() => rawLogs.filter((l) => {
         if (roleFilter !== "ALL" && l.actorRole !== roleFilter)
             return false;
         if (actionFilter !== "ALL" && l.action !== actionFilter)
             return false;
         if (entityFilter !== "ALL" && l.entityType !== entityFilter)
             return false;
-        if (dateFilter && toLocalDateStr(l.createdAt) !== dateFilter)
+        if (dateFilter && toISTDateStr(l.createdAt) !== dateFilter)
             return false;
         return true;
-    });
+    }), [rawLogs, roleFilter, actionFilter, entityFilter, dateFilter]);
+
+    const totalPages = Math.max(1, Math.ceil(logs.length / PAGE_SIZE));
+    const safePage = Math.min(page, totalPages);
+    const paginatedLogs = logs.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
+
     const hasActiveFilters = Boolean(search.trim()) || roleFilter !== "ALL" || actionFilter !== "ALL" || entityFilter !== "ALL" || Boolean(dateFilter);
     function clearFilters() {
         setSearch("");
@@ -48,7 +103,7 @@ export default function AuditLogsPage() {
         if (!logs.length)
             return;
         exportToExcel("audit-logs.xlsx", "Audit Logs", [
-            { header: "Timestamp", value: (l) => new Date(l.createdAt).toLocaleString() },
+            { header: "Timestamp (IST)", value: (l) => formatISTDateTime(l.createdAt) },
             { header: "Actor", key: "actorName" },
             { header: "Role", key: "actorRole" },
             { header: "Action", key: "action" },
@@ -64,7 +119,7 @@ export default function AuditLogsPage() {
           <div>
             <h1 className="text-2xl font-bold tracking-tight">Audit Logs</h1>
             <p className="text-sm text-slate-500">
-              Immutable trail of sensitive field reveals, payroll runs, payouts, and user changes.
+              Immutable trail of sensitive field reveals, payroll runs, payouts, and user changes (IST).
             </p>
           </div>
           <Button variant="outline" onClick={exportExcel} disabled={!logs.length}>
@@ -120,7 +175,7 @@ export default function AuditLogsPage() {
             <table className="w-full text-sm text-left">
               <thead className="bg-slate-50 dark:bg-slate-800/60 text-xs uppercase text-slate-500 border-b border-slate-200 dark:border-slate-800">
                 <tr>
-                  <th className="px-4 py-3">Timestamp</th>
+                  <th className="px-4 py-3">Timestamp (IST)</th>
                   <th className="px-4 py-3">Actor</th>
                   <th className="px-4 py-3">Action</th>
                   <th className="px-4 py-3">Entity</th>
@@ -132,19 +187,30 @@ export default function AuditLogsPage() {
                   <tr>
                     <td colSpan={5}><BrandedLoader label="Loading audit trail..."/></td>
                   </tr>
-                ) : logs.length === 0 ? (
+                ) : isError ? (
+                  <tr>
+                    <td colSpan={5} className="px-4 py-10 text-center space-y-3">
+                      <p className="text-sm text-rose-600 dark:text-rose-400">
+                        {error?.message || "Failed to load audit logs."}
+                      </p>
+                      <Button type="button" size="sm" variant="outline" disabled={isFetching} onClick={() => refetch()}>
+                        {isFetching ? "Retrying..." : "Retry"}
+                      </Button>
+                    </td>
+                  </tr>
+                ) : paginatedLogs.length === 0 ? (
                   <tr>
                     <td colSpan={5} className="px-4 py-10 text-center text-slate-500">
                       No audit log entries match your filters.
                     </td>
                   </tr>
                 ) : (
-                  logs.map((l) => {
+                  paginatedLogs.map((l) => {
                     const detailEntries = Object.entries(l.details || {}).filter(([, v]) => v !== undefined && v !== null && v !== "");
                     return (
                       <tr key={l._id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/35 transition-colors">
                         <td className="px-4 py-3 text-xs font-mono text-slate-500 whitespace-nowrap tabular-nums">
-                          {new Date(l.createdAt).toLocaleString()}
+                          {formatISTDateTime(l.createdAt)}
                         </td>
                         <td className="px-4 py-3">
                           <span className="font-medium">{l.actorName}</span>{" "}
@@ -152,7 +218,7 @@ export default function AuditLogsPage() {
                         </td>
                         <td className="px-4 py-3"><StatusBadge status={l.action}/></td>
                         <td className="px-4 py-3 text-xs font-mono">
-                          {l.entityType} {l.entityId ? `· ${l.entityId.slice(-6)}` : ""}
+                          {l.entityType} {l.entityId ? `· ${String(l.entityId).slice(-6)}` : ""}
                         </td>
                         <td className="px-4 py-3 text-xs text-slate-500 max-w-sm">
                           {detailEntries.length > 0
@@ -166,6 +232,7 @@ export default function AuditLogsPage() {
               </tbody>
             </table>
           </div>
+          <Pagination page={safePage} totalItems={logs.length} pageSize={PAGE_SIZE} onPageChange={setPage}/>
         </Card>
       </div>
     );

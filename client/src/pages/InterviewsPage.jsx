@@ -1,11 +1,16 @@
-import React, { useDeferredValue, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CalendarClock, CheckCircle2, ClipboardCheck, FileSpreadsheet, Mail, Play, RotateCcw, Search, Send, UserCheck, Video, XCircle } from "lucide-react";
+import { AlertCircle, CheckCircle2, ClipboardCheck, FileSpreadsheet, Mail, Play, RotateCcw, Search, Send, XCircle } from "lucide-react";
 import { BrandedLoader, Button, Card, Input, Label, Modal, Select, StatusBadge, Textarea } from "../components/ui/primitives";
+import { Pagination } from "../components/ui/pagination";
 import { useToast } from "../components/providers";
-import { getTodayDate } from "../lib/utils";
+import { apiJson, parseJsonSafe } from "../lib/api";
+import { useDebounce } from "../lib/use-debounce";
+import { EMPTY_ARRAY } from "../lib/utils";
 import { exportToExcel } from "../lib/export-excel";
 import { AUTH_ME_QUERY_OPTIONS } from "../lib/auth-query";
+
+const PAGE_SIZE = 15;
 
 function toLocalDateStr(iso) {
     if (!iso)
@@ -43,7 +48,8 @@ export default function InterviewsPage() {
     const [funnelFilter, setFunnelFilter] = useState("ALL");
     const [dayFilter, setDayFilter] = useState("");
     const [search, setSearch] = useState("");
-    const deferredSearch = useDeferredValue(search);
+    const debouncedSearch = useDebounce(search, 280);
+    const [page, setPage] = useState(1);
 
     const [videoLead, setVideoLead] = useState(null);
     const [actionTarget, setActionTarget] = useState(null); // { lead, stage, decision }
@@ -62,17 +68,32 @@ export default function InterviewsPage() {
         otherAllowanceMonthly: "",
         ptMonthly: "200",
     });
+    const [confirmJoiningStep, setConfirmJoiningStep] = useState(false);
     const [sendingOffer, setSendingOffer] = useState(false);
-    const [sendingAptitudeId, setSendingAptitudeId] = useState("");
+    const [sendingAptitudeIds, setSendingAptitudeIds] = useState(() => new Set());
+
+    const savingRef = useRef(false);
+    const sendingOfferRef = useRef(false);
+    const sendingAptitudeRef = useRef(new Set());
+    const activeActionIdRef = useRef(null);
+    const activeJoiningIdRef = useRef(null);
+
+    useEffect(() => {
+        setPage(1);
+    }, [stageFilter, funnelFilter, dayFilter, debouncedSearch]);
 
     async function sendAptitudeLink(lead) {
-        setSendingAptitudeId(lead._id);
+        const leadId = lead._id;
+        if (sendingAptitudeRef.current.has(leadId))
+            return;
+        sendingAptitudeRef.current.add(leadId);
+        setSendingAptitudeIds(new Set(sendingAptitudeRef.current));
         try {
-            const res = await fetch(`/api/leads/${lead._id}/send-aptitude-link`, {
+            const res = await fetch(`/api/leads/${leadId}/send-aptitude-link`, {
                 method: "POST",
                 credentials: "include",
             });
-            const d = await res.json().catch(() => ({}));
+            const d = await parseJsonSafe(res);
             if (!res.ok) {
                 toast(d.error || "Failed to send aptitude exam link", "error");
                 return;
@@ -89,24 +110,29 @@ export default function InterviewsPage() {
                 : `Aptitude exam link copied! Share with ${lead.name}`, "success");
             qc.invalidateQueries({ queryKey: ["interviews-pipeline"] });
         }
+        catch (err) {
+            toast(err instanceof Error ? err.message : "Failed to send aptitude exam link", "error");
+        }
         finally {
-            setSendingAptitudeId("");
+            sendingAptitudeRef.current.delete(leadId);
+            setSendingAptitudeIds(new Set(sendingAptitudeRef.current));
         }
     }
 
     const { data: meData } = useQuery(AUTH_ME_QUERY_OPTIONS);
     const isAdmin = meData?.user?.role === "ADMIN";
 
-    const { data, isLoading } = useQuery({
-        queryKey: ["interviews-pipeline", stageFilter, deferredSearch],
-        queryFn: () => fetch(`/api/leads/interviews?stage=${encodeURIComponent(stageFilter)}&search=${encodeURIComponent(deferredSearch)}`, { credentials: "include" }).then((r) => r.json()),
+    const { data, isLoading, isError, error, refetch } = useQuery({
+        queryKey: ["interviews-pipeline", stageFilter, debouncedSearch],
+        queryFn: ({ signal }) => apiJson(`/api/leads/interviews?stage=${encodeURIComponent(stageFilter)}&search=${encodeURIComponent(debouncedSearch)}`, { signal }),
         placeholderData: keepPreviousData,
     });
 
-    const leads = data?.leads || [];
+    const leads = data?.leads || EMPTY_ARRAY;
     const funnel = data?.funnel || {};
 
     function openDecisionModal(lead, stage, decision) {
+        activeActionIdRef.current = lead._id;
         setActionTarget({ lead, stage, decision });
         setInterviewDate(lead.interviewDate || "");
         setInterviewTime(lead.interviewTime || "");
@@ -114,27 +140,45 @@ export default function InterviewsPage() {
         setNote("");
     }
 
+    function closeDecisionModal() {
+        if (saving)
+            return;
+        activeActionIdRef.current = null;
+        setActionTarget(null);
+    }
+
+    function closeJoiningModal() {
+        if (sendingOffer)
+            return;
+        activeJoiningIdRef.current = null;
+        setConfirmJoiningStep(false);
+        setJoiningLead(null);
+    }
+
     async function submitDecision(e) {
         e.preventDefault();
-        if (!actionTarget)
+        if (!actionTarget || savingRef.current || saving)
             return;
+        const target = actionTarget;
+        const targetId = target.lead._id;
+        savingRef.current = true;
         setSaving(true);
         try {
-            const sendAptitude = actionTarget.stage === "SCREENING" && actionTarget.decision === "SELECTED" && autoSendAptitude;
-            const res = await fetch(`/api/leads/${actionTarget.lead._id}/interview`, {
+            const sendAptitude = target.stage === "SCREENING" && target.decision === "SELECTED" && autoSendAptitude && Boolean(target.lead.email);
+            const res = await fetch(`/api/leads/${targetId}/interview`, {
                 method: "PATCH",
                 credentials: "include",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({
-                    stage: actionTarget.stage,
-                    decision: actionTarget.decision,
-                    interviewDate: actionTarget.stage === "SCREENING" && actionTarget.decision === "SELECTED" ? interviewDate : undefined,
-                    interviewTime: actionTarget.stage === "SCREENING" && actionTarget.decision === "SELECTED" ? interviewTime : undefined,
+                    stage: target.stage,
+                    decision: target.decision,
+                    interviewDate: target.stage === "SCREENING" && target.decision === "SELECTED" ? interviewDate : undefined,
+                    interviewTime: target.stage === "SCREENING" && target.decision === "SELECTED" ? interviewTime : undefined,
                     sendAptitudeLink: sendAptitude,
                     note,
                 }),
             });
-            const d = await res.json().catch(() => ({}));
+            const d = await parseJsonSafe(res);
             if (!res.ok) {
                 toast(d.error || "Failed to update interview round", "error");
                 return;
@@ -147,33 +191,65 @@ export default function InterviewsPage() {
                     // Clipboard optional
                 }
                 toast(d.aptitudeEmailSent
-                    ? `${actionTarget.lead.name} cleared Screening & Aptitude Test link emailed!`
-                    : `${actionTarget.lead.name} cleared Screening & Aptitude link copied!`, "success");
+                    ? `${target.lead.name} cleared Screening & Aptitude Test link emailed!`
+                    : `${target.lead.name} cleared Screening & Aptitude link copied!`, "success");
             }
             else {
-                toast(actionTarget.decision === "REJECTED"
-                    ? `${actionTarget.lead.name} marked Rejected`
-                    : `${actionTarget.lead.name} selected for next stage!`, actionTarget.decision === "REJECTED" ? "info" : "success");
+                toast(target.decision === "REJECTED"
+                    ? `${target.lead.name} marked Rejected`
+                    : `${target.lead.name} selected for next stage!`, target.decision === "REJECTED" ? "info" : "success");
             }
-            setActionTarget(null);
+            if (activeActionIdRef.current === targetId) {
+                activeActionIdRef.current = null;
+                setActionTarget(null);
+            }
             qc.invalidateQueries({ queryKey: ["interviews-pipeline"] });
             qc.invalidateQueries({ queryKey: ["hiring-leads"] });
-            qc.invalidateQueries({ queryKey: ["admin-calls"] });
-            qc.invalidateQueries({ queryKey: ["dashboard"] });
-            qc.invalidateQueries({ queryKey: ["dashboard-drilldown"] });
+            if (target.stage === "FINAL_ROUND" || target.decision === "REJECTED") {
+                qc.invalidateQueries({ queryKey: ["dashboard"] });
+            }
+        }
+        catch (err) {
+            toast(err instanceof Error ? err.message : "Failed to update interview round", "error");
         }
         finally {
+            savingRef.current = false;
             setSaving(false);
         }
     }
 
-    async function sendJoiningLetter(e) {
+    function handleRequestJoiningLetter(e) {
         e.preventDefault();
-        if (!joiningLead || !joiningDate)
+        if (!joiningLead)
             return;
+        if (!joiningDate) {
+            toast("Please select the Date of Joining", "error");
+            return;
+        }
+        if (!joiningLead.email) {
+            toast("Candidate email is missing — add candidate email before sending the joining letter", "error");
+            return;
+        }
+        const grossM = (Number(joiningSalary.basicMonthly) || 0)
+            + (Number(joiningSalary.hraMonthly) || 0)
+            + (Number(joiningSalary.variableMonthly) || 0)
+            + (Number(joiningSalary.otherAllowanceMonthly) || 0);
+        if (grossM <= 0) {
+            toast("Monthly gross salary must be greater than ₹0", "error");
+            return;
+        }
+        setConfirmJoiningStep(true);
+    }
+
+    async function sendJoiningLetter() {
+        if (!joiningLead || !joiningDate || sendingOfferRef.current || sendingOffer)
+            return;
+        const targetLead = joiningLead;
+        const targetId = targetLead._id;
+        sendingOfferRef.current = true;
         setSendingOffer(true);
         try {
-            const res = await fetch(`/api/leads/${joiningLead._id}`, {
+            const res = await fetch(`/api/leads/${targetId}`, {
                 method: "PATCH",
                 credentials: "include",
                 headers: { "Content-Type": "application/json" },
@@ -191,21 +267,27 @@ export default function InterviewsPage() {
                     },
                 }),
             });
-            const d = await res.json().catch(() => ({}));
+            const d = await parseJsonSafe(res);
             if (!res.ok) {
                 toast(d.error || `Failed to send joining letter (HTTP ${res.status})`, "error");
                 return;
             }
             toast(d.offerEmailSent
-                ? `Joining & Offer Letter emailed to ${joiningLead.email}!`
+                ? `Joining & Offer Letter emailed to ${targetLead.email}!`
                 : `Joining date saved (${d.offerEmailError || "email skipped"})`, d.offerEmailSent ? "success" : "info");
-            setJoiningLead(null);
+            if (activeJoiningIdRef.current === targetId) {
+                activeJoiningIdRef.current = null;
+                setConfirmJoiningStep(false);
+                setJoiningLead(null);
+            }
             qc.invalidateQueries({ queryKey: ["interviews-pipeline"] });
             qc.invalidateQueries({ queryKey: ["hiring-leads"] });
-            qc.invalidateQueries({ queryKey: ["dashboard"] });
-            qc.invalidateQueries({ queryKey: ["dashboard-drilldown"] });
+        }
+        catch (err) {
+            toast(err instanceof Error ? err.message : "Failed to send joining letter", "error");
         }
         finally {
+            sendingOfferRef.current = false;
             setSendingOffer(false);
         }
     }
@@ -253,8 +335,14 @@ export default function InterviewsPage() {
         });
     }, [dayScopedLeads, funnelFilter]);
 
+    const totalPages = Math.max(1, Math.ceil(filteredLeads.length / PAGE_SIZE));
+    const safePage = Math.min(page, totalPages);
+    const paginatedLeads = filteredLeads.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
+
+    const isNarrowedFunnel = Boolean(dayFilter && (stageFilter !== "ALL" || debouncedSearch.trim()));
     const statsCards = useMemo(() => {
-        const src = !dayFilter ? null : dayScopedLeads;
+        const useLocalCounts = Boolean(dayFilter && !isNarrowedFunnel);
+        const src = useLocalCounts ? dayScopedLeads : null;
         return [
             { key: "ALL", label: "Intro Link Sent", value: src ? src.length : (funnel.linkSent ?? 0), color: "text-slate-800 dark:text-white", ring: "ring-slate-400/70" },
             { key: "SCREENING_GIVEN", label: "Screening Given", value: src ? src.filter((l) => Boolean(l.introVideoKey) || ["SUBMITTED", "ACCEPTED", "REJECTED"].includes(l.screeningStatus)).length : (funnel.screeningSubmitted ?? 0), color: "text-sky-600", ring: "ring-sky-500/70" },
@@ -264,7 +352,7 @@ export default function InterviewsPage() {
             { key: "MANAGER_CLEARED", label: "Manager Cleared", value: src ? src.filter((l) => l.rounds?.managerRound?.status === "SELECTED").length : (funnel.managerSelected ?? 0), color: "text-cyan-600", ring: "ring-cyan-500/70" },
             { key: "FINAL_SELECTED", label: "Final Selected", value: src ? src.filter((l) => l.pipelineStage === "SELECTED" || l.rounds?.finalRound?.status === "SELECTED").length : (funnel.finalSelected ?? 0), color: "text-emerald-600", ring: "ring-emerald-500/70" },
         ];
-    }, [funnel, dayFilter, dayScopedLeads]);
+    }, [funnel, dayFilter, dayScopedLeads, isNarrowedFunnel]);
 
     function handleExportExcel() {
         exportToExcel(`interviews-${stageFilter.toLowerCase()}${dayFilter ? `-${dayFilter}` : ""}.xlsx`, "Interviews", [
@@ -322,6 +410,14 @@ export default function InterviewsPage() {
           ))}
         </div>
 
+        {dayFilter && (
+          <p className="text-xs text-slate-500 dark:text-slate-400 -mt-3">
+            {isNarrowedFunnel
+              ? `KPI cards show overall pipeline totals. List below is filtered to ${dayFilter} (${filteredLeads.length} matching).`
+              : `KPI cards and list are scoped to ${dayFilter} (${dayScopedLeads.length} candidates).`}
+          </p>
+        )}
+
         <Card className="p-4">
           <div className="flex flex-col lg:flex-row lg:items-center gap-3">
             <div className="relative flex-1 min-w-0">
@@ -343,14 +439,25 @@ export default function InterviewsPage() {
 
         {isLoading ? (
           <BrandedLoader label="Loading interview pipeline..."/>
+        ) : isError ? (
+          <Card className="p-10 text-center space-y-3">
+            <AlertCircle className="w-8 h-8 text-rose-500 mx-auto"/>
+            <p className="text-sm font-semibold text-rose-600 dark:text-rose-400">
+              {error?.message || "Failed to load interview pipeline."}
+            </p>
+            <Button type="button" size="sm" variant="outline" onClick={() => refetch()}>
+              Retry
+            </Button>
+          </Card>
         ) : filteredLeads.length === 0 ? (
           <Card className="p-10 text-center text-sm text-slate-500">
             No candidates match your filter. Adjust the day/month/stage filter or send an Intro Link from Hiring Leads.
           </Card>
         ) : (
           <div className="space-y-4">
-            {filteredLeads.map((lead) => {
+            {paginatedLeads.map((lead) => {
                 const currentRound = activeRoundForLead(lead);
+                const sendingAptitude = sendingAptitudeIds.has(lead._id);
                 return (
                   <Card key={lead._id} className="p-4 sm:p-5 space-y-4">
                     <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
@@ -404,11 +511,11 @@ export default function InterviewsPage() {
                             type="button"
                             size="sm"
                             variant="outline"
-                            loading={sendingAptitudeId === lead._id}
+                            loading={sendingAptitude}
                             onClick={() => sendAptitudeLink(lead)}
                           >
                             <ClipboardCheck className="w-3.5 h-3.5 text-violet-600"/>
-                            {sendingAptitudeId === lead._id
+                            {sendingAptitude
                               ? "Sending..."
                               : lead.aptitudeTest?.linkSentAt
                               ? "Resend Aptitude Link"
@@ -430,6 +537,8 @@ export default function InterviewsPage() {
                             type="button"
                             size="sm"
                             onClick={() => {
+                                activeJoiningIdRef.current = lead._id;
+                                setConfirmJoiningStep(false);
                                 setJoiningLead(lead);
                                 setJoiningDate(lead.dateOfJoining || "");
                                 const s = lead.joiningSalary || {};
@@ -478,6 +587,11 @@ export default function InterviewsPage() {
                   </Card>
                 );
             })}
+            {filteredLeads.length > PAGE_SIZE && (
+              <Card className="overflow-hidden">
+                <Pagination page={safePage} totalItems={filteredLeads.length} pageSize={PAGE_SIZE} onPageChange={setPage}/>
+              </Card>
+            )}
           </div>
         )}
 
@@ -504,7 +618,7 @@ export default function InterviewsPage() {
         </Modal>
 
         {/* Round Decision Modal */}
-        <Modal open={Boolean(actionTarget)} onClose={() => setActionTarget(null)} title={actionTarget ? `${actionTarget.decision === "REJECTED" ? "Reject" : "Select"} · ${actionTarget.lead.name}` : ""} maxWidth="max-w-md">
+        <Modal open={Boolean(actionTarget)} onClose={closeDecisionModal} disableClose={saving} title={actionTarget ? `${actionTarget.decision === "REJECTED" ? "Reject" : "Select"} · ${actionTarget.lead.name}` : ""} maxWidth="max-w-md">
           {actionTarget && (
             <form onSubmit={submitDecision} className="space-y-4">
               {actionTarget.stage === "SCREENING" && actionTarget.decision === "SELECTED" && (
@@ -519,14 +633,19 @@ export default function InterviewsPage() {
                       <Input type="time" value={interviewTime} onChange={(e) => setInterviewTime(e.target.value)}/>
                     </div>
                   </div>
-                  <label className="flex items-center gap-2.5 p-3 rounded-xl border border-violet-200 dark:border-violet-800/60 bg-violet-50/70 dark:bg-violet-950/30 text-xs font-semibold text-violet-900 dark:text-violet-200 cursor-pointer">
+                  <label className={`flex items-center gap-2.5 p-3 rounded-xl border border-violet-200 dark:border-violet-800/60 bg-violet-50/70 dark:bg-violet-950/30 text-xs font-semibold text-violet-900 dark:text-violet-200 ${!actionTarget.lead?.email ? "opacity-60 cursor-not-allowed" : "cursor-pointer"}`}>
                     <input
                       type="checkbox"
-                      checked={autoSendAptitude}
+                      checked={Boolean(actionTarget.lead?.email) && autoSendAptitude}
+                      disabled={!actionTarget.lead?.email || saving}
                       onChange={(e) => setAutoSendAptitude(e.target.checked)}
                       className="accent-violet-600 w-4 h-4 rounded"
                     />
-                    <span>Automatically email Round 1 Aptitude MCQ Test link (10 random questions) to candidate</span>
+                    <span>
+                      {actionTarget.lead?.email
+                        ? "Automatically email Round 1 Aptitude MCQ Test link (10 random questions) to candidate"
+                        : "Candidate email missing — add email first to auto-send Aptitude MCQ Test link"}
+                    </span>
                   </label>
                 </div>
               )}
@@ -535,8 +654,8 @@ export default function InterviewsPage() {
                 <Textarea rows={3} value={note} onChange={(e) => setNote(e.target.value)} placeholder="Add screening or round remarks..."/>
               </div>
               <div className="flex justify-end gap-2">
-                <Button type="button" variant="outline" onClick={() => setActionTarget(null)}>Cancel</Button>
-                <Button type="submit" variant={actionTarget.decision === "REJECTED" ? "danger" : "primary"} disabled={saving}>
+                <Button type="button" variant="outline" disabled={saving} onClick={closeDecisionModal}>Cancel</Button>
+                <Button type="submit" variant={actionTarget.decision === "REJECTED" ? "danger" : "primary"} loading={saving}>
                   {saving ? "Saving..." : actionTarget.decision === "REJECTED" ? "Confirm Reject" : "Confirm Select"}
                 </Button>
               </div>
@@ -545,7 +664,7 @@ export default function InterviewsPage() {
         </Modal>
 
         {/* Send Joining Letter Modal */}
-        <Modal open={Boolean(joiningLead)} onClose={() => setJoiningLead(null)} title={joiningLead ? `Send Joining Letter · ${joiningLead.name}` : ""} maxWidth="max-w-lg">
+        <Modal open={Boolean(joiningLead)} onClose={closeJoiningModal} disableClose={sendingOffer} title={joiningLead ? `${confirmJoiningStep ? "Confirm" : "Send"} Joining Letter · ${joiningLead.name}` : ""} maxWidth="max-w-lg">
           {joiningLead && (() => {
             const b = Number(joiningSalary.basicMonthly) || 0;
             const h = Number(joiningSalary.hraMonthly) || 0;
@@ -554,12 +673,47 @@ export default function InterviewsPage() {
             const pt = Number(joiningSalary.ptMonthly) || 0;
             const grossM = b + h + v + o;
             const netM = Math.max(0, grossM - pt);
+            if (confirmJoiningStep) {
+                return (
+                  <div className="space-y-4">
+                    <div className="rounded-xl border border-sky-200 dark:border-sky-800 bg-sky-50/70 dark:bg-sky-950/30 p-4 space-y-2 text-sm">
+                      <p className="text-xs font-bold uppercase tracking-wider text-sky-800 dark:text-sky-300">Confirm Email Summary</p>
+                      <div className="grid grid-cols-2 gap-y-1.5 text-xs">
+                        <span className="text-slate-500">Candidate:</span>
+                        <span className="font-semibold text-right">{joiningLead.name}</span>
+                        <span className="text-slate-500">Recipient Email:</span>
+                        <span className="font-semibold text-right break-all">{joiningLead.email}</span>
+                        <span className="text-slate-500">Date of Joining:</span>
+                        <span className="font-mono font-semibold text-right">{joiningDate}</span>
+                        <span className="text-slate-500">Monthly Gross:</span>
+                        <span className="font-semibold text-right tabular-nums">₹{grossM.toLocaleString("en-IN")}/mo (₹{(grossM * 12).toLocaleString("en-IN")}/yr)</span>
+                        <span className="text-slate-500">Monthly Net Payable:</span>
+                        <span className="font-semibold text-emerald-700 dark:text-emerald-400 text-right tabular-nums">₹{netM.toLocaleString("en-IN")}/mo</span>
+                      </div>
+                    </div>
+                    <p className="text-xs text-slate-500">
+                      Sending will immediately generate the Joining Letter PDF and email it along with the digital onboarding form link.
+                    </p>
+                    <div className="flex justify-end gap-2">
+                      <Button type="button" variant="outline" disabled={sendingOffer} onClick={() => setConfirmJoiningStep(false)}>Back to Edit</Button>
+                      <Button type="button" loading={sendingOffer} onClick={sendJoiningLetter}>
+                        <Send className="w-3.5 h-3.5"/> {sendingOffer ? "Sending..." : "Confirm & Email PDF"}
+                      </Button>
+                    </div>
+                  </div>
+                );
+            }
             return (
-              <form onSubmit={sendJoiningLetter} className="space-y-4">
+              <form onSubmit={handleRequestJoiningLetter} className="space-y-4">
                 <div>
                   <Label required>Date of Joining</Label>
                   <Input type="date" value={joiningDate} onChange={(e) => setJoiningDate(e.target.value)} required/>
                 </div>
+                {!joiningLead.email && (
+                  <p className="text-xs font-semibold text-rose-600 bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800 rounded-xl px-3 py-2">
+                    Candidate email is missing. Add an email address in Hiring Leads before sending the joining letter.
+                  </p>
+                )}
                 <div className="space-y-2.5 rounded-xl border border-slate-200 dark:border-slate-700 p-3.5 bg-slate-50/70 dark:bg-slate-800/40">
                   <p className="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
                     Salary Components (Monthly ₹)
@@ -600,12 +754,12 @@ export default function InterviewsPage() {
                   </div>
                 </div>
                 <p className="text-xs text-slate-500">
-                  This will generate the Joining Letter PDF with this salary breakup &amp; onboarding form link and email it to <strong>{joiningLead.email || "candidate"}</strong>.
+                  Review the summary on the next step before emailing the Joining Letter PDF &amp; onboarding form link to <strong>{joiningLead.email || "candidate"}</strong>.
                 </p>
                 <div className="flex justify-end gap-2">
-                  <Button type="button" variant="outline" onClick={() => setJoiningLead(null)}>Cancel</Button>
-                  <Button type="submit" disabled={sendingOffer}>
-                    <Send className="w-3.5 h-3.5"/> {sendingOffer ? "Sending..." : "Send Joining Letter"}
+                  <Button type="button" variant="outline" onClick={closeJoiningModal}>Cancel</Button>
+                  <Button type="submit" disabled={!joiningLead.email || grossM <= 0}>
+                    Review &amp; Continue
                   </Button>
                 </div>
               </form>

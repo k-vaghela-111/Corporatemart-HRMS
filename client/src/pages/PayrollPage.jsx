@@ -1,10 +1,15 @@
-import React, { useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import React, { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Calculator, Send, Edit, AlertTriangle, CheckCircle2, Mail, Download, ExternalLink, FileSpreadsheet, Search, RotateCcw, Eye } from "lucide-react";
 import { BrandedLoader, Button, Card, ConfirmModal, Input, Label, Modal, Select, StatusBadge, } from "../components/ui/primitives";
+import { Pagination } from "../components/ui/pagination";
 import { useToast } from "../components/providers";
-import { DEPARTMENTS, formatINR, getCurrentMonth } from "../lib/utils";
+import { apiJson, parseJsonSafe } from "../lib/api";
+import { DEPARTMENTS, EMPTY_ARRAY, formatINR, getCurrentMonth } from "../lib/utils";
 import { exportToExcel } from "../lib/export-excel";
+
+const PAGE_SIZE = 15;
+
 export default function PayrollPage() {
     const qc = useQueryClient();
     const { toast } = useToast();
@@ -14,6 +19,7 @@ export default function PayrollPage() {
     const [confirmSend, setConfirmSend] = useState(false);
     const [batchSending, setBatchSending] = useState(false);
     const [sendingItemId, setSendingItemId] = useState("");
+    const [savingAdjustment, setSavingAdjustment] = useState(false);
     const [confirmAction, setConfirmAction] = useState(null);
     const [editItem, setEditItem] = useState(null);
     const [viewItem, setViewItem] = useState(null);
@@ -24,36 +30,55 @@ export default function PayrollPage() {
     const [otherDeductionsRupees, setOtherDeductionsRupees] = useState(0);
     const [remark, setRemark] = useState("");
     const [search, setSearch] = useState("");
+    const deferredSearch = useDeferredValue(search);
     const [department, setDepartment] = useState("ALL");
     const [payFilter, setPayFilter] = useState("ALL");
     const [slipFilter, setSlipFilter] = useState("ALL");
-    const { data: runsData, isLoading: runsLoading } = useQuery({
+    const [page, setPage] = useState(1);
+    const calcLockRef = useRef(false);
+    const sendAccountsLockRef = useRef(false);
+    const adjustLockRef = useRef(false);
+    const slipSendLockRef = useRef(false);
+    const openSlipLockRef = useRef(new Set());
+
+    useEffect(() => {
+        setPage(1);
+    }, [month, deferredSearch, department, payFilter, slipFilter]);
+
+    const { data: runsData, isLoading: runsLoading, isError: runsError, error: runsErrorObj, refetch: refetchRuns } = useQuery({
         queryKey: ["payroll-runs"],
-        queryFn: () => fetch("/api/payroll", { credentials: "include" }).then((r) => r.json()),
+        queryFn: ({ signal }) => apiJson("/api/payroll", { signal }),
+        placeholderData: keepPreviousData,
     });
-    const monthRuns = (runsData?.runs || []).filter((r) => r.month === month);
-    const activeRunMeta = monthRuns.find((r) => r.status === "HR_DRAFT") || monthRuns[0];
-    const { data: runDetail, isLoading: detailLoading } = useQuery({
+    const allRuns = runsData?.runs || EMPTY_ARRAY;
+    const monthRuns = useMemo(() => allRuns.filter((r) => r.month === month), [allRuns, month]);
+    const activeRunMeta = useMemo(() => monthRuns.find((r) => r.status === "HR_DRAFT") || monthRuns[0], [monthRuns]);
+    const { data: runDetail, isLoading: detailLoading, isError: detailError, error: detailErrorObj, refetch: refetchDetail } = useQuery({
         queryKey: ["payroll-run", activeRunMeta?._id],
-        queryFn: () => fetch(`/api/payroll/${activeRunMeta._id}`, { credentials: "include" }).then((r) => r.json()),
+        queryFn: ({ signal }) => apiJson(`/api/payroll/${encodeURIComponent(activeRunMeta._id)}`, { signal }),
         enabled: Boolean(activeRunMeta?._id),
+        placeholderData: keepPreviousData,
     });
     const run = runDetail?.run || activeRunMeta;
-    const items = runDetail?.items || [];
-    const filteredItems = items.filter((item) => {
+    const items = runDetail?.items || EMPTY_ARRAY;
+    const filteredItems = useMemo(() => items.filter((item) => {
         if (department !== "ALL" && item.department !== department)
             return false;
         if (payFilter !== "ALL" && item.paymentStatus !== payFilter)
             return false;
         if (slipFilter !== "ALL" && (item.slipStatus || "NOT_GENERATED") !== slipFilter)
             return false;
-        if (search.trim()) {
-            const q = search.trim().toLowerCase();
+        if (deferredSearch.trim()) {
+            const q = deferredSearch.trim().toLowerCase();
             if (!`${item.employeeCode} ${item.employeeName} ${item.department || ""} ${item.designation || ""} ${item.utrReference || ""}`.toLowerCase().includes(q))
                 return false;
         }
         return true;
-    });
+    }), [items, department, payFilter, slipFilter, deferredSearch]);
+    const filteredNetTotal = useMemo(() => filteredItems.reduce((acc, i) => acc + (i.netPayPaise || 0), 0), [filteredItems]);
+    const totalPages = Math.max(1, Math.ceil(filteredItems.length / PAGE_SIZE));
+    const safePage = Math.min(page, totalPages);
+    const paginatedItems = filteredItems.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
     const hasActiveFilters = Boolean(search.trim()) || department !== "ALL" || payFilter !== "ALL" || slipFilter !== "ALL";
     function clearFilters() {
         setSearch("");
@@ -61,7 +86,7 @@ export default function PayrollPage() {
         setPayFilter("ALL");
         setSlipFilter("ALL");
     }
-    const departments = Array.from(new Set([...DEPARTMENTS, ...items.map((i) => i.department).filter(Boolean)])).sort();
+    const departments = useMemo(() => Array.from(new Set([...DEPARTMENTS, ...items.map((i) => i.department).filter(Boolean)])).sort(), [items]);
     const toRs = (p) => Number(((Number(p) || 0) / 100).toFixed(2));
     function exportPayrollExcel() {
         exportToExcel(`payroll-${month}.xlsx`, `Payroll ${month}`, [
@@ -80,9 +105,9 @@ export default function PayrollPage() {
         ], filteredItems);
     }
     const isDraft = !run || run.status === "HR_DRAFT";
-    const pendingSlipItems = items.filter((i) => i.paymentStatus === "PAID" && i.sentBackToHr && i.slipStatus !== "SENT");
-    const allSlipsDispatched = items.length > 0 && items.every((i) => i.paymentStatus === "PAID" && i.sentBackToHr && i.slipStatus === "SENT");
-    const currentStage = !run
+    const pendingSlipItems = useMemo(() => items.filter((i) => i.paymentStatus === "PAID" && i.sentBackToHr && i.slipStatus !== "SENT"), [items]);
+    const allSlipsDispatched = useMemo(() => items.length > 0 && items.every((i) => i.paymentStatus === "PAID" && i.sentBackToHr && i.slipStatus === "SENT"), [items]);
+    const currentStage = useMemo(() => (!run
         ? 0
         : run.status === "HR_DRAFT"
             ? 1
@@ -90,14 +115,18 @@ export default function PayrollPage() {
                 ? 2
                 : pendingSlipItems.length > 0
                     ? 3
-                    : 4;
+                    : allSlipsDispatched ? 4 : 3), [run, items, pendingSlipItems.length, allSlipsDispatched]);
     async function openSlipFile(item, download = false) {
+        const slipId = String(item._id);
+        if (openSlipLockRef.current.has(slipId))
+            return;
+        openSlipLockRef.current.add(slipId);
         try {
-            const res = await fetch(`/api/slips/${item._id}/download${download ? "" : "?view=1"}`, {
+            const res = await fetch(`/api/slips/${slipId}/download${download ? "" : "?view=1"}`, {
                 credentials: "include",
             });
             if (!res.ok) {
-                const err = await res.json().catch(() => ({}));
+                const err = await parseJsonSafe(res);
                 toast(err.error || "Failed to load salary slip", "error");
                 return;
             }
@@ -119,34 +148,44 @@ export default function PayrollPage() {
         catch {
             toast("Unable to open salary slip PDF", "error");
         }
+        finally {
+            openSlipLockRef.current.delete(slipId);
+        }
     }
     async function sendSingleSlip(itemId) {
+        if (slipSendLockRef.current)
+            return false;
+        slipSendLockRef.current = true;
         setSendingItemId(itemId);
         try {
             const res = await fetch(`/api/slips/${itemId}/send`, {
                 method: "POST",
                 credentials: "include",
             });
-            const d = await res.json().catch(() => ({}));
+            const d = await parseJsonSafe(res);
             if (!res.ok) {
                 toast(d.error || `Failed to generate & send slip (HTTP ${res.status})`, "error");
-                return;
+                return false;
             }
             toast("Salary slip auto-generated & emailed to employee!", "success");
             qc.invalidateQueries({ queryKey: ["payroll-run", run._id] });
             qc.invalidateQueries({ queryKey: ["payroll-runs"] });
             qc.invalidateQueries({ queryKey: ["dev-emails"] });
+            return true;
         }
         catch {
             toast("Unable to reach server while sending salary slip", "error");
+            return false;
         }
         finally {
+            slipSendLockRef.current = false;
             setSendingItemId("");
         }
     }
     async function sendAllSlips(retryFailed = false) {
-        if (!run?._id)
-            return;
+        if (!run?._id || slipSendLockRef.current)
+            return false;
+        slipSendLockRef.current = true;
         setBatchSending(true);
         try {
             let hasMore = true;
@@ -154,6 +193,7 @@ export default function PayrollPage() {
             let totalSentNow = 0;
             let totalFailedNow = 0;
             let lastErrors = [];
+            let abortedWithError = false;
             const attemptedIds = new Set();
             while (hasMore && loops < 30) {
                 loops++;
@@ -167,8 +207,9 @@ export default function PayrollPage() {
                         excludeIds: Array.from(attemptedIds),
                     }),
                 });
-                const d = await res.json().catch(() => ({}));
+                const d = await parseJsonSafe(res);
                 if (!res.ok) {
+                    abortedWithError = true;
                     toast(d.error || `Batch send failed (HTTP ${res.status})`, "error");
                     break;
                 }
@@ -182,11 +223,14 @@ export default function PayrollPage() {
                     lastErrors = d.batchJob.errors;
                 }
                 hasMore = Boolean(d.hasMore) && (Array.isArray(d.attemptedIds) ? d.attemptedIds.length > 0 : false);
-                qc.invalidateQueries({ queryKey: ["payroll-run", run._id] });
             }
+            qc.invalidateQueries({ queryKey: ["payroll-run", run._id] });
             qc.invalidateQueries({ queryKey: ["payroll-runs"] });
             qc.invalidateQueries({ queryKey: ["dev-emails"] });
-            if (totalSentNow > 0 && totalFailedNow === 0) {
+            if (loops >= 30 && hasMore) {
+                toast(`Stopped after 30 batches (${totalSentNow} sent, ${totalFailedNow} failed). More slips remain — click again to continue.`, "info");
+            }
+            else if (totalSentNow > 0 && totalFailedNow === 0) {
                 toast(`Auto-generated & emailed ${totalSentNow} salary slip(s) to paid employee(s)!`, "success");
             }
             else if (totalSentNow > 0 && totalFailedNow > 0) {
@@ -195,15 +239,24 @@ export default function PayrollPage() {
             else if (totalFailedNow > 0) {
                 toast(lastErrors[0]?.error || "Failed to generate & send salary slip(s)", "error");
             }
+            else if (!abortedWithError) {
+                toast("No pending salary slips were sent (0 sent, 0 failed).", "info");
+            }
+            return true;
         }
         catch {
             toast("Unable to reach server while sending salary slips", "error");
+            return false;
         }
         finally {
+            slipSendLockRef.current = false;
             setBatchSending(false);
         }
     }
     async function handleCalculate() {
+        if (calcLockRef.current)
+            return false;
+        calcLockRef.current = true;
         setCalculating(true);
         try {
             const res = await fetch("/api/payroll/calculate", {
@@ -212,56 +265,74 @@ export default function PayrollPage() {
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({ month }),
             });
-            const d = await res.json();
+            const d = await parseJsonSafe(res);
             if (!res.ok) {
                 toast(d.error || "Calculation failed", "error");
-                return;
+                return false;
             }
             toast(`Payroll calculated for ${month}`, "success");
             qc.invalidateQueries({ queryKey: ["payroll-runs"] });
             qc.invalidateQueries({ queryKey: ["payroll-run"] });
+            return true;
+        }
+        catch {
+            toast("Network error while calculating payroll", "error");
+            return false;
         }
         finally {
+            calcLockRef.current = false;
             setCalculating(false);
         }
     }
     async function handleSaveAdjustment(e) {
         e.preventDefault();
-        if (!editItem || !run)
+        if (!editItem || !run || adjustLockRef.current)
             return;
-        const res = await fetch(`/api/payroll/${run._id}/items/${editItem._id}`, {
-            method: "PATCH",
-            credentials: "include",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-                bonusRupees: Number(bonusRupees),
-                incentivesRupees: Number(incentivesRupees),
-                reimbursementsRupees: Number(reimbursementsRupees),
-                advanceEmiRupees: Number(advanceEmiRupees),
-                otherDeductionsRupees: Number(otherDeductionsRupees),
-                adjustmentRemark: remark,
-            }),
-        });
-        const d = await res.json();
-        if (!res.ok) {
-            toast(d.error || "Failed to adjust", "error");
-            return;
+        adjustLockRef.current = true;
+        setSavingAdjustment(true);
+        try {
+            const res = await fetch(`/api/payroll/${run._id}/items/${editItem._id}`, {
+                method: "PATCH",
+                credentials: "include",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    bonusRupees: Number(bonusRupees),
+                    incentivesRupees: Number(incentivesRupees),
+                    reimbursementsRupees: Number(reimbursementsRupees),
+                    advanceEmiRupees: Number(advanceEmiRupees),
+                    otherDeductionsRupees: Number(otherDeductionsRupees),
+                    adjustmentRemark: remark,
+                }),
+            });
+            const d = await parseJsonSafe(res);
+            if (!res.ok) {
+                toast(d.error || "Failed to adjust", "error");
+                return;
+            }
+            toast("Adjustment saved", "success");
+            setEditItem(null);
+            qc.invalidateQueries({ queryKey: ["payroll-run", run._id] });
+            qc.invalidateQueries({ queryKey: ["payroll-runs"] });
         }
-        toast("Adjustment saved", "success");
-        setEditItem(null);
-        qc.invalidateQueries({ queryKey: ["payroll-run", run._id] });
-        qc.invalidateQueries({ queryKey: ["payroll-runs"] });
+        catch {
+            toast("Network error while saving adjustment", "error");
+        }
+        finally {
+            adjustLockRef.current = false;
+            setSavingAdjustment(false);
+        }
     }
     async function handleSendToAccounts() {
-        if (!run)
+        if (!run || sendAccountsLockRef.current)
             return;
+        sendAccountsLockRef.current = true;
         setSending(true);
         try {
             const res = await fetch(`/api/payroll/${run._id}/send-to-accounts`, {
                 method: "POST",
                 credentials: "include",
             });
-            const d = await res.json();
+            const d = await parseJsonSafe(res);
             if (!res.ok) {
                 toast(d.error || "Failed to send", "error");
                 return;
@@ -271,7 +342,11 @@ export default function PayrollPage() {
             qc.invalidateQueries({ queryKey: ["payroll-runs"] });
             qc.invalidateQueries({ queryKey: ["payroll-run", run._id] });
         }
+        catch {
+            toast("Network error while sending payroll to Accounts", "error");
+        }
         finally {
+            sendAccountsLockRef.current = false;
             setSending(false);
         }
     }
@@ -297,14 +372,24 @@ export default function PayrollPage() {
           {run && run.status === "HR_DRAFT" && items.length > 0 && (<Button className="bg-emerald-600 hover:bg-emerald-700 whitespace-nowrap shadow-sm shadow-emerald-600/20" onClick={() => setConfirmSend(true)}>
               <Send className="w-4 h-4"/> Send to Accounts
             </Button>)}
-          {pendingSlipItems.length > 0 && (<Button className="bg-indigo-600 hover:bg-indigo-700 whitespace-nowrap" disabled={batchSending} onClick={() => setConfirmAction({ type: "SEND_ALL_SLIPS" })}>
+          {pendingSlipItems.length > 0 && (<Button className="bg-indigo-600 hover:bg-indigo-700 whitespace-nowrap" loading={batchSending} disabled={batchSending || Boolean(sendingItemId)} onClick={() => setConfirmAction({ type: "SEND_ALL_SLIPS" })}>
               <Mail className="w-4 h-4"/>
               {batchSending ? "Generating & Sending..." : "Generate & Send All Slips"}
             </Button>)}
         </div>
       </div>
 
-      {runsLoading || (activeRunMeta && detailLoading) ? (<BrandedLoader label="Loading payroll calculation..."/>) : (<>
+      {(runsError || detailError) && (
+        <div className="rounded-xl border border-rose-200 bg-rose-50 dark:border-rose-800 dark:bg-rose-950/40 px-4 py-3 text-xs flex items-center justify-between gap-2 text-rose-800 dark:text-rose-200">
+          <span>{runsErrorObj?.message || detailErrorObj?.message || "Failed to load payroll data."}</span>
+          <Button type="button" size="sm" variant="outline" onClick={() => { refetchRuns(); if (activeRunMeta?._id) refetchDetail(); }}>Retry</Button>
+        </div>
+      )}
+
+      {runsLoading || (activeRunMeta && detailLoading) ? (<BrandedLoader label="Loading payroll calculation..."/>) : (runsError && !runsData) ? (<Card className="p-10 text-center space-y-3">
+          <p className="text-sm font-semibold text-slate-700 dark:text-slate-200">Unable to load payroll runs.</p>
+          <Button type="button" size="sm" variant="outline" onClick={() => refetchRuns()}>Retry</Button>
+        </Card>) : (<>
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
         {[
             { step: 1, label: "Calculate Draft" },
@@ -329,7 +414,7 @@ export default function PayrollPage() {
             <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0"/>
             <span><strong>{pendingSlipItems.length}</strong> paid employee(s) ready for salary slip email.</span>
           </div>
-          <Button size="sm" className="bg-indigo-600 hover:bg-indigo-700 shrink-0" disabled={batchSending} onClick={() => setConfirmAction({ type: "SEND_ALL_SLIPS" })}>
+          <Button size="sm" className="bg-indigo-600 hover:bg-indigo-700 shrink-0" loading={batchSending} disabled={batchSending || Boolean(sendingItemId)} onClick={() => setConfirmAction({ type: "SEND_ALL_SLIPS" })}>
             <Mail className="w-3.5 h-3.5"/> {batchSending ? "Sending..." : "Send All Slips"}
           </Button>
         </div>)}
@@ -397,7 +482,7 @@ export default function PayrollPage() {
               <span>
                 Filtered Net Total:{" "}
                 <strong className="text-emerald-600 tabular-nums">
-                  {formatINR(filteredItems.reduce((acc, i) => acc + (i.netPayPaise || 0), 0))}
+                  {formatINR(filteredNetTotal)}
                 </strong>
               </span>
             </div>)}
@@ -419,14 +504,14 @@ export default function PayrollPage() {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-              {filteredItems.length === 0 ? (<tr>
+              {paginatedItems.length === 0 ? (<tr>
                   <td colSpan={8} className="px-4 py-12 text-center text-slate-500 space-y-2">
                     <p>{items.length === 0 ? `No payroll calculated for ${month} yet.` : "No payroll items match your filters."}</p>
                     {items.length > 0 && hasActiveFilters && (<Button type="button" size="sm" variant="outline" onClick={clearFilters}>
                         <RotateCcw className="w-3.5 h-3.5"/> Clear Filters
                       </Button>)}
                   </td>
-                </tr>) : (filteredItems.map((item) => {
+                </tr>) : (paginatedItems.map((item) => {
             const additions = item.overtimePaise +
                 item.bonusPaise +
                 item.incentivesPaise +
@@ -492,6 +577,7 @@ export default function PayrollPage() {
             </tbody>
           </table>
         </div>
+        <Pagination page={safePage} totalItems={filteredItems.length} pageSize={PAGE_SIZE} onPageChange={setPage}/>
       </Card>
       </>)}
 
@@ -561,7 +647,7 @@ export default function PayrollPage() {
           </div>)}
       </Modal>
 
-      <Modal open={Boolean(editItem)} onClose={() => setEditItem(null)} title={`Adjust Payroll · ${editItem?.employeeName}`}>
+      <Modal open={Boolean(editItem)} onClose={() => { if (!savingAdjustment) setEditItem(null); }} disableClose={savingAdjustment} title={`Adjust Payroll · ${editItem?.employeeName}`}>
         <form onSubmit={handleSaveAdjustment} className="space-y-3">
           <div className="grid grid-cols-2 gap-3">
             <div><Label>Bonus (₹)</Label><Input type="number" value={bonusRupees} onChange={(e) => setBonusRupees(Number(e.target.value))} min={0}/></div>
@@ -575,13 +661,13 @@ export default function PayrollPage() {
             <Input value={remark} onChange={(e) => setRemark(e.target.value)} required minLength={3}/>
           </div>
           <div className="flex justify-end gap-2 pt-2">
-            <Button type="button" variant="outline" onClick={() => setEditItem(null)}>Cancel</Button>
-            <Button type="submit">Save Adjustment</Button>
+            <Button type="button" variant="outline" disabled={savingAdjustment} onClick={() => setEditItem(null)}>Cancel</Button>
+            <Button type="submit" loading={savingAdjustment} disabled={savingAdjustment}>{savingAdjustment ? "Saving..." : "Save Adjustment"}</Button>
           </div>
         </form>
       </Modal>
 
-      <Modal open={confirmSend} onClose={() => setConfirmSend(false)} title="Send Payroll Report to Accounts">
+      <Modal open={confirmSend} onClose={() => { if (!sending) setConfirmSend(false); }} disableClose={sending} title="Send Payroll Report to Accounts">
         <div className="space-y-4">
           <div className="flex items-start gap-3">
             <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5"/>
@@ -591,8 +677,8 @@ export default function PayrollPage() {
             </p>
           </div>
           <div className="flex justify-end gap-2">
-            <Button variant="outline" onClick={() => setConfirmSend(false)}>Cancel</Button>
-            <Button onClick={handleSendToAccounts} disabled={sending} className="bg-emerald-600 hover:bg-emerald-700">
+            <Button variant="outline" disabled={sending} onClick={() => setConfirmSend(false)}>Cancel</Button>
+            <Button onClick={handleSendToAccounts} loading={sending} disabled={sending} className="bg-emerald-600 hover:bg-emerald-700">
               {sending ? "Sending..." : "Confirm & Send"}
             </Button>
           </div>
@@ -601,7 +687,11 @@ export default function PayrollPage() {
 
       <ConfirmModal
         open={Boolean(confirmAction)}
-        onClose={() => setConfirmAction(null)}
+        onClose={() => {
+            if (calculating || batchSending || Boolean(sendingItemId))
+                return;
+            setConfirmAction(null);
+        }}
         title={confirmAction?.type === "RECALCULATE"
             ? "Recalculate Payroll Draft"
             : confirmAction?.type === "SEND_ALL_SLIPS"
@@ -616,16 +706,18 @@ export default function PayrollPage() {
         loading={calculating || batchSending || Boolean(sendingItemId)}
         onConfirm={async () => {
             const act = confirmAction;
-            setConfirmAction(null);
+            let ok = false;
             if (act?.type === "RECALCULATE") {
-                await handleCalculate();
+                ok = await handleCalculate();
             }
             else if (act?.type === "SEND_ALL_SLIPS") {
-                await sendAllSlips(true);
+                ok = await sendAllSlips(true);
             }
             else if (act?.type === "SEND_SINGLE_SLIP" && act.item) {
-                await sendSingleSlip(act.item._id);
+                ok = await sendSingleSlip(act.item._id);
             }
+            if (ok)
+                setConfirmAction(null);
         }}
       />
     </div>);

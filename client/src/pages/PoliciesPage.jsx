@@ -1,12 +1,14 @@
-import React, { useMemo, useState } from "react";
+import React, { useDeferredValue, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+    AlertCircle,
     BookOpen,
     Briefcase,
     CalendarClock,
     ExternalLink,
     FileSpreadsheet,
     FileText,
+    Loader2,
     Pencil,
     Plus,
     Power,
@@ -31,11 +33,22 @@ import {
     Select,
     Textarea,
 } from "../components/ui/primitives";
+import { Pagination } from "../components/ui/pagination";
 import { FileUpload } from "../components/ui/file-upload";
 import { useToast } from "../components/providers";
+import { apiJson, parseJsonSafe } from "../lib/api";
 import { AUTH_ME_QUERY_OPTIONS } from "../lib/auth-query";
-import { getTodayDate } from "../lib/utils";
+import { EMPTY_ARRAY, getTodayDate } from "../lib/utils";
 import { exportToExcel } from "../lib/export-excel";
+
+const PAGE_SIZE = 12;
+
+function formatDateSafe(iso) {
+    if (!iso)
+        return "—";
+    const d = new Date(iso);
+    return Number.isNaN(d.getTime()) ? "—" : d.toLocaleDateString();
+}
 
 const CATEGORIES = [
     { value: "GENERAL", label: "General Policy" },
@@ -149,48 +162,55 @@ export default function PoliciesPage() {
     const canManage = role === "ADMIN" || role === "HR";
 
     const [search, setSearch] = useState("");
+    const deferredSearch = useDeferredValue(search);
     const [catFilter, setCatFilter] = useState("ALL");
+    const [page, setPage] = useState(1);
     const [selectedPolicy, setSelectedPolicy] = useState(null);
     const [formOpen, setFormOpen] = useState(false);
     const [editingPolicy, setEditingPolicy] = useState(null);
     const [form, setForm] = useState(EMPTY_FORM);
     const [submitting, setSubmitting] = useState(false);
+    const [attachmentBusy, setAttachmentBusy] = useState(false);
+    const [togglingIds, setTogglingIds] = useState(() => new Set());
     const [confirmDelete, setConfirmDelete] = useState(null);
     const [deleting, setDeleting] = useState(false);
+    const submittingRef = useRef(false);
+    const deletingRef = useRef(false);
+    const togglingRef = useRef(new Set());
 
-    const { data, isLoading } = useQuery({
+    const { data, isLoading, isError, error, refetch } = useQuery({
         queryKey: ["policies"],
-        queryFn: async () => {
-            const r = await fetch("/api/policies", { credentials: "include" });
-            if (!r.ok)
-                throw new Error("Failed to load policies");
-            return r.json();
-        },
+        queryFn: ({ signal }) => apiJson("/api/policies", { signal }),
     });
 
-    const policies = data?.policies || [];
+    const policies = data?.policies || EMPTY_ARRAY;
 
     const filteredPolicies = useMemo(() => {
-        const q = search.trim().toLowerCase();
+        const q = deferredSearch.trim().toLowerCase();
         return policies.filter((p) => {
             if (catFilter !== "ALL" && p.category !== catFilter)
                 return false;
             if (!q)
                 return true;
-            return `${p.title} ${p.summary || ""} ${p.content || ""} ${p.category || ""} ${p.version || ""}`
+            return `${p.title || ""} ${p.summary || ""} ${p.content || ""} ${p.category || ""} ${p.version || ""}`
                 .toLowerCase()
                 .includes(q);
         });
-    }, [policies, search, catFilter]);
+    }, [policies, deferredSearch, catFilter]);
+    const totalPages = Math.max(1, Math.ceil(filteredPolicies.length / PAGE_SIZE));
+    const safePage = Math.min(page, totalPages);
+    const paginatedPolicies = filteredPolicies.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
 
     function openCreateModal() {
         setEditingPolicy(null);
+        setAttachmentBusy(false);
         setForm({ ...EMPTY_FORM, effectiveDate: getTodayDate() });
         setFormOpen(true);
     }
 
     function openEditModal(policy) {
         setEditingPolicy(policy);
+        setAttachmentBusy(false);
         setForm({
             title: policy.title || "",
             category: policy.category || "GENERAL",
@@ -218,6 +238,8 @@ export default function PoliciesPage() {
 
     async function handleSave(e) {
         e.preventDefault();
+        if (submittingRef.current || submitting || attachmentBusy)
+            return;
         if (!form.title.trim() || !form.content.trim()) {
             toast("Title and policy content are required", "error");
             return;
@@ -226,6 +248,7 @@ export default function PoliciesPage() {
             toast("Select at least one target portal", "error");
             return;
         }
+        submittingRef.current = true;
         setSubmitting(true);
         try {
             const url = editingPolicy ? `/api/policies/${editingPolicy._id}` : "/api/policies";
@@ -246,7 +269,7 @@ export default function PoliciesPage() {
                     targetRoles: form.targetRoles,
                 }),
             });
-            const d = await res.json().catch(() => ({}));
+            const d = await parseJsonSafe(res);
             if (!res.ok) {
                 toast(d.error || "Failed to save policy", "error");
                 return;
@@ -256,38 +279,57 @@ export default function PoliciesPage() {
             setEditingPolicy(null);
             qc.invalidateQueries({ queryKey: ["policies"] });
         }
+        catch (err) {
+            toast(err instanceof Error ? err.message : "Failed to save policy", "error");
+        }
         finally {
+            submittingRef.current = false;
             setSubmitting(false);
         }
     }
 
     async function toggleActive(policy) {
-        const res = await fetch(`/api/policies/${policy._id}`, {
-            method: "PATCH",
-            credentials: "include",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ isActive: !policy.isActive }),
-        });
-        if (!res.ok) {
-            const d = await res.json().catch(() => ({}));
-            toast(d.error || "Failed to update policy status", "error");
+        const id = policy._id;
+        if (togglingRef.current.has(id))
             return;
+        togglingRef.current.add(id);
+        setTogglingIds(new Set(togglingRef.current));
+        try {
+            const res = await fetch(`/api/policies/${id}`, {
+                method: "PATCH",
+                credentials: "include",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ isActive: !policy.isActive }),
+            });
+            const d = await parseJsonSafe(res);
+            if (!res.ok) {
+                toast(d.error || "Failed to update policy status", "error");
+                return;
+            }
+            toast(policy.isActive ? "Policy hidden from portals" : "Policy activated", "success");
+            qc.invalidateQueries({ queryKey: ["policies"] });
         }
-        toast(policy.isActive ? "Policy hidden from portals" : "Policy activated", "success");
-        qc.invalidateQueries({ queryKey: ["policies"] });
+        catch (err) {
+            toast(err instanceof Error ? err.message : "Failed to update policy status", "error");
+        }
+        finally {
+            togglingRef.current.delete(id);
+            setTogglingIds(new Set(togglingRef.current));
+        }
     }
 
     async function handleDelete() {
-        if (!confirmDelete)
+        if (!confirmDelete || deletingRef.current || deleting)
             return;
+        deletingRef.current = true;
         setDeleting(true);
         try {
             const res = await fetch(`/api/policies/${confirmDelete._id}`, {
                 method: "DELETE",
                 credentials: "include",
             });
+            const d = await parseJsonSafe(res);
             if (!res.ok) {
-                const d = await res.json().catch(() => ({}));
                 toast(d.error || "Failed to delete policy", "error");
                 return;
             }
@@ -298,13 +340,31 @@ export default function PoliciesPage() {
             setConfirmDelete(null);
             qc.invalidateQueries({ queryKey: ["policies"] });
         }
+        catch (err) {
+            toast(err instanceof Error ? err.message : "Failed to delete policy", "error");
+        }
         finally {
+            deletingRef.current = false;
             setDeleting(false);
         }
     }
 
     if (isLoading) {
         return <BrandedLoader label="Loading company policies..."/>;
+    }
+
+    if (isError) {
+        return (
+          <Card className="p-10 text-center space-y-3">
+            <AlertCircle className="w-8 h-8 text-rose-500 mx-auto"/>
+            <p className="text-sm font-semibold text-rose-600 dark:text-rose-400">
+              {error?.message || "Failed to load company policies."}
+            </p>
+            <Button type="button" size="sm" variant="outline" onClick={() => refetch()}>
+              Retry
+            </Button>
+          </Card>
+        );
     }
 
     const activeCount = policies.filter((p) => p.isActive).length;
@@ -357,13 +417,13 @@ export default function PoliciesPage() {
             <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"/>
             <Input
               value={search}
-              onChange={(e) => setSearch(e.target.value)}
+              onChange={(e) => { setSearch(e.target.value); setPage(1); }}
               placeholder="Search policies by title, category, or keyword..."
               className="pl-9"
             />
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <Select value={catFilter} onChange={(e) => setCatFilter(e.target.value)} className="w-48">
+            <Select value={catFilter} onChange={(e) => { setCatFilter(e.target.value); setPage(1); }} className="w-48">
               <option value="ALL">All Categories</option>
               {CATEGORIES.map((c) => (
                 <option key={c.value} value={c.value}>{c.label}</option>
@@ -392,10 +452,12 @@ export default function PoliciesPage() {
             </p>
           </Card>
         ) : (
+          <>
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
-            {filteredPolicies.map((policy) => {
+            {paginatedPolicies.map((policy) => {
               const theme = CATEGORY_THEME[policy.category] || CATEGORY_THEME.GENERAL;
               const Icon = theme.icon;
+              const isToggling = togglingIds.has(policy._id);
               return (
                 <Card
                   key={policy._id}
@@ -471,45 +533,57 @@ export default function PoliciesPage() {
                             <FileText className="w-3.5 h-3.5"/>
                           </a>
                         )}
-                        {canManage && (
-                          <>
+                      </div>
+
+                      {canManage && (
+                        <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+                          <div className="flex items-center gap-1.5">
                             <button
                               type="button"
                               onClick={() => openEditModal(policy)}
                               title="Edit policy"
-                              className="inline-flex items-center justify-center h-8 w-8 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer shrink-0"
+                              className="inline-flex items-center gap-1 px-2.5 h-7 rounded-lg border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer shrink-0"
                             >
-                              <Pencil className="w-3.5 h-3.5"/>
+                              <Pencil className="w-3 h-3"/> Edit
                             </button>
                             <button
                               type="button"
+                              disabled={isToggling}
                               onClick={() => toggleActive(policy)}
                               title={policy.isActive ? "Deactivate policy" : "Activate policy"}
-                              className={`inline-flex items-center justify-center h-8 w-8 rounded-xl border border-slate-200 dark:border-slate-700 transition-colors cursor-pointer shrink-0 ${
+                              className={`inline-flex items-center gap-1 px-2.5 h-7 rounded-lg border border-slate-200 dark:border-slate-700 text-[11px] font-semibold transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed shrink-0 ${
                                 policy.isActive
                                     ? "text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-950/40"
                                     : "text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
                               }`}
                             >
-                              <Power className="w-3.5 h-3.5"/>
+                              {isToggling ? <Loader2 className="w-3 h-3 animate-spin"/> : <Power className="w-3 h-3"/>}
+                              {policy.isActive ? "Active" : "Paused"}
                             </button>
-                            <button
-                              type="button"
-                              onClick={() => setConfirmDelete(policy)}
-                              title="Delete policy"
-                              className="inline-flex items-center justify-center h-8 w-8 rounded-xl border border-rose-200/80 dark:border-rose-900/60 text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors cursor-pointer shrink-0"
-                            >
-                              <Trash2 className="w-3.5 h-3.5"/>
-                            </button>
-                          </>
-                        )}
-                      </div>
+                          </div>
+                          <button
+                            type="button"
+                            disabled={deleting}
+                            onClick={() => setConfirmDelete(policy)}
+                            title="Delete policy"
+                            className="inline-flex items-center justify-center h-7 w-7 rounded-lg border border-rose-200/80 dark:border-rose-900/60 text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors cursor-pointer disabled:opacity-50 shrink-0"
+                          >
+                            <Trash2 className="w-3.5 h-3.5"/>
+                          </button>
+                        </div>
+                      )}
                     </div>
                   </div>
                 </Card>
               );
             })}
           </div>
+          {filteredPolicies.length > PAGE_SIZE && (
+            <Card className="overflow-hidden">
+              <Pagination page={safePage} totalItems={filteredPolicies.length} pageSize={PAGE_SIZE} onPageChange={setPage}/>
+            </Card>
+          )}
+          </>
         )}
 
         {/* View Policy Modal */}
@@ -573,7 +647,7 @@ export default function PoliciesPage() {
 
                 <p className="text-[11px] text-slate-400">
                   Published by {selectedPolicy.createdByName || "Admin"}
-                  {selectedPolicy.updatedAt ? ` · Last updated ${new Date(selectedPolicy.updatedAt).toLocaleDateString()}` : ""}
+                  {selectedPolicy.updatedAt ? ` · Last updated ${formatDateSafe(selectedPolicy.updatedAt)}` : ""}
                 </p>
               </div>
             );
@@ -583,7 +657,8 @@ export default function PoliciesPage() {
         {/* Create / Edit Policy Modal */}
         <Modal
           open={formOpen}
-          onClose={() => !submitting && setFormOpen(false)}
+          onClose={() => !submitting && !attachmentBusy && setFormOpen(false)}
+          disableClose={submitting || attachmentBusy}
           title={editingPolicy ? "Edit Policy" : "Add Company Policy"}
           maxWidth="max-w-2xl"
         >
@@ -677,6 +752,7 @@ export default function PoliciesPage() {
               label="Policy Document Attachment (Optional)"
               folder="policies"
               value={form.attachmentKey}
+              onBusyChange={setAttachmentBusy}
               onChange={(key) => setForm((p) => ({
                 ...p,
                 attachmentKey: key,
@@ -696,11 +772,11 @@ export default function PoliciesPage() {
             )}
 
             <div className="flex justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
-              <Button type="button" variant="outline" onClick={() => setFormOpen(false)} disabled={submitting}>
+              <Button type="button" variant="outline" onClick={() => setFormOpen(false)} disabled={submitting || attachmentBusy}>
                 Cancel
               </Button>
-              <Button type="submit" loading={submitting}>
-                {submitting ? "Saving..." : editingPolicy ? "Save Changes" : "Publish Policy"}
+              <Button type="submit" loading={submitting} disabled={attachmentBusy}>
+                {attachmentBusy ? "Uploading file..." : submitting ? "Saving..." : editingPolicy ? "Save Changes" : "Publish Policy"}
               </Button>
             </div>
           </form>

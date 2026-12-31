@@ -1,7 +1,12 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { useParams } from "react-router-dom";
 import { CheckCircle2, ClipboardCheck, AlertCircle, XCircle } from "lucide-react";
-import { BrandedLoader, Button, Card } from "../components/ui/primitives";
+import { BrandedLoader, Button, Card, ConfirmModal } from "../components/ui/primitives";
+import { parseJsonSafe } from "../lib/api";
+
+function getDraftStorageKey(token) {
+    return `aptitude_exam_answers_${token}`;
+}
 
 export default function AptitudeExamPage() {
     const { token } = useParams();
@@ -10,33 +15,65 @@ export default function AptitudeExamPage() {
     const [companyName, setCompanyName] = useState("corporate-mart");
     const [candidate, setCandidate] = useState(null);
     const [questions, setQuestions] = useState([]);
+    const [passMark, setPassMark] = useState(6);
     const [answers, setAnswers] = useState({});
+    const [confirmSubmitOpen, setConfirmSubmitOpen] = useState(false);
     const [submitting, setSubmitting] = useState(false);
     const [submitError, setSubmitError] = useState("");
     const [result, setResult] = useState(null);
+    const submittingRef = useRef(false);
 
     useEffect(() => {
         let active = true;
+        if (!token || !token.trim()) {
+            setLoadError("Invalid exam link");
+            setLoading(false);
+            return;
+        }
         async function loadExam() {
             setLoading(true);
             setLoadError("");
             try {
-                const res = await fetch(`/api/leads/aptitude/${encodeURIComponent(token || "")}`);
-                const d = await res.json().catch(() => ({}));
+                const res = await fetch(`/api/leads/aptitude/${encodeURIComponent(token)}`);
+                const d = await parseJsonSafe(res);
                 if (!res.ok) {
                     throw new Error(d.error || "Invalid or expired aptitude exam link.");
                 }
                 if (!active)
                     return;
+                const loadedQuestions = Array.isArray(d.questions) ? d.questions : [];
                 setCompanyName(d.companyName || "corporate-mart");
                 setCandidate(d.candidate);
-                setQuestions(d.questions || []);
+                setQuestions(loadedQuestions);
+                const resolvedPassMark = d.passMark ?? d.candidate?.passMark ?? 6;
+                setPassMark(resolvedPassMark);
                 if (d.candidate?.alreadySubmitted) {
+                    try {
+                        sessionStorage.removeItem(getDraftStorageKey(token));
+                    }
+                    catch {
+                        // Ignore storage errors
+                    }
                     setResult({
                         score: d.candidate.score ?? 0,
-                        total: d.candidate.total || 10,
+                        total: d.candidate.total || loadedQuestions.length || 10,
                         passed: Boolean(d.candidate.passed),
+                        passMark: resolvedPassMark,
                     });
+                }
+                else {
+                    try {
+                        const saved = sessionStorage.getItem(getDraftStorageKey(token));
+                        if (saved) {
+                            const parsed = JSON.parse(saved);
+                            if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+                                setAnswers(parsed);
+                            }
+                        }
+                    }
+                    catch {
+                        // Ignore storage errors
+                    }
                 }
             }
             catch (err) {
@@ -48,20 +85,44 @@ export default function AptitudeExamPage() {
                     setLoading(false);
             }
         }
-        if (token)
-            loadExam();
+        loadExam();
         return () => { active = false; };
     }, [token]);
 
-    const answeredCount = questions.filter((q) => answers[q.id] !== undefined).length;
-    const allAnswered = questions.length > 0 && answeredCount === questions.length;
+    useEffect(() => {
+        if (!token || result || questions.length === 0)
+            return;
+        try {
+            sessionStorage.setItem(getDraftStorageKey(token), JSON.stringify(answers));
+        }
+        catch {
+            // Ignore storage errors
+        }
+    }, [answers, token, result, questions.length]);
 
-    async function handleSubmit(e) {
+    const totalQuestions = questions.length;
+    const answeredCount = questions.filter((q) => answers[q.id] !== undefined).length;
+    const allAnswered = totalQuestions > 0 && answeredCount === totalQuestions;
+
+    function handleRequestSubmit(e) {
         e.preventDefault();
         if (!allAnswered) {
-            setSubmitError(`Please answer all ${questions.length} questions before submitting.`);
+            setSubmitError(`Please answer all ${totalQuestions} questions before submitting.`);
             return;
         }
+        setSubmitError("");
+        setConfirmSubmitOpen(true);
+    }
+
+    async function handleSubmit() {
+        if (submittingRef.current || submitting)
+            return;
+        if (!allAnswered) {
+            setConfirmSubmitOpen(false);
+            setSubmitError(`Please answer all ${totalQuestions} questions before submitting.`);
+            return;
+        }
+        submittingRef.current = true;
         setSubmitError("");
         setSubmitting(true);
         try {
@@ -71,20 +132,30 @@ export default function AptitudeExamPage() {
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({ answers: payload }),
             });
-            const d = await res.json().catch(() => ({}));
+            const d = await parseJsonSafe(res);
             if (!res.ok) {
                 throw new Error(d.error || "Failed to submit exam");
             }
+            try {
+                sessionStorage.removeItem(getDraftStorageKey(token));
+            }
+            catch {
+                // Ignore storage errors
+            }
+            setConfirmSubmitOpen(false);
             setResult({
                 score: d.score ?? 0,
-                total: d.total || questions.length,
+                total: d.total || totalQuestions || 10,
                 passed: Boolean(d.passed),
+                passMark: d.passMark ?? passMark,
             });
         }
         catch (err) {
+            setConfirmSubmitOpen(false);
             setSubmitError(err instanceof Error ? err.message : "Submission failed");
         }
         finally {
+            submittingRef.current = false;
             setSubmitting(false);
         }
     }
@@ -131,7 +202,7 @@ export default function AptitudeExamPage() {
                 <p className="text-xs font-semibold mt-1">
                   {result.passed
                     ? "Status: PASSED (Qualified for Round 2 · HR Round)"
-                    : "Status: NOT QUALIFIED (Minimum 6 / 10 required)"}
+                    : `Status: NOT QUALIFIED (Minimum ${result.passMark ?? passMark} / ${result.total} required)`}
                 </p>
               </div>
               <p className="text-xs text-slate-500 dark:text-slate-400">
@@ -162,14 +233,14 @@ export default function AptitudeExamPage() {
           <Card className="p-4 bg-sky-50/70 dark:bg-sky-950/30 border-sky-200 dark:border-sky-900/50 flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 text-xs text-sky-900 dark:text-sky-200">
               <ClipboardCheck className="w-4 h-4 text-sky-600 shrink-0"/>
-              <span><strong>10 Multiple Choice Questions</strong> · Passing Score: <strong>6 / 10</strong></span>
+              <span><strong>{totalQuestions || 10} Multiple Choice Questions</strong> · Passing Score: <strong>{passMark} / {totalQuestions || 10}</strong></span>
             </div>
             <span className="text-xs font-bold text-sky-700 dark:text-sky-300 tabular-nums">
-              Answered: {answeredCount} / {questions.length}
+              Answered: {answeredCount} / {totalQuestions}
             </span>
           </Card>
 
-          <form onSubmit={handleSubmit} className="space-y-4">
+          <form onSubmit={handleRequestSubmit} className="space-y-4">
             {questions.map((q, idx) => (
               <Card key={q.id} className="p-4 sm:p-5 space-y-3">
                 <div className="flex items-start justify-between gap-2">
@@ -182,12 +253,12 @@ export default function AptitudeExamPage() {
                   </span>
                 </div>
                 <div className="grid grid-cols-1 gap-2">
-                  {q.options.map((opt, optIdx) => {
+                  {(q.options || []).map((opt, optIdx) => {
                       const selected = answers[q.id] === optIdx;
                       return (
                         <label
                           key={optIdx}
-                          className={`flex items-center gap-3 p-3 rounded-xl border text-sm cursor-pointer transition-colors ${selected
+                          className={`flex items-center gap-3 p-3 rounded-xl border text-sm transition-colors ${submitting ? "opacity-60 cursor-not-allowed" : "cursor-pointer"} ${selected
                               ? "border-sky-500 bg-sky-50/80 text-sky-950 dark:bg-sky-950/40 dark:text-sky-100 font-semibold"
                               : "border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/40 text-slate-700 dark:text-slate-300"}`}
                         >
@@ -195,6 +266,7 @@ export default function AptitudeExamPage() {
                             type="radio"
                             name={`q-${q.id}`}
                             checked={selected}
+                            disabled={submitting}
                             onChange={() => setAnswers((prev) => ({ ...prev, [q.id]: optIdx }))}
                             className="accent-sky-600 w-4 h-4 shrink-0"
                           />
@@ -211,12 +283,21 @@ export default function AptitudeExamPage() {
             )}
 
             <div className="flex justify-end pt-2 pb-8">
-              <Button type="submit" size="lg" loading={submitting} disabled={!allAnswered} className="w-full sm:w-auto">
+              <Button type="submit" size="lg" loading={submitting} disabled={!allAnswered || submitting} className="w-full sm:w-auto">
                 {submitting ? "Calculating Score..." : "Submit Aptitude Exam"}
               </Button>
             </div>
           </form>
         </div>
+        <ConfirmModal
+          open={confirmSubmitOpen}
+          onClose={() => setConfirmSubmitOpen(false)}
+          onConfirm={handleSubmit}
+          title="Submit Aptitude Exam?"
+          message={`You have answered ${answeredCount} of ${totalQuestions} questions. Once submitted, your answers cannot be changed.`}
+          confirmLabel="Submit Final Answers"
+          loading={submitting}
+        />
       </div>
     );
 }

@@ -1,12 +1,86 @@
-import React, { useDeferredValue, useEffect, useMemo, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CalendarClock, Download, FileSpreadsheet, FileText, Mail, PhoneCall, Plus, RotateCcw, Search, Send, Trash2, Upload, UserCheck, Video } from "lucide-react";
+import { AlertCircle, CalendarClock, Check, Download, FileSpreadsheet, FileText, Mail, PhoneCall, Plus, RotateCcw, Search, Send, Trash2, Upload, UserCheck, Video } from "lucide-react";
 import { BrandedLoader, Button, Card, ConfirmModal, Input, Label, Modal, Select, StatusBadge, Textarea } from "../components/ui/primitives";
 import { Pagination } from "../components/ui/pagination";
 import { useBranch, useToast } from "../components/providers";
+import { apiJson, parseJsonSafe } from "../lib/api";
+import { useDebounce } from "../lib/use-debounce";
 import { exportToExcel } from "../lib/export-excel";
-import { getTodayDate, JOB_ROLES } from "../lib/utils";
+import { EMPTY_ARRAY, getTodayDate, JOB_ROLES } from "../lib/utils";
 import { AUTH_ME_QUERY_OPTIONS } from "../lib/auth-query";
+
+function useMediaQuery(query) {
+    const [matches, setMatches] = useState(() => (typeof window !== "undefined" ? window.matchMedia(query).matches : false));
+    useEffect(() => {
+        if (typeof window === "undefined")
+            return;
+        const mql = window.matchMedia(query);
+        const onChange = (ev) => setMatches(ev.matches);
+        setMatches(mql.matches);
+        if (mql.addEventListener) {
+            mql.addEventListener("change", onChange);
+            return () => mql.removeEventListener("change", onChange);
+        }
+        mql.addListener(onChange);
+        return () => mql.removeListener(onChange);
+    }, [query]);
+    return matches;
+}
+
+function LeadRemarkCell({ leadId, value, disabled, onSave, compact = false }) {
+    const [draft, setDraft] = useState(value || "");
+    const syncedRef = useRef(value || "");
+    useEffect(() => {
+        const nextVal = value || "";
+        if (nextVal !== syncedRef.current) {
+            syncedRef.current = nextVal;
+            setDraft(nextVal);
+        }
+    }, [value]);
+    const isDirty = draft.trim() !== (value || "").trim();
+    async function commit() {
+        if (disabled || !isDirty)
+            return;
+        await onSave(leadId, { remarks: draft.trim() }, "Remark saved");
+    }
+    return (
+      <div className={`flex items-center gap-1.5 ${compact ? "w-full" : "w-48"}`}>
+        <Input
+          type="text"
+          value={draft}
+          maxLength={1000}
+          disabled={disabled}
+          title={draft || "Add remark"}
+          placeholder="Add remark..."
+          aria-label="Lead remark"
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                  e.preventDefault();
+                  commit();
+              }
+              else if (e.key === "Escape") {
+                  setDraft(value || "");
+              }
+          }}
+          className="h-8 px-2.5 py-1 text-xs"
+        />
+        {isDirty && (
+          <button
+            type="button"
+            disabled={disabled}
+            onClick={commit}
+            title="Save remark"
+            aria-label="Save remark"
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-sky-600 text-white hover:bg-sky-700 disabled:opacity-50 cursor-pointer transition-colors"
+          >
+            <Check className="w-3.5 h-3.5"/>
+          </button>
+        )}
+      </div>
+    );
+}
 
 const CALL_STATUS_OPTIONS = [
     { value: "PENDING", label: "Pending Call" },
@@ -100,7 +174,8 @@ export default function LeadsPage() {
     const [exporting, setExporting] = useState(false);
 
     const [search, setSearch] = useState("");
-    const deferredSearch = useDeferredValue(search);
+    const debouncedSearch = useDebounce(search, 280);
+    const isDesktop = useMediaQuery("(min-width: 768px)");
     const [leadTypeFilter, setLeadTypeFilter] = useState("ALL");
     const [callFilter, setCallFilter] = useState("ALL");
     const [roleFilter, setRoleFilter] = useState("ALL");
@@ -115,14 +190,20 @@ export default function LeadsPage() {
 
     const [importOpen, setImportOpen] = useState(false);
     const [importFile, setImportFile] = useState(null);
+    const [importRowEstimate, setImportRowEstimate] = useState(null);
+    const [confirmImportOpen, setConfirmImportOpen] = useState(false);
     const [importing, setImporting] = useState(false);
+    const importInputRef = useRef(null);
 
     const [offerOpen, setOfferOpen] = useState(false);
     const [offerTemplateText, setOfferTemplateText] = useState("");
     const [offerFileName, setOfferFileName] = useState("");
     const [hasUploadedPdf, setHasUploadedPdf] = useState(false);
     const [offerFile, setOfferFile] = useState(null);
+    const [offerSettingsLoading, setOfferSettingsLoading] = useState(false);
+    const [offerSettingsError, setOfferSettingsError] = useState("");
     const [savingOfferTpl, setSavingOfferTpl] = useState(false);
+    const offerFileInputRef = useRef(null);
 
     const [editLead, setEditLead] = useState(null);
     const [scheduleLead, setScheduleLead] = useState(null);
@@ -139,19 +220,42 @@ export default function LeadsPage() {
     });
     const [savingEdit, setSavingEdit] = useState(false);
     const [confirmSendOffer, setConfirmSendOffer] = useState(null);
+    const [confirmFinalChange, setConfirmFinalChange] = useState(null);
     const [confirmDelete, setConfirmDelete] = useState(null);
-    const [sendingIntroId, setSendingIntroId] = useState("");
+    const [sendingIntroIds, setSendingIntroIds] = useState(() => new Set());
+    const [patchingIds, setPatchingIds] = useState(() => new Set());
     const [deletingLead, setDeletingLead] = useState(false);
     const [dailyCallsOpen, setDailyCallsOpen] = useState(false);
     const [dailyCallsDate, setDailyCallsDate] = useState(getTodayDate());
+
+    const addingLeadRef = useRef(false);
+    const importingRef = useRef(false);
+    const savingOfferTplRef = useRef(false);
+    const savingScheduleRef = useRef(false);
+    const savingEditRef = useRef(false);
+    const deletingLeadRef = useRef(false);
+    const exportingRef = useRef(false);
+    const sendingIntroRef = useRef(new Set());
+    const patchingRef = useRef(new Set());
+    const csvRevokeTimersRef = useRef([]);
 
     useEffect(() => {
         setPage(1);
     }, [branch]);
 
-    const { data, isLoading } = useQuery({
-        queryKey: ["hiring-leads", branch, leadTypeFilter, callFilter, roleFilter, finalFilter, scheduledOnly, selectedDate, deferredSearch, page],
-        queryFn: () => fetch(`/api/leads?leadType=${encodeURIComponent(leadTypeFilter)}&callStatus=${encodeURIComponent(callFilter)}&interestedRole=${encodeURIComponent(roleFilter)}&finalStatus=${encodeURIComponent(finalFilter)}&scheduledOnly=${scheduledOnly ? "1" : "0"}&date=${encodeURIComponent(selectedDate)}&search=${encodeURIComponent(deferredSearch)}&page=${page}&limit=${PAGE_SIZE}`, { credentials: "include" }).then((r) => r.json()),
+    useEffect(() => {
+        return () => {
+            for (const entry of csvRevokeTimersRef.current) {
+                clearTimeout(entry.timer);
+                URL.revokeObjectURL(entry.url);
+            }
+            csvRevokeTimersRef.current = [];
+        };
+    }, []);
+
+    const { data, isLoading, isError, error, refetch } = useQuery({
+        queryKey: ["hiring-leads", branch, leadTypeFilter, callFilter, roleFilter, finalFilter, scheduledOnly, selectedDate, debouncedSearch, page],
+        queryFn: ({ signal }) => apiJson(`/api/leads?leadType=${encodeURIComponent(leadTypeFilter)}&callStatus=${encodeURIComponent(callFilter)}&interestedRole=${encodeURIComponent(roleFilter)}&finalStatus=${encodeURIComponent(finalFilter)}&scheduledOnly=${scheduledOnly ? "1" : "0"}&date=${encodeURIComponent(selectedDate)}&search=${encodeURIComponent(debouncedSearch)}&page=${page}&limit=${PAGE_SIZE}`, { signal }),
         placeholderData: keepPreviousData,
     });
 
@@ -161,12 +265,14 @@ export default function LeadsPage() {
         }
     }, [data?.totalPages, page]);
 
-    const { data: dailyCallsData, isLoading: dailyCallsLoading } = useQuery({
+    const { data: dailyCallsData, isLoading: dailyCallsLoading, isError: dailyCallsError, error: dailyCallsErr, refetch: refetchDailyCalls } = useQuery({
         queryKey: ["leads-daily-calls", dailyCallsDate],
-        queryFn: () => fetch(`/api/leads/daily-calls?date=${encodeURIComponent(dailyCallsDate)}`, { credentials: "include" }).then((r) => r.json()),
+        queryFn: ({ signal }) => apiJson(`/api/leads/daily-calls?date=${encodeURIComponent(dailyCallsDate)}`, { signal }),
+        enabled: dailyCallsOpen,
+        placeholderData: keepPreviousData,
     });
 
-    const leads = data?.leads || [];
+    const leads = data?.leads || EMPTY_ARRAY;
     const totalLeads = data?.total ?? leads.length;
     const typeCounts = data?.counts || { all: totalLeads, masterData: 0, selectedCandidate: 0 };
 
@@ -177,45 +283,100 @@ export default function LeadsPage() {
         selected: leads.filter((l) => l.finalStatus === "SELECTED").length,
     };
 
-    async function patchLead(id, payload, successMsg) {
-        const res = await fetch(`/api/leads/${id}`, {
-            method: "PATCH",
-            credentials: "include",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(payload),
-        });
-        const d = await res.json().catch(() => ({}));
-        if (!res.ok) {
-            toast(d.error || "Failed to update lead", "error");
+    async function patchLead(id, payload, successMsg, fetchExtras = {}) {
+        if (patchingRef.current.has(id))
+            return null;
+        patchingRef.current.add(id);
+        setPatchingIds(new Set(patchingRef.current));
+        try {
+            const res = await fetch(`/api/leads/${id}`, {
+                method: "PATCH",
+                credentials: "include",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(payload),
+                ...fetchExtras,
+            });
+            const d = await parseJsonSafe(res);
+            if (!res.ok) {
+                toast(d.error || "Failed to update lead", "error");
+                return null;
+            }
+            if (d.offerEmailSent) {
+                toast(`Offer letter & onboarding link emailed to ${d.lead?.email}!`, "success");
+            }
+            else if (d.offerEmailError) {
+                toast(`Saved, but email failed: ${d.offerEmailError}`, "error");
+            }
+            else if (successMsg) {
+                toast(successMsg, "success");
+            }
+            qc.invalidateQueries({ queryKey: ["hiring-leads"] });
+            if (payload.logCall || payload.callStatus !== undefined) {
+                qc.invalidateQueries({ queryKey: ["leads-daily-calls"] });
+                qc.invalidateQueries({ queryKey: ["admin-calls"] });
+            }
+            if (payload.finalStatus !== undefined || payload.interviewDate !== undefined || payload.sendOffer) {
+                qc.invalidateQueries({ queryKey: ["interviews-pipeline"] });
+            }
+            if (payload.finalStatus === "SELECTED" || payload.finalStatus === "REJECTED" || payload.sendOffer) {
+                qc.invalidateQueries({ queryKey: ["dashboard"] });
+            }
+            return d;
+        }
+        catch (err) {
+            toast(err instanceof Error ? err.message : "Failed to update lead", "error");
             return null;
         }
-        if (d.offerEmailSent) {
-            toast(`Offer letter & onboarding link emailed to ${d.lead?.email}!`, "success");
+        finally {
+            patchingRef.current.delete(id);
+            setPatchingIds(new Set(patchingRef.current));
         }
-        else if (d.offerEmailError) {
-            toast(`Saved, but email failed: ${d.offerEmailError}`, "error");
-        }
-        else if (successMsg) {
-            toast(successMsg, "success");
-        }
-        qc.invalidateQueries({ queryKey: ["hiring-leads"] });
-        qc.invalidateQueries({ queryKey: ["leads-daily-calls"] });
-        qc.invalidateQueries({ queryKey: ["admin-calls"] });
-        qc.invalidateQueries({ queryKey: ["dashboard"] });
-        qc.invalidateQueries({ queryKey: ["dashboard-drilldown"] });
-        return d;
     }
 
     function logLeadCall(lead) {
         patchLead(
             lead._id,
             { callStatus: lead.callStatus || "PENDING", logCall: true },
-            `Call attempt #${(lead.callCount || 0) + 1} logged`
+            `Call attempt #${(lead.callCount || 0) + 1} logged`,
+            { keepalive: true }
         );
+    }
+
+    function handleInlineFinalStatus(lead, nextValue) {
+        const normalized = nextValue || "PENDING";
+        const current = lead.finalStatus || "PENDING";
+        if (normalized === current)
+            return;
+        if (normalized === "REJECTED" || normalized === "SELECTED") {
+            setConfirmFinalChange({ lead, finalStatus: normalized });
+            return;
+        }
+        patchLead(lead._id, { finalStatus: normalized }, "Final status updated");
+    }
+
+    function resetImportModal() {
+        setImportOpen(false);
+        setConfirmImportOpen(false);
+        setImportFile(null);
+        setImportRowEstimate(null);
+        if (importInputRef.current)
+            importInputRef.current.value = "";
+    }
+
+    function closeOfferModal() {
+        if (savingOfferTpl)
+            return;
+        setOfferOpen(false);
+        setOfferFile(null);
+        if (offerFileInputRef.current)
+            offerFileInputRef.current.value = "";
     }
 
     async function handleAddLead(e) {
         e.preventDefault();
+        if (addingLeadRef.current || addingLead)
+            return;
+        addingLeadRef.current = true;
         setAddingLead(true);
         try {
             const res = await fetch("/api/leads", {
@@ -224,7 +385,7 @@ export default function LeadsPage() {
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify(newLead),
             });
-            const d = await res.json().catch(() => ({}));
+            const d = await parseJsonSafe(res);
             if (!res.ok) {
                 toast(d.error || "Failed to add lead", "error");
                 return;
@@ -234,17 +395,28 @@ export default function LeadsPage() {
             setNewLead({ name: "", phone: "", email: "", city: "", experience: "", source: "", remarks: "" });
             qc.invalidateQueries({ queryKey: ["hiring-leads"] });
         }
+        catch (err) {
+            toast(err instanceof Error ? err.message : "Failed to add lead", "error");
+        }
         finally {
+            addingLeadRef.current = false;
             setAddingLead(false);
         }
     }
 
-    async function handleImportExcel(e) {
+    function handleRequestImport(e) {
         e.preventDefault();
         if (!importFile) {
             toast("Select an Excel (.xlsx/.xls) or CSV file first", "error");
             return;
         }
+        setConfirmImportOpen(true);
+    }
+
+    async function handleImportExcel() {
+        if (!importFile || importingRef.current || importing)
+            return;
+        importingRef.current = true;
         setImporting(true);
         try {
             const fd = new FormData();
@@ -254,17 +426,30 @@ export default function LeadsPage() {
                 credentials: "include",
                 body: fd,
             });
-            const d = await res.json().catch(() => ({}));
+            const d = await parseJsonSafe(res);
             if (!res.ok) {
                 toast(d.error || "Import failed", "error");
+                setConfirmImportOpen(false);
+                setImportFile(null);
+                setImportRowEstimate(null);
+                if (importInputRef.current)
+                    importInputRef.current.value = "";
                 return;
             }
             toast(`Imported ${d.importedCount} lead(s)${d.skippedCount ? ` (${d.skippedCount} blank skipped)` : ""}`, "success");
-            setImportOpen(false);
-            setImportFile(null);
+            resetImportModal();
             qc.invalidateQueries({ queryKey: ["hiring-leads"] });
         }
+        catch (err) {
+            toast(err instanceof Error ? err.message : "Import failed", "error");
+            setConfirmImportOpen(false);
+            setImportFile(null);
+            setImportRowEstimate(null);
+            if (importInputRef.current)
+                importInputRef.current.value = "";
+        }
         finally {
+            importingRef.current = false;
             setImporting(false);
         }
     }
@@ -274,13 +459,17 @@ export default function LeadsPage() {
             toast("Please select the candidate's Interested Role first", "error");
             return;
         }
-        setSendingIntroId(lead._id);
+        const leadId = lead._id;
+        if (sendingIntroRef.current.has(leadId))
+            return;
+        sendingIntroRef.current.add(leadId);
+        setSendingIntroIds(new Set(sendingIntroRef.current));
         try {
-            const res = await fetch(`/api/leads/${lead._id}/send-intro-link`, {
+            const res = await fetch(`/api/leads/${leadId}/send-intro-link`, {
                 method: "POST",
                 credentials: "include",
             });
-            const d = await res.json().catch(() => ({}));
+            const d = await parseJsonSafe(res);
             if (!res.ok) {
                 toast(d.error || "Failed to generate intro link", "error");
                 return;
@@ -304,8 +493,12 @@ export default function LeadsPage() {
             qc.invalidateQueries({ queryKey: ["hiring-leads"] });
             qc.invalidateQueries({ queryKey: ["interviews-pipeline"] });
         }
+        catch (err) {
+            toast(err instanceof Error ? err.message : "Failed to generate intro link", "error");
+        }
         finally {
-            setSendingIntroId("");
+            sendingIntroRef.current.delete(leadId);
+            setSendingIntroIds(new Set(sendingIntroRef.current));
         }
     }
 
@@ -321,21 +514,53 @@ export default function LeadsPage() {
         a.href = url;
         a.download = "hiring-leads-sample.csv";
         a.click();
-        URL.revokeObjectURL(url);
+        const timer = setTimeout(() => {
+            URL.revokeObjectURL(url);
+            csvRevokeTimersRef.current = csvRevokeTimersRef.current.filter((e) => e.url !== url);
+        }, 5000);
+        csvRevokeTimersRef.current.push({ url, timer });
     }
 
     async function openOfferSettings() {
         setOfferOpen(true);
         setOfferFile(null);
-        const res = await fetch("/api/leads/offer-template", { credentials: "include" });
-        const d = await res.json().catch(() => ({}));
-        setOfferTemplateText(d.templateText || "");
-        setOfferFileName(d.fileName || "");
-        setHasUploadedPdf(Boolean(d.hasUploadedPdf));
+        if (offerFileInputRef.current)
+            offerFileInputRef.current.value = "";
+        setOfferSettingsError("");
+        setOfferSettingsLoading(true);
+        try {
+            const res = await fetch("/api/leads/offer-template", { credentials: "include" });
+            const d = await parseJsonSafe(res);
+            if (!res.ok) {
+                throw new Error(d.error || `Failed to load offer template (HTTP ${res.status})`);
+            }
+            setOfferTemplateText(d.templateText || "");
+            setOfferFileName(d.fileName || "");
+            setHasUploadedPdf(Boolean(d.hasUploadedPdf));
+        }
+        catch (err) {
+            const msg = err instanceof Error ? err.message : "Failed to load offer letter template";
+            setOfferSettingsError(msg);
+            toast(msg, "error");
+        }
+        finally {
+            setOfferSettingsLoading(false);
+        }
     }
 
     async function saveOfferSettings(e) {
         e.preventDefault();
+        if (savingOfferTplRef.current || savingOfferTpl)
+            return;
+        if (offerSettingsError) {
+            toast("Reload the current offer template before saving", "error");
+            return;
+        }
+        if (!offerFile && !offerTemplateText.trim()) {
+            toast("Please enter template text or upload an offer letter file", "error");
+            return;
+        }
+        savingOfferTplRef.current = true;
         setSavingOfferTpl(true);
         try {
             let res;
@@ -356,7 +581,7 @@ export default function LeadsPage() {
                     body: JSON.stringify({ templateText: offerTemplateText }),
                 });
             }
-            const d = await res.json().catch(() => ({}));
+            const d = await parseJsonSafe(res);
             if (!res.ok) {
                 toast(d.error || "Failed to save offer letter template", "error");
                 return;
@@ -365,9 +590,15 @@ export default function LeadsPage() {
             setOfferFileName(d.fileName || "");
             setHasUploadedPdf(Boolean(d.hasUploadedPdf));
             setOfferFile(null);
+            if (offerFileInputRef.current)
+                offerFileInputRef.current.value = "";
             toast("Offer Letter template saved!", "success");
         }
+        catch (err) {
+            toast(err instanceof Error ? err.message : "Failed to save offer letter template", "error");
+        }
         finally {
+            savingOfferTplRef.current = false;
             setSavingOfferTpl(false);
         }
     }
@@ -380,8 +611,9 @@ export default function LeadsPage() {
 
     async function saveScheduleOnly(e) {
         e.preventDefault();
-        if (!scheduleLead)
+        if (!scheduleLead || savingScheduleRef.current || savingSchedule)
             return;
+        savingScheduleRef.current = true;
         setSavingSchedule(true);
         try {
             const d = await patchLead(
@@ -393,6 +625,7 @@ export default function LeadsPage() {
                 setScheduleLead(null);
         }
         finally {
+            savingScheduleRef.current = false;
             setSavingSchedule(false);
         }
     }
@@ -411,7 +644,7 @@ export default function LeadsPage() {
 
     async function saveScheduleModal(e) {
         e.preventDefault();
-        if (!editLead)
+        if (!editLead || savingEditRef.current || savingEdit)
             return;
         const dojEntered = Boolean(editForm.dateOfJoining && editForm.dateOfJoining !== editLead.dateOfJoining);
         const payload = { ...editForm, finalStatus: editForm.finalStatus || "PENDING" };
@@ -419,6 +652,7 @@ export default function LeadsPage() {
             setConfirmSendOffer({ lead: editLead, payload: { ...payload, sendOffer: true } });
             return;
         }
+        savingEditRef.current = true;
         setSavingEdit(true);
         try {
             const d = await patchLead(editLead._id, { ...payload, sendOffer: false }, "Lead schedule & details updated");
@@ -426,16 +660,20 @@ export default function LeadsPage() {
                 setEditLead(null);
         }
         finally {
+            savingEditRef.current = false;
             setSavingEdit(false);
         }
     }
 
     async function handleExportExcel() {
+        if (exportingRef.current || exporting)
+            return;
+        exportingRef.current = true;
         setExporting(true);
         try {
-            const url = `/api/leads?export=1&leadType=${encodeURIComponent(leadTypeFilter)}&callStatus=${encodeURIComponent(callFilter)}&interestedRole=${encodeURIComponent(roleFilter)}&finalStatus=${encodeURIComponent(finalFilter)}&scheduledOnly=${scheduledOnly ? "1" : "0"}&date=${encodeURIComponent(selectedDate)}&search=${encodeURIComponent(deferredSearch)}`;
+            const url = `/api/leads?export=1&leadType=${encodeURIComponent(leadTypeFilter)}&callStatus=${encodeURIComponent(callFilter)}&interestedRole=${encodeURIComponent(roleFilter)}&finalStatus=${encodeURIComponent(finalFilter)}&scheduledOnly=${scheduledOnly ? "1" : "0"}&date=${encodeURIComponent(selectedDate)}&search=${encodeURIComponent(debouncedSearch)}`;
             const res = await fetch(url, { credentials: "include" });
-            const payload = await res.json().catch(() => ({}));
+            const payload = await parseJsonSafe(res);
             if (!res.ok) {
                 toast(payload.error || "Failed to export leads", "error");
                 return;
@@ -464,7 +702,11 @@ export default function LeadsPage() {
             ], rows.map((l) => ({ ...l, leadDate: formatLeadDate(l) })));
             toast(`Exported ${rows.length} lead(s) to Excel`, "success");
         }
+        catch (err) {
+            toast(err instanceof Error ? err.message : "Failed to export leads", "error");
+        }
         finally {
+            exportingRef.current = false;
             setExporting(false);
         }
     }
@@ -485,7 +727,7 @@ export default function LeadsPage() {
               </Button>
             )}
             <Button variant="outline" size="sm" onClick={() => setDailyCallsOpen(true)} className="w-full sm:w-auto">
-              <PhoneCall className="w-4 h-4 text-indigo-600"/> Daily Call Log ({dailyCallsData?.totalCalls ?? 0})
+              <PhoneCall className="w-4 h-4 text-indigo-600"/> Daily Call Log{dailyCallsData?.totalCalls !== undefined ? ` (${dailyCallsData.totalCalls})` : ""}
             </Button>
             <Button variant="outline" size="sm" onClick={openOfferSettings} className="w-full sm:w-auto">
               <FileText className="w-4 h-4 text-sky-600"/> Offer Letter Template
@@ -614,14 +856,24 @@ export default function LeadsPage() {
         </Card>
 
         <Card className="overflow-hidden">
-          <div className="md:hidden divide-y divide-slate-200 dark:divide-slate-800">
+          {!isDesktop && (
+          <div className="divide-y divide-slate-200 dark:divide-slate-800">
             {isLoading ? (
               <div className="p-4"><BrandedLoader label="Loading hiring leads..."/></div>
+            ) : isError ? (
+              <div className="p-10 text-center space-y-3">
+                <AlertCircle className="w-7 h-7 text-rose-500 mx-auto"/>
+                <p className="text-sm text-rose-600 dark:text-rose-400 font-medium">{error?.message || "Failed to load hiring leads."}</p>
+                <Button type="button" size="sm" variant="outline" onClick={() => refetch()}>Retry</Button>
+              </div>
             ) : leads.length === 0 ? (
               <p className="px-4 py-10 text-center text-sm text-slate-500">
                 No hiring leads found. Import an Excel/CSV file or click &quot;Add Lead&quot;.
               </p>
-            ) : leads.map((lead) => (
+            ) : leads.map((lead) => {
+              const rowBusy = patchingIds.has(lead._id);
+              const sendingIntro = sendingIntroIds.has(lead._id);
+              return (
               <div key={lead._id} className="p-4 space-y-3">
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
@@ -651,7 +903,7 @@ export default function LeadsPage() {
                     </div>
                     {lead.email && <p className="text-xs text-sky-600 dark:text-sky-400 break-all">{lead.email}</p>}
                   </div>
-                  <Button size="sm" variant="ghost" onClick={() => setConfirmDelete(lead)} title="Delete Lead" className="shrink-0">
+                  <Button size="sm" variant="ghost" disabled={deletingLead} onClick={() => setConfirmDelete(lead)} title="Delete Lead" className="shrink-0">
                     <Trash2 className="w-4 h-4 text-rose-500"/>
                   </Button>
                 </div>
@@ -661,6 +913,7 @@ export default function LeadsPage() {
                     <Label className="mb-1 text-[10px]">Call Status</Label>
                     <Select
                       value={lead.callStatus || "PENDING"}
+                      disabled={rowBusy}
                       onChange={(e) => patchLead(lead._id, { callStatus: e.target.value }, "Call status updated")}
                       className={`h-8 py-1 text-xs font-semibold ${CALL_BADGE_CLS[lead.callStatus || "PENDING"] || ""}`}
                     >
@@ -671,6 +924,7 @@ export default function LeadsPage() {
                     <Label className="mb-1 text-[10px]">Interested Role</Label>
                     <Select
                       value={lead.interestedRole || ""}
+                      disabled={rowBusy}
                       onChange={(e) => patchLead(lead._id, { interestedRole: e.target.value }, "Interested role updated")}
                       className="h-8 py-1 text-xs"
                     >
@@ -679,6 +933,10 @@ export default function LeadsPage() {
                         <option value={lead.interestedRole}>{lead.interestedRole}</option>
                       )}
                     </Select>
+                  </div>
+                  <div className="col-span-2">
+                    <Label className="mb-1 text-[10px]">Remark</Label>
+                    <LeadRemarkCell compact leadId={lead._id} value={lead.remarks} disabled={rowBusy} onSave={patchLead}/>
                   </div>
                 </div>
 
@@ -693,8 +951,8 @@ export default function LeadsPage() {
                         <PhoneCall className="w-3.5 h-3.5"/> Call
                       </a>
                     )}
-                    <Button size="sm" variant="outline" loading={sendingIntroId === lead._id} onClick={() => sendIntroLink(lead)} title="Send / Copy Intro Video Link">
-                      <Video className="w-3.5 h-3.5 text-indigo-600"/> {sendingIntroId === lead._id ? "Sending..." : lead.screeningStatus && lead.screeningStatus !== "NOT_SENT" ? "Intro Sent" : "Intro Link"}
+                    <Button size="sm" variant="outline" loading={sendingIntro} onClick={() => sendIntroLink(lead)} title="Send / Copy Intro Video Link">
+                      <Video className="w-3.5 h-3.5 text-indigo-600"/> {sendingIntro ? "Sending..." : lead.screeningStatus && lead.screeningStatus !== "NOT_SENT" ? "Intro Sent" : "Intro Link"}
                     </Button>
                     {(lead.callCount || 0) > 0 && (
                       <span className="px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-semibold tabular-nums">
@@ -713,7 +971,8 @@ export default function LeadsPage() {
                     <Label className="mb-1 text-[10px]">Final Status</Label>
                     <Select
                       value={lead.finalStatus && lead.finalStatus !== "PENDING" ? lead.finalStatus : ""}
-                      onChange={(e) => patchLead(lead._id, { finalStatus: e.target.value || "PENDING" }, "Final status updated")}
+                      disabled={rowBusy}
+                      onChange={(e) => handleInlineFinalStatus(lead, e.target.value)}
                       className="h-8 py-1 text-xs"
                     >
                       {FINAL_STATUS_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
@@ -731,10 +990,13 @@ export default function LeadsPage() {
                   </div>
                 </div>
               </div>
-            ))}
+              );
+            })}
           </div>
+          )}
 
-          <div className="hidden md:block overflow-x-auto">
+          {isDesktop && (
+          <div className="overflow-x-auto">
             <table className="w-full text-sm text-left">
               <thead className="bg-slate-50 dark:bg-slate-800/80 text-xs uppercase text-slate-500 dark:text-slate-300 border-b border-slate-200 dark:border-slate-800">
                 <tr>
@@ -742,6 +1004,7 @@ export default function LeadsPage() {
                   <th className="px-4 py-3 whitespace-nowrap">Date</th>
                   <th className="px-4 py-3 whitespace-nowrap">Source</th>
                   <th className="px-4 py-3">Call Status</th>
+                  <th className="px-4 py-3">Remark</th>
                   <th className="px-4 py-3">Interested Role</th>
                   <th className="px-4 py-3">Intro Video</th>
                   <th className="px-4 py-3">Schedule</th>
@@ -752,14 +1015,27 @@ export default function LeadsPage() {
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                 {isLoading ? (
-                  <tr><td colSpan={10}><BrandedLoader label="Loading hiring leads..."/></td></tr>
+                  <tr><td colSpan={11}><BrandedLoader label="Loading hiring leads..."/></td></tr>
+                ) : isError ? (
+                  <tr>
+                    <td colSpan={11} className="px-4 py-10 text-center">
+                      <div className="flex flex-col items-center gap-3">
+                        <AlertCircle className="w-6 h-6 text-rose-500"/>
+                        <p className="text-sm text-rose-600 dark:text-rose-400 font-medium">{error?.message || "Failed to load hiring leads."}</p>
+                        <Button type="button" size="sm" variant="outline" onClick={() => refetch()}>Retry</Button>
+                      </div>
+                    </td>
+                  </tr>
                 ) : leads.length === 0 ? (
                   <tr>
-                    <td colSpan={10} className="px-4 py-12 text-center text-slate-500">
+                    <td colSpan={11} className="px-4 py-12 text-center text-slate-500">
                       No leads found. Click <strong>Import Excel / CSV</strong> or <strong>Add Lead</strong> to begin.
                     </td>
                   </tr>
-                ) : leads.map((lead) => (
+                ) : leads.map((lead) => {
+                  const rowBusy = patchingIds.has(lead._id);
+                  const sendingIntro = sendingIntroIds.has(lead._id);
+                  return (
                   <tr key={lead._id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/35 transition-colors">
                     <td className="px-4 py-3.5 min-w-52">
                       <div className="flex flex-wrap items-center gap-1.5">
@@ -794,7 +1070,6 @@ export default function LeadsPage() {
                           {[lead.experience, lead.offerSalaryFix ? `Offer: ${lead.offerSalaryFix}${lead.offerVariable ? ` + ${lead.offerVariable} var` : ""}` : ""].filter(Boolean).join(" · ")}
                         </p>
                       )}
-                      {lead.remarks && <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 truncate max-w-64" title={lead.remarks}>{lead.remarks}</p>}
                     </td>
 
                     <td className="px-4 py-3.5 text-xs font-mono text-slate-600 dark:text-slate-300 whitespace-nowrap">
@@ -815,6 +1090,7 @@ export default function LeadsPage() {
                       <div className="space-y-1.5">
                         <Select
                           value={lead.callStatus || "PENDING"}
+                          disabled={rowBusy}
                           onChange={(e) => patchLead(lead._id, { callStatus: e.target.value }, "Call status updated")}
                           className={`w-44 h-8 py-1 text-xs font-semibold ${CALL_BADGE_CLS[lead.callStatus || "PENDING"] || ""}`}
                         >
@@ -831,8 +1107,13 @@ export default function LeadsPage() {
                     </td>
 
                     <td className="px-4 py-3.5">
+                      <LeadRemarkCell leadId={lead._id} value={lead.remarks} disabled={rowBusy} onSave={patchLead}/>
+                    </td>
+
+                    <td className="px-4 py-3.5">
                       <Select
                         value={lead.interestedRole || ""}
+                        disabled={rowBusy}
                         onChange={(e) => patchLead(lead._id, { interestedRole: e.target.value }, "Interested role updated")}
                         className="w-36 h-8 py-1 text-xs"
                       >
@@ -847,11 +1128,11 @@ export default function LeadsPage() {
                       <Button
                         size="sm"
                         variant="outline"
-                        loading={sendingIntroId === lead._id}
+                        loading={sendingIntro}
                         onClick={() => sendIntroLink(lead)}
                         title="Send / Copy Face Intro Video Link"
                       >
-                        <Video className="w-3.5 h-3.5 text-indigo-600"/> {sendingIntroId === lead._id ? "Sending..." : lead.screeningStatus && lead.screeningStatus !== "NOT_SENT" ? "Intro Sent" : "Intro Link"}
+                        <Video className="w-3.5 h-3.5 text-indigo-600"/> {sendingIntro ? "Sending..." : lead.screeningStatus && lead.screeningStatus !== "NOT_SENT" ? "Intro Sent" : "Intro Link"}
                       </Button>
                     </td>
 
@@ -871,7 +1152,8 @@ export default function LeadsPage() {
                     <td className="px-4 py-3.5">
                       <Select
                         value={lead.finalStatus && lead.finalStatus !== "PENDING" ? lead.finalStatus : ""}
-                        onChange={(e) => patchLead(lead._id, { finalStatus: e.target.value || "PENDING" }, "Final status updated")}
+                        disabled={rowBusy}
+                        onChange={(e) => handleInlineFinalStatus(lead, e.target.value)}
                         className="w-36 h-8 py-1 text-xs"
                       >
                         {FINAL_STATUS_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
@@ -900,32 +1182,39 @@ export default function LeadsPage() {
                       </div>
                     </td>
 
-                    <td className="px-4 py-3.5 text-right whitespace-nowrap space-x-1">
-                      {lead.dateOfJoining && lead.email && (
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={() => setConfirmSendOffer({ lead, payload: { sendOffer: true } })}
-                          title={lead.offerStatus === "SENT" ? "Resend Offer Letter & Onboarding Link" : "Send Offer Letter & Onboarding Link"}
-                        >
-                          <Mail className="w-3.5 h-3.5 text-sky-600"/>
-                          {lead.offerStatus === "SENT" ? "Resend" : "Send Offer"}
+                    <td className="px-4 py-3.5 text-right whitespace-nowrap">
+                      <div className="inline-flex items-center gap-2">
+                        {lead.dateOfJoining && lead.email && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => setConfirmSendOffer({ lead, payload: { sendOffer: true } })}
+                            title={lead.offerStatus === "SENT" ? "Resend Offer Letter & Onboarding Link" : "Send Offer Letter & Onboarding Link"}
+                          >
+                            <Mail className="w-3.5 h-3.5 text-sky-600"/>
+                            {lead.offerStatus === "SENT" ? "Resend" : "Send Offer"}
+                          </Button>
+                        )}
+                        {lead.dateOfJoining && lead.email && (
+                          <span className="h-5 w-px bg-slate-200 dark:bg-slate-700" aria-hidden="true"/>
+                        )}
+                        <Button size="sm" variant="ghost" disabled={deletingLead} onClick={() => setConfirmDelete(lead)} title="Delete Lead">
+                          <Trash2 className="w-4 h-4 text-rose-500"/>
                         </Button>
-                      )}
-                      <Button size="sm" variant="ghost" onClick={() => setConfirmDelete(lead)} title="Delete Lead">
-                        <Trash2 className="w-4 h-4 text-rose-500"/>
-                      </Button>
+                      </div>
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>
+          )}
           <Pagination page={page} totalItems={totalLeads} pageSize={PAGE_SIZE} onPageChange={setPage}/>
         </Card>
 
         {/* Add Lead Modal */}
-        <Modal open={addOpen} onClose={() => setAddOpen(false)} title="Add Hiring Lead">
+        <Modal open={addOpen} onClose={() => !addingLead && setAddOpen(false)} disableClose={addingLead} title="Add Hiring Lead">
           <form onSubmit={handleAddLead} className="space-y-3.5">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
@@ -958,15 +1247,15 @@ export default function LeadsPage() {
               <Textarea rows={2} value={newLead.remarks} onChange={(e) => setNewLead((p) => ({ ...p, remarks: e.target.value }))}/>
             </div>
             <div className="flex justify-end gap-2 pt-2">
-              <Button type="button" variant="outline" onClick={() => setAddOpen(false)}>Cancel</Button>
-              <Button type="submit" disabled={addingLead}>{addingLead ? "Adding..." : "Add Lead"}</Button>
+              <Button type="button" variant="outline" disabled={addingLead} onClick={() => setAddOpen(false)}>Cancel</Button>
+              <Button type="submit" loading={addingLead}>{addingLead ? "Adding..." : "Add Lead"}</Button>
             </div>
           </form>
         </Modal>
 
         {/* Import Excel / CSV Modal */}
-        <Modal open={importOpen} onClose={() => setImportOpen(false)} title="Import Hiring Leads (Excel / CSV)">
-          <form onSubmit={handleImportExcel} className="space-y-4">
+        <Modal open={importOpen} onClose={() => !importing && resetImportModal()} disableClose={importing} title="Import Hiring Leads (Excel / CSV)">
+          <form onSubmit={handleRequestImport} className="space-y-4">
             <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 p-3.5 text-xs text-slate-600 dark:text-slate-300 space-y-1.5">
               <p className="font-semibold text-slate-800 dark:text-white">Supported Columns:</p>
               <p><code>Name</code> (required), <code>Phone</code>, <code>Email</code>, <code>City</code>, <code>Experience</code>, <code>Source</code>, <code>Remarks</code></p>
@@ -976,17 +1265,64 @@ export default function LeadsPage() {
             </div>
             <div>
               <Label required>Select Excel (.xlsx, .xls) or CSV (.csv) File</Label>
-              <Input type="file" accept=".xlsx,.xls,.csv" onChange={(e) => setImportFile(e.target.files?.[0] || null)} required className="pt-1.5"/>
+              <Input
+                ref={importInputRef}
+                type="file"
+                accept=".xlsx,.xls,.csv"
+                onChange={async (e) => {
+                    const file = e.target.files?.[0] || null;
+                    setImportFile(file);
+                    setImportRowEstimate(null);
+                    if (file && file.name.toLowerCase().endsWith(".csv")) {
+                        try {
+                            const text = await file.text();
+                            const lines = text.split(/\r?\n/).filter((line) => line.trim().length > 0);
+                            setImportRowEstimate(Math.max(0, lines.length - 1));
+                        }
+                        catch {
+                            setImportRowEstimate(null);
+                        }
+                    }
+                }}
+                required
+                className="pt-1.5"
+              />
             </div>
             <div className="flex justify-end gap-2">
-              <Button type="button" variant="outline" onClick={() => setImportOpen(false)}>Cancel</Button>
-              <Button type="submit" disabled={importing}>{importing ? "Importing..." : "Import Leads"}</Button>
+              <Button type="button" variant="outline" disabled={importing} onClick={resetImportModal}>Cancel</Button>
+              <Button type="submit" disabled={!importFile || importing}>Review &amp; Import</Button>
             </div>
           </form>
         </Modal>
 
+        {/* Confirm Bulk Import Modal */}
+        <ConfirmModal
+          open={confirmImportOpen}
+          onClose={() => setConfirmImportOpen(false)}
+          onConfirm={handleImportExcel}
+          title="Confirm Bulk Lead Import"
+          message={importFile
+            ? `Import leads from "${importFile.name}" (${Math.max(1, Math.round(importFile.size / 1024))} KB${importRowEstimate !== null ? `, ~${importRowEstimate} data row(s)` : ""})? Blank rows will be skipped.`
+            : "Proceed with importing leads?"}
+          confirmLabel="Start Import"
+          loading={importing}
+        />
+
         {/* Offer Letter Template Settings Modal */}
-        <Modal open={offerOpen} onClose={() => setOfferOpen(false)} title="Offer Letter Template Settings (HR)" maxWidth="max-w-2xl">
+        <Modal open={offerOpen} onClose={closeOfferModal} disableClose={savingOfferTpl} title="Offer Letter Template Settings (HR)" maxWidth="max-w-2xl">
+          {offerSettingsLoading ? (
+            <BrandedLoader label="Loading offer letter template..."/>
+          ) : offerSettingsError ? (
+            <div className="py-6 text-center space-y-3">
+              <AlertCircle className="w-8 h-8 text-rose-500 mx-auto"/>
+              <p className="text-sm font-semibold text-rose-600 dark:text-rose-400">{offerSettingsError}</p>
+              <p className="text-xs text-slate-500">Saving is disabled to prevent overwriting the live template with blank content.</p>
+              <div className="flex justify-center gap-2 pt-1">
+                <Button type="button" variant="outline" onClick={closeOfferModal}>Close</Button>
+                <Button type="button" onClick={openOfferSettings}>Retry Load</Button>
+              </div>
+            </div>
+          ) : (
           <form onSubmit={saveOfferSettings} className="space-y-4">
             <div className="rounded-xl bg-sky-50/70 dark:bg-sky-950/30 border border-sky-200/80 dark:border-sky-800 p-3.5 text-xs text-slate-700 dark:text-slate-200 space-y-1">
               <p className="font-bold text-sky-800 dark:text-sky-300">Automatic Name &amp; Joining Date Swap</p>
@@ -1003,7 +1339,7 @@ export default function LeadsPage() {
 
             <div>
               <Label>Upload Offer Letter File (.docx, .txt, .html, or .pdf)</Label>
-              <Input type="file" accept=".pdf,.docx,.txt,.html,.htm" onChange={(e) => setOfferFile(e.target.files?.[0] || null)} className="pt-1.5"/>
+              <Input ref={offerFileInputRef} type="file" accept=".pdf,.docx,.txt,.html,.htm" onChange={(e) => setOfferFile(e.target.files?.[0] || null)} className="pt-1.5"/>
               <p className="text-[11px] text-slate-500 mt-1">
                 Uploading a <code>.docx</code>, <code>.txt</code>, or <code>.html</code> extracts your text so <code>{"{{NAME}}"}</code> swaps automatically inside the CorporateMart PDF.
               </p>
@@ -1019,15 +1355,16 @@ export default function LeadsPage() {
                 <FileText className="w-4 h-4"/> Preview Sample Offer PDF
               </a>
               <div className="flex gap-2">
-                <Button type="button" variant="outline" onClick={() => setOfferOpen(false)}>Close</Button>
-                <Button type="submit" disabled={savingOfferTpl}>{savingOfferTpl ? "Saving..." : "Save Offer Template"}</Button>
+                <Button type="button" variant="outline" disabled={savingOfferTpl} onClick={closeOfferModal}>Close</Button>
+                <Button type="submit" loading={savingOfferTpl} disabled={Boolean(offerSettingsError) || (!offerFile && !offerTemplateText.trim())}>{savingOfferTpl ? "Saving..." : "Save Offer Template"}</Button>
               </div>
             </div>
           </form>
+          )}
         </Modal>
 
         {/* Simple Schedule Modal (Meeting Date & Time only) */}
-        <Modal open={Boolean(scheduleLead)} onClose={() => setScheduleLead(null)} title={scheduleLead ? `Schedule Meeting · ${scheduleLead.name}` : ""} maxWidth="max-w-md">
+        <Modal open={Boolean(scheduleLead)} onClose={() => !savingSchedule && setScheduleLead(null)} disableClose={savingSchedule} title={scheduleLead ? `Schedule Meeting · ${scheduleLead.name}` : ""} maxWidth="max-w-md">
           {scheduleLead && (
             <form onSubmit={saveScheduleOnly} className="space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1041,8 +1378,8 @@ export default function LeadsPage() {
                 </div>
               </div>
               <div className="flex justify-end gap-2">
-                <Button type="button" variant="outline" onClick={() => setScheduleLead(null)}>Cancel</Button>
-                <Button type="submit" disabled={savingSchedule}>
+                <Button type="button" variant="outline" disabled={savingSchedule} onClick={() => setScheduleLead(null)}>Cancel</Button>
+                <Button type="submit" loading={savingSchedule}>
                   <CalendarClock className="w-3.5 h-3.5"/>
                   {savingSchedule ? "Saving..." : "Save Schedule"}
                 </Button>
@@ -1052,7 +1389,7 @@ export default function LeadsPage() {
         </Modal>
 
         {/* Final Status & Joining Modal */}
-        <Modal open={Boolean(editLead)} onClose={() => setEditLead(null)} title={editLead ? `Joining & Details · ${editLead.name}` : ""}>
+        <Modal open={Boolean(editLead)} onClose={() => !savingEdit && setEditLead(null)} disableClose={savingEdit} title={editLead ? `Joining & Details · ${editLead.name}` : ""}>
           {editLead && (
             <form onSubmit={saveScheduleModal} className="space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1093,8 +1430,8 @@ export default function LeadsPage() {
               </div>
 
               <div className="flex justify-end gap-2">
-                <Button type="button" variant="outline" onClick={() => setEditLead(null)}>Cancel</Button>
-                <Button type="submit" disabled={savingEdit}>
+                <Button type="button" variant="outline" disabled={savingEdit} onClick={() => setEditLead(null)}>Cancel</Button>
+                <Button type="submit" loading={savingEdit}>
                   <Send className="w-3.5 h-3.5"/>
                   {savingEdit ? "Saving..." : "Save Details"}
                 </Button>
@@ -1102,6 +1439,25 @@ export default function LeadsPage() {
             </form>
           )}
         </Modal>
+
+        {/* Confirm Inline Final Status Switch */}
+        <ConfirmModal
+          open={Boolean(confirmFinalChange)}
+          onClose={() => setConfirmFinalChange(null)}
+          title={confirmFinalChange?.finalStatus === "REJECTED" ? "Mark Lead as Rejected?" : "Mark Lead as Selected?"}
+          message={`Change final status for "${confirmFinalChange?.lead?.name}" to ${confirmFinalChange?.finalStatus}?`}
+          confirmLabel={confirmFinalChange?.finalStatus === "REJECTED" ? "Confirm Reject" : "Confirm Select"}
+          variant={confirmFinalChange?.finalStatus === "REJECTED" ? "danger" : "primary"}
+          loading={Boolean(confirmFinalChange && patchingIds.has(confirmFinalChange.lead._id))}
+          onConfirm={async () => {
+              if (!confirmFinalChange)
+                  return;
+              const { lead, finalStatus } = confirmFinalChange;
+              const d = await patchLead(lead._id, { finalStatus }, "Final status updated");
+              if (d)
+                  setConfirmFinalChange(null);
+          }}
+        />
 
         {/* Confirm Send Offer Modal */}
         <ConfirmModal
@@ -1112,8 +1468,9 @@ export default function LeadsPage() {
           confirmLabel="Save & Send Offer Mail"
           loading={savingEdit}
           onConfirm={async () => {
-              if (!confirmSendOffer)
+              if (!confirmSendOffer || savingEditRef.current || savingEdit)
                   return;
+              savingEditRef.current = true;
               setSavingEdit(true);
               try {
                   const d = await patchLead(confirmSendOffer.lead._id, confirmSendOffer.payload);
@@ -1123,6 +1480,7 @@ export default function LeadsPage() {
                   }
               }
               finally {
+                  savingEditRef.current = false;
                   setSavingEdit(false);
               }
           }}
@@ -1138,19 +1496,27 @@ export default function LeadsPage() {
           variant="danger"
           loading={deletingLead}
           onConfirm={async () => {
-              if (!confirmDelete)
+              if (!confirmDelete || deletingLeadRef.current || deletingLead)
                   return;
+              deletingLeadRef.current = true;
               setDeletingLead(true);
               try {
                   const res = await fetch(`/api/leads/${confirmDelete._id}`, { method: "DELETE", credentials: "include" });
-                  if (res.ok) {
-                      toast("Lead removed", "info");
-                      setConfirmDelete(null);
-                      qc.invalidateQueries({ queryKey: ["hiring-leads"] });
-                      qc.invalidateQueries({ queryKey: ["leads-daily-calls"] });
+                  const d = await parseJsonSafe(res);
+                  if (!res.ok) {
+                      toast(d.error || "Failed to delete lead", "error");
+                      return;
                   }
+                  toast("Lead removed", "info");
+                  setConfirmDelete(null);
+                  qc.invalidateQueries({ queryKey: ["hiring-leads"] });
+                  qc.invalidateQueries({ queryKey: ["leads-daily-calls"] });
+              }
+              catch (err) {
+                  toast(err instanceof Error ? err.message : "Failed to delete lead", "error");
               }
               finally {
+                  deletingLeadRef.current = false;
                   setDeletingLead(false);
               }
           }}
@@ -1166,7 +1532,7 @@ export default function LeadsPage() {
               </div>
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-9 gap-2.5 text-center">
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-2.5 text-center">
               <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 p-2.5">
                 <p className="text-[11px] text-slate-500 font-semibold">Total Calls</p>
                 <p className="text-lg font-extrabold tabular-nums">{dailyCallsData?.totalCalls ?? 0}</p>
@@ -1220,12 +1586,26 @@ export default function LeadsPage() {
                 <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
                   {dailyCallsLoading ? (
                     <tr><td colSpan={6} className="px-3 py-8 text-center text-slate-500">Loading daily calls...</td></tr>
+                  ) : dailyCallsError ? (
+                    <tr>
+                      <td colSpan={6} className="px-3 py-8 text-center">
+                        <div className="flex flex-col items-center gap-2">
+                          <p className="text-rose-600 dark:text-rose-400 font-medium">{dailyCallsErr?.message || "Failed to load daily calls."}</p>
+                          <Button type="button" size="sm" variant="outline" onClick={() => refetchDailyCalls()}>Retry</Button>
+                        </div>
+                      </td>
+                    </tr>
                   ) : !(dailyCallsData?.calls?.length) ? (
                     <tr><td colSpan={6} className="px-3 py-8 text-center text-slate-500">No calls logged on {dailyCallsDate} yet.</td></tr>
-                  ) : dailyCallsData.calls.map((c) => (
+                  ) : dailyCallsData.calls.map((c) => {
+                    const calledDt = c.calledAt ? new Date(c.calledAt) : null;
+                    const calledTime = calledDt && !Number.isNaN(calledDt.getTime())
+                        ? calledDt.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+                        : "-";
+                    return (
                     <tr key={c._id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/35">
                       <td className="px-3 py-2.5 font-mono text-slate-500 whitespace-nowrap">
-                        {new Date(c.calledAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+                        {calledTime}
                       </td>
                       <td className="px-3 py-2.5">
                         <div className="font-semibold text-slate-900 dark:text-slate-100">{c.name}</div>
@@ -1237,10 +1617,11 @@ export default function LeadsPage() {
                           {CALL_STATUS_OPTIONS.find((o) => o.value === c.status)?.label || c.status}
                         </span>
                       </td>
-                      <td className="px-3 py-2.5 text-center font-bold tabular-nums">{c.callCount}x</td>
-                      <td className="px-3 py-2.5 text-slate-500">{c.calledByName}</td>
+                      <td className="px-3 py-2.5 text-center font-bold tabular-nums">{c.callCount ?? 0}x</td>
+                      <td className="px-3 py-2.5 text-slate-500">{c.calledByName || "-"}</td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
             </div>

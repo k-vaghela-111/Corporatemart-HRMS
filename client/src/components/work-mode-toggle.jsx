@@ -1,8 +1,22 @@
-import React from "react";
+import React, { useEffect, useRef } from "react";
 import { Loader2 } from "lucide-react";
 
 export function WorkModeToggle({ checked, disabled = false, loading = false, onToggle, compact = false }) {
     const isDisabled = disabled || loading;
+    const lockRef = useRef(false);
+    const timerRef = useRef(null);
+
+    useEffect(() => {
+        if (!loading) {
+            lockRef.current = false;
+        }
+    }, [loading, checked]);
+
+    useEffect(() => () => {
+        if (timerRef.current)
+            clearTimeout(timerRef.current);
+    }, []);
+
     return (
       <button
         type="button"
@@ -13,8 +27,16 @@ export function WorkModeToggle({ checked, disabled = false, loading = false, onT
         disabled={isDisabled}
         onClick={(e) => {
             e.stopPropagation();
-            if (!isDisabled)
-                onToggle?.(!checked);
+            if (isDisabled || lockRef.current)
+                return;
+            lockRef.current = true;
+            if (timerRef.current)
+                clearTimeout(timerRef.current);
+            timerRef.current = setTimeout(() => {
+                lockRef.current = false;
+                timerRef.current = null;
+            }, 350);
+            onToggle?.(!checked);
         }}
         className={`inline-flex items-center gap-2 rounded-full border transition-colors focus:outline-none focus:ring-2 focus:ring-indigo-500/40 ${compact ? "px-2 py-0.5 text-[11px]" : "px-2.5 py-1 text-xs"} font-semibold ${checked
             ? "border-indigo-200 bg-indigo-50 text-indigo-700 dark:border-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-300"

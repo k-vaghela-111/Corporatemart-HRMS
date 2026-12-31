@@ -1,9 +1,10 @@
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CalendarPlus } from "lucide-react";
 import { BrandedLoader, Button, Card, ConfirmModal, Input, Label, Select, StatusBadge, Textarea } from "../components/ui/primitives";
 import { useToast } from "../components/providers";
-import { getTodayDate } from "../lib/utils";
+import { apiJson, parseJsonSafe } from "../lib/api";
+import { EMPTY_ARRAY, getTodayDate } from "../lib/utils";
 
 function calcDaysBetween(fromStr, toStr) {
     if (!fromStr || !toStr || toStr < fromStr)
@@ -22,13 +23,18 @@ export default function EmployeeLeavesPage() {
     const [reason, setReason] = useState("");
     const [confirmOpen, setConfirmOpen] = useState(false);
     const [submitting, setSubmitting] = useState(false);
+    const submitLockRef = useRef(false);
 
-    const { data, isLoading } = useQuery({
+    const { data, isLoading, isError, error, refetch } = useQuery({
         queryKey: ["leaves"],
-        queryFn: () => fetch("/api/leaves", { credentials: "include" }).then((r) => r.json()),
+        queryFn: ({ signal }) => apiJson("/api/leaves", { signal }),
     });
 
-    const leaves = data?.leaves || [];
+    const leaves = data?.leaves || EMPTY_ARRAY;
+    const expectedSpan = calcDaysBetween(fromDate, toDate);
+    const numericDays = Number(days);
+    const isHalfDaySingle = expectedSpan === 1 && numericDays === 0.5;
+    const hasDaysMismatch = Number.isFinite(numericDays) && numericDays > 0 && numericDays !== expectedSpan && !isHalfDaySingle;
 
     function handleDatesChange(nextFrom, nextTo) {
         setFromDate(nextFrom);
@@ -40,14 +46,21 @@ export default function EmployeeLeavesPage() {
 
     function handleFormSubmit(e) {
         e.preventDefault();
-        if (toDate < fromDate) {
+        if (!fromDate || !toDate || toDate < fromDate) {
             toast("To date cannot be earlier than From date", "error");
+            return;
+        }
+        if (!Number.isFinite(numericDays) || numericDays <= 0) {
+            toast("Total days must be greater than 0", "error");
             return;
         }
         setConfirmOpen(true);
     }
 
     async function executeSubmitLeave() {
+        if (submitLockRef.current)
+            return;
+        submitLockRef.current = true;
         setSubmitting(true);
         try {
             const res = await fetch("/api/leaves", {
@@ -62,7 +75,7 @@ export default function EmployeeLeavesPage() {
                     reason,
                 }),
             });
-            const d = await res.json().catch(() => ({}));
+            const d = await parseJsonSafe(res);
             if (!res.ok) {
                 toast(d.error || "Failed to submit leave request", "error");
                 return;
@@ -72,14 +85,33 @@ export default function EmployeeLeavesPage() {
             setReason("");
             qc.invalidateQueries({ queryKey: ["leaves"] });
             qc.invalidateQueries({ queryKey: ["bdm-report"] });
+            qc.invalidateQueries({ queryKey: ["employee-dashboard"] });
+        }
+        catch {
+            toast("Network error while submitting leave request", "error");
         }
         finally {
+            submitLockRef.current = false;
             setSubmitting(false);
         }
     }
 
     if (isLoading) {
         return <BrandedLoader label="Loading leave requests..."/>;
+    }
+
+    if (isError && !data) {
+        return (
+          <Card className="p-8 text-center space-y-3 max-w-lg mx-auto my-8">
+            <p className="text-base font-bold text-slate-900 dark:text-white">Failed to load leave requests</p>
+            <p className="text-sm text-slate-500 dark:text-slate-400">
+              {error?.message || "Unable to fetch your leave history. Please try again."}
+            </p>
+            <div className="pt-1">
+              <Button type="button" onClick={() => refetch()}>Retry</Button>
+            </div>
+          </Card>
+        );
     }
 
     return (
@@ -122,6 +154,11 @@ export default function EmployeeLeavesPage() {
               <div>
                 <Label required>Total Days (use 0.5 for Half Day)</Label>
                 <Input type="number" step={0.5} min={0.5} value={days} onChange={(e) => setDays(Number(e.target.value))} required/>
+                {hasDaysMismatch && (
+                  <p className="mt-1 text-[11px] font-medium text-amber-600 dark:text-amber-400">
+                    Warning: Selected date span is {expectedSpan} day(s), but total days is set to {numericDays}.
+                  </p>
+                )}
               </div>
               <div>
                 <Label required>Reason</Label>
@@ -182,9 +219,9 @@ export default function EmployeeLeavesPage() {
 
         <ConfirmModal
           open={confirmOpen}
-          onClose={() => setConfirmOpen(false)}
+          onClose={() => { if (!submitting) setConfirmOpen(false); }}
           title="Confirm Advance Leave Request"
-          message={`Submit ${leaveType} leave request from ${fromDate} to ${toDate} (${days} day(s)) to HR for approval?`}
+          message={`Submit ${leaveType} leave request from ${fromDate} to ${toDate} (${days} day(s)) to HR for approval?${hasDaysMismatch ? ` Note: date span is ${expectedSpan} day(s).` : ""}`}
           confirmLabel="Submit Leave"
           loading={submitting}
           onConfirm={executeSubmitLeave}

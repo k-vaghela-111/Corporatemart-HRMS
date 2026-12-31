@@ -1,7 +1,9 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { Card } from "./ui/primitives";
 import { Pagination } from "./ui/pagination";
-import { getDaysInMonth } from "../lib/utils";
+import { EMPTY_ARRAY, getCurrentMonth, getDaysInMonth } from "../lib/utils";
+
+const VALID_MONTH_RE = /^(\d{4})-(0[1-9]|1[0-2])$/;
 
 export const ATTENDANCE_STATUS_LABELS = {
     PRESENT: "Present",
@@ -25,13 +27,33 @@ export const ATTENDANCE_SHORT_CODE = {
     HOLIDAY: { code: "H", cls: "bg-purple-100 text-purple-800 dark:bg-purple-900/50 dark:text-purple-300" },
 };
 
-export function MonthlyAttendanceGrid({ month, employees = [], records = [], title = "Monthly Attendance Grid", emptyText = "No attendance records found for this filter.", pageSize = 10 }) {
+export const MonthlyAttendanceGrid = React.memo(function MonthlyAttendanceGrid({ month, employees = EMPTY_ARRAY, records = EMPTY_ARRAY, title = "Monthly Attendance Grid", emptyText = "No attendance records found for this filter.", pageSize = 10 }) {
+    const safeMonth = VALID_MONTH_RE.test(String(month || "")) ? String(month) : getCurrentMonth();
     const [page, setPage] = useState(1);
+    const empIdsKey = useMemo(
+        () => employees.map((e) => String(e.employeeId || e._id || "")).join("|"),
+        [employees]
+    );
     useEffect(() => {
         setPage(1);
-    }, [month, employees.length]);
-    const daysCount = getDaysInMonth(month);
-    const totalPages = Math.max(1, Math.ceil(employees.length / pageSize));
+    }, [safeMonth, empIdsKey]);
+
+    const days = useMemo(() => {
+        const match = VALID_MONTH_RE.exec(safeMonth);
+        const yy = Number(match[1]);
+        const mm = Number(match[2]);
+        const count = getDaysInMonth(safeMonth);
+        return Array.from({ length: count }, (_, i) => {
+            const day = i + 1;
+            return {
+                day,
+                dStr: `${safeMonth}-${String(day).padStart(2, "0")}`,
+                isSun: new Date(yy, mm - 1, day).getDay() === 0,
+            };
+        });
+    }, [safeMonth]);
+
+    const totalPages = pageSize > 0 ? Math.max(1, Math.ceil(employees.length / pageSize)) : 1;
     const safePage = Math.min(page, totalPages);
     const visibleEmployees = pageSize > 0
         ? employees.slice((safePage - 1) * pageSize, safePage * pageSize)
@@ -49,7 +71,7 @@ export function MonthlyAttendanceGrid({ month, employees = [], records = [], tit
         <div className="p-4 border-b border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="text-sm font-bold text-slate-800 dark:text-slate-100">{title}</h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400">Day-by-day attendance overview for {month}.</p>
+            <p className="text-xs text-slate-500 dark:text-slate-400">Day-by-day attendance overview for {safeMonth}.</p>
           </div>
           <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
             {Object.entries(ATTENDANCE_SHORT_CODE).map(([key, meta]) => (
@@ -65,21 +87,17 @@ export function MonthlyAttendanceGrid({ month, employees = [], records = [], tit
             <thead className="bg-slate-50 dark:bg-slate-800/80 text-slate-600 dark:text-slate-300 border-b border-slate-200 dark:border-slate-800">
               <tr>
                 <th className="px-3.5 py-2.5 text-left sticky left-0 z-10 bg-slate-50 dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800">Employee</th>
-                {Array.from({ length: daysCount }, (_, i) => {
-                    const [yy, mm] = month.split("-").map(Number);
-                    const isSun = new Date(yy, mm - 1, i + 1).getDay() === 0;
-                    return (
-                      <th key={i} className={`px-1.5 py-2.5 text-center min-w-8 ${isSun ? "text-sky-600 dark:text-sky-400 font-bold" : ""}`}>
-                        {i + 1}
-                      </th>
-                    );
-                })}
+                {days.map(({ day, dStr, isSun }) => (
+                  <th key={dStr} className={`px-1.5 py-2.5 text-center min-w-8 ${isSun ? "text-sky-600 dark:text-sky-400 font-bold" : ""}`}>
+                    {day}
+                  </th>
+                ))}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
               {visibleEmployees.length === 0 ? (
                 <tr>
-                  <td colSpan={daysCount + 1} className="px-4 py-10 text-center text-slate-500 dark:text-slate-400">
+                  <td colSpan={days.length + 1} className="px-4 py-10 text-center text-slate-500 dark:text-slate-400">
                     {emptyText}
                   </td>
                 </tr>
@@ -93,8 +111,7 @@ export function MonthlyAttendanceGrid({ month, employees = [], records = [], tit
                       {code && <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400 mr-1.5">{code}</span>}
                       {name}
                     </td>
-                    {Array.from({ length: daysCount }, (_, i) => {
-                        const dStr = `${month}-${String(i + 1).padStart(2, "0")}`;
+                    {days.map(({ dStr }) => {
                         const rec = recMap.get(`${empId}:${dStr}`);
                         const meta = rec ? ATTENDANCE_SHORT_CODE[rec.status] : null;
                         const tooltip = rec ? [
@@ -103,7 +120,7 @@ export function MonthlyAttendanceGrid({ month, employees = [], records = [], tit
                             rec.outTime ? `Out: ${rec.outTime}` : "",
                         ].filter(Boolean).join(" · ") : "";
                         return (
-                          <td key={i} className="p-1 text-center">
+                          <td key={dStr} className="p-1 text-center">
                             {meta ? (
                               <span title={tooltip} className={`inline-block w-6 py-0.5 rounded text-[10px] font-bold ${meta.cls}`}>
                                 {meta.code}
@@ -123,4 +140,4 @@ export function MonthlyAttendanceGrid({ month, employees = [], records = [], tit
         {pageSize > 0 && <Pagination page={safePage} totalItems={employees.length} pageSize={pageSize} onPageChange={setPage}/>}
       </Card>
     );
-}
+});

@@ -3,26 +3,37 @@ import { twMerge } from "tailwind-merge";
 export function cn(...inputs) {
     return twMerge(clsx(inputs));
 }
+export const EMPTY_ARRAY = Object.freeze([]);
+const INR_FORMATTER = new Intl.NumberFormat("en-IN", {
+    style: "currency",
+    currency: "INR",
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+});
+const IST_DATE_FORMATTER = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kolkata",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+});
 export function formatINR(paise) {
-    const rupees = (paise || 0) / 100;
-    return new Intl.NumberFormat("en-IN", {
-        style: "currency",
-        currency: "INR",
-        minimumFractionDigits: 2,
-        maximumFractionDigits: 2,
-    }).format(rupees);
+    const rupees = (Number(paise) || 0) / 100;
+    return INR_FORMATTER.format(rupees);
 }
 export function getDaysInMonth(month) {
-    const [y, m] = month.split("-").map(Number);
-    return new Date(y, m, 0).getDate();
+    const m = /^(\d{4})-(\d{2})$/.exec(String(month || ""));
+    if (!m) {
+        const now = getISTDateParts();
+        return new Date(Number(now.year), Number(now.month), 0).getDate();
+    }
+    const year = Number(m[1]);
+    const mon = Number(m[2]);
+    if (mon < 1 || mon > 12)
+        return 30;
+    return new Date(year, mon, 0).getDate();
 }
 function getISTDateParts() {
-    const parts = new Intl.DateTimeFormat("en-CA", {
-        timeZone: "Asia/Kolkata",
-        year: "numeric",
-        month: "2-digit",
-        day: "2-digit",
-    }).formatToParts(new Date());
+    const parts = IST_DATE_FORMATTER.formatToParts(new Date());
     const map = Object.fromEntries(parts.map((p) => [p.type, p.value]));
     return { year: map.year, month: map.month, day: map.day };
 }

@@ -1,24 +1,48 @@
-import React, { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import React, { useMemo, useState } from "react";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { CalendarDays } from "lucide-react";
-import { BrandedLoader, Card, Input, Select } from "../components/ui/primitives";
-import { getTodayDate } from "../lib/utils";
+import { BrandedLoader, Button, Card, Input, Select } from "../components/ui/primitives";
+import { apiJson } from "../lib/api";
+import { EMPTY_ARRAY, getTodayDate } from "../lib/utils";
+
+function buildYearOptions(currentYearStr) {
+    const base = Number(currentYearStr) || new Date().getFullYear();
+    return [base - 1, base, base + 1, base + 2].map(String);
+}
 
 export default function EmployeeHolidaysPage() {
     const today = getTodayDate();
-    const [year, setYear] = useState(today.slice(0, 4));
+    const currentYear = today.slice(0, 4);
+    const yearOptions = useMemo(() => buildYearOptions(currentYear), [currentYear]);
+    const [year, setYear] = useState(currentYear);
     const [search, setSearch] = useState("");
 
-    const { data, isLoading } = useQuery({
+    const { data, isLoading, isError, error, refetch } = useQuery({
         queryKey: ["holidays", year],
-        queryFn: () => fetch(`/api/holidays?year=${year}`, { credentials: "include" }).then((r) => r.json()),
+        queryFn: ({ signal }) => apiJson(`/api/holidays?year=${encodeURIComponent(year)}`, { signal }),
+        placeholderData: keepPreviousData,
     });
 
-    const holidays = (data?.holidays || []).filter((h) => !search.trim() || `${h.name} ${h.date}`.toLowerCase().includes(search.trim().toLowerCase()));
-    const nextHoliday = (data?.holidays || []).find((h) => h.date >= today);
+    const allHolidays = data?.holidays || EMPTY_ARRAY;
+    const holidays = useMemo(() => allHolidays.filter((h) => !search.trim() || `${h.name} ${h.date}`.toLowerCase().includes(search.trim().toLowerCase())), [allHolidays, search]);
+    const nextHoliday = useMemo(() => allHolidays.find((h) => h.date >= today), [allHolidays, today]);
 
     if (isLoading) {
         return <BrandedLoader label="Loading holiday calendar..."/>;
+    }
+
+    if (isError && !data) {
+        return (
+          <Card className="p-8 text-center space-y-3 max-w-lg mx-auto my-8">
+            <p className="text-base font-bold text-slate-900 dark:text-white">Failed to load holidays</p>
+            <p className="text-sm text-slate-500 dark:text-slate-400">
+              {error?.message || "Unable to fetch the holiday calendar. Please try again."}
+            </p>
+            <div className="pt-1">
+              <Button type="button" onClick={() => refetch()}>Retry</Button>
+            </div>
+          </Card>
+        );
     }
 
     return (
@@ -33,10 +57,17 @@ export default function EmployeeHolidaysPage() {
           <div className="flex items-center gap-2">
             <Input placeholder="Search holiday..." value={search} onChange={(e) => setSearch(e.target.value)} className="w-48"/>
             <Select value={year} onChange={(e) => setYear(e.target.value)} className="w-28">
-              {["2025", "2026", "2027"].map((y) => <option key={y} value={y}>{y}</option>)}
+              {yearOptions.map((y) => <option key={y} value={y}>{y}</option>)}
             </Select>
           </div>
         </div>
+
+        {isError && (
+          <div className="rounded-xl border border-rose-200 bg-rose-50 dark:border-rose-800 dark:bg-rose-950/40 px-4 py-3 text-xs flex items-center justify-between gap-2 text-rose-800 dark:text-rose-200">
+            <span>{error?.message || "Failed to refresh holidays for the selected year."}</span>
+            <Button type="button" size="sm" variant="outline" onClick={() => refetch()}>Retry</Button>
+          </div>
+        )}
 
         {nextHoliday && (
           <Card className="p-5 flex items-center gap-4 border-purple-200/80 dark:border-purple-800/60 bg-purple-50/50 dark:bg-purple-950/20">

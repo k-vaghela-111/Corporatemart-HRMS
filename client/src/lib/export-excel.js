@@ -126,7 +126,8 @@ function buildZip(entries) {
 }
 
 export function buildXlsxBytes(sheetName, columns, rows) {
-  const safeSheet = escapeXml(String(sheetName || "Sheet1").slice(0, 31));
+  const cleanedSheet = String(sheetName || "Sheet1").replace(/[\\/?*[\]:]/g, " ").trim().slice(0, 31) || "Sheet1";
+  const safeSheet = escapeXml(cleanedSheet);
   const widths = columns.map((c) => Math.max(String(c.header).length + 4, 12));
 
   const headerCells = columns

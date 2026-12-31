@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
     UserCircle,
@@ -33,6 +33,7 @@ import {
 } from "../components/ui/primitives";
 import { FileUpload } from "../components/ui/file-upload";
 import { useToast } from "../components/providers";
+import { apiJson, parseJsonSafe } from "../lib/api";
 
 const EMPLOYEE_DOC_DEFS = [
     { field: "profilePhoto", label: "Profile Photo (JPG/PNG)", folder: "avatars", accept: "image/jpeg,image/png" },
@@ -50,18 +51,37 @@ export default function ProfilePage() {
     const qc = useQueryClient();
     const { toast } = useToast();
 
-    const { data, isLoading } = useQuery({
+    const { data, isLoading, isError, error, isFetching, refetch } = useQuery({
         queryKey: ["auth-profile"],
-        queryFn: async () => {
-            const res = await fetch("/api/auth/profile", { credentials: "include" });
-            if (!res.ok)
-                throw new Error("Failed to load profile");
-            return res.json();
-        },
+        queryFn: ({ signal }) => apiJson("/api/auth/profile", { signal }),
     });
 
     const profile = data?.profile;
     const emp = profile?.employee;
+
+    const dirtyRef = useRef(false);
+    const initializedForRef = useRef("");
+    const photoBlobUrlRef = useRef("");
+    const uploadingPhotoRef = useRef(false);
+    const uploadingDocFieldsRef = useRef(new Set());
+    const savingDocsRef = useRef(false);
+    const savingProfileRef = useRef(false);
+    const savingPwdRef = useRef(false);
+    const markDirty = () => { dirtyRef.current = true; };
+
+    useEffect(() => () => {
+        if (photoBlobUrlRef.current) {
+            URL.revokeObjectURL(photoBlobUrlRef.current);
+            photoBlobUrlRef.current = "";
+        }
+    }, []);
+
+    function revokePhotoBlob() {
+        if (photoBlobUrlRef.current) {
+            URL.revokeObjectURL(photoBlobUrlRef.current);
+            photoBlobUrlRef.current = "";
+        }
+    }
 
     const [name, setName] = useState("");
     const [email, setEmail] = useState("");
@@ -98,9 +118,10 @@ export default function ProfilePage() {
 
     const [profilePhotoPreview, setProfilePhotoPreview] = useState("");
     const [uploadingPhoto, setUploadingPhoto] = useState(false);
-    const [uploadingDocField, setUploadingDocField] = useState("");
+    const [uploadingFields, setUploadingFields] = useState(() => new Set());
     const [docsOpen, setDocsOpen] = useState(false);
     const [docEdits, setDocEdits] = useState({});
+    const [docsBusyFields, setDocsBusyFields] = useState(() => new Set());
     const [savingDocs, setSavingDocs] = useState(false);
 
     const [savingProfile, setSavingProfile] = useState(false);
@@ -111,14 +132,22 @@ export default function ProfilePage() {
     const [confirmPassword, setConfirmPassword] = useState("");
     const [savingPwd, setSavingPwd] = useState(false);
 
+    const hasModalUploadBusy = docsBusyFields.size > 0;
+
     useEffect(() => {
         if (!profile)
             return;
+        const userKey = String(profile._id || profile.userId || profile.email || "me");
+        if (initializedForRef.current === userKey && dirtyRef.current)
+            return;
+        initializedForRef.current = userKey;
         setName(profile.name || "");
         setEmail(profile.email || "");
         setPhone(profile.phone || "");
         setDob(profile.dob || "");
-        setProfilePhotoPreview(profile.profilePhotoUrl || "");
+        if (!photoBlobUrlRef.current) {
+            setProfilePhotoPreview(profile.profilePhotoUrl || "");
+        }
         if (profile.employee) {
             const e = profile.employee;
             setGender(e.gender || "Male");
@@ -151,7 +180,8 @@ export default function ProfilePage() {
 
     async function handlePhotoUpload(e) {
         const file = e.target.files?.[0];
-        if (!file)
+        e.target.value = "";
+        if (!file || uploadingPhotoRef.current)
             return;
         if (file.size > 5 * 1024 * 1024) {
             toast("Photo exceeds 5 MB limit", "error");
@@ -161,6 +191,7 @@ export default function ProfilePage() {
             toast("Only JPG and PNG images are allowed", "error");
             return;
         }
+        uploadingPhotoRef.current = true;
         setUploadingPhoto(true);
         try {
             const fd = new FormData();
@@ -171,7 +202,7 @@ export default function ProfilePage() {
                 credentials: "include",
                 body: fd,
             });
-            const upData = await upRes.json().catch(() => ({}));
+            const upData = await parseJsonSafe(upRes);
             if (!upRes.ok || !upData.key) {
                 toast(upData.error || "Failed to upload photo", "error");
                 return;
@@ -185,7 +216,7 @@ export default function ProfilePage() {
                     ...(emp ? { docKeys: { profilePhoto: upData.key } } : {}),
                 }),
             });
-            const patchData = await patchRes.json().catch(() => ({}));
+            const patchData = await parseJsonSafe(patchRes);
             if (!patchRes.ok) {
                 toast(patchData.error || "Failed to save profile photo", "error");
                 return;
@@ -193,20 +224,26 @@ export default function ProfilePage() {
             if (patchData.user) {
                 qc.setQueryData(["auth-me"], { user: patchData.user });
             }
-            setProfilePhotoPreview(URL.createObjectURL(file));
+            revokePhotoBlob();
+            const blobUrl = URL.createObjectURL(file);
+            photoBlobUrlRef.current = blobUrl;
+            setProfilePhotoPreview(blobUrl);
             qc.invalidateQueries({ queryKey: ["auth-profile"] });
             qc.invalidateQueries({ queryKey: ["auth-me"] });
             qc.invalidateQueries({ queryKey: ["employee-me"] });
             toast("Profile picture updated!", "success");
         }
+        catch {
+            toast("Network error while uploading photo. Please try again.", "error");
+        }
         finally {
+            uploadingPhotoRef.current = false;
             setUploadingPhoto(false);
-            e.target.value = "";
         }
     }
 
     async function uploadSingleDoc(field, file, label, opts = {}) {
-        if (!file)
+        if (!file || uploadingDocFieldsRef.current.has(field))
             return;
         if (file.size > 5 * 1024 * 1024) {
             toast(`${label} exceeds 5 MB limit`, "error");
@@ -225,7 +262,12 @@ export default function ProfilePage() {
                     : `${label} must be PDF, JPG, or PNG`, "error");
             return;
         }
-        setUploadingDocField(field);
+        uploadingDocFieldsRef.current.add(field);
+        setUploadingFields((prev) => {
+            const next = new Set(prev);
+            next.add(field);
+            return next;
+        });
         try {
             const fd = new FormData();
             fd.append("folder", opts.folder || "onboarding");
@@ -235,7 +277,7 @@ export default function ProfilePage() {
                 credentials: "include",
                 body: fd,
             });
-            const upData = await upRes.json().catch(() => ({}));
+            const upData = await parseJsonSafe(upRes);
             if (!upRes.ok || !upData.key) {
                 toast(upData.error || `Failed to upload ${label}`, "error");
                 return;
@@ -246,26 +288,39 @@ export default function ProfilePage() {
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({ docKeys: { [field]: upData.key } }),
             });
-            const patchData = await patchRes.json().catch(() => ({}));
+            const patchData = await parseJsonSafe(patchRes);
             if (!patchRes.ok) {
                 toast(patchData.error || `Failed to save ${label}`, "error");
                 return;
             }
             if (field === "profilePhoto" && patchData.user) {
                 qc.setQueryData(["auth-me"], { user: patchData.user });
-                setProfilePhotoPreview(URL.createObjectURL(file));
+                revokePhotoBlob();
+                const blobUrl = URL.createObjectURL(file);
+                photoBlobUrlRef.current = blobUrl;
+                setProfilePhotoPreview(blobUrl);
             }
             qc.invalidateQueries({ queryKey: ["auth-profile"] });
             qc.invalidateQueries({ queryKey: ["auth-me"] });
+            qc.invalidateQueries({ queryKey: ["employee-me"] });
             toast(`${label} updated!`, "success");
         }
+        catch {
+            toast(`Network error while uploading ${label}. Please try again.`, "error");
+        }
         finally {
-            setUploadingDocField("");
+            uploadingDocFieldsRef.current.delete(field);
+            setUploadingFields((prev) => {
+                const next = new Set(prev);
+                next.delete(field);
+                return next;
+            });
         }
     }
 
     function openEditDocs() {
         const k = emp?.docKeys || {};
+        setDocsBusyFields(new Set());
         setDocEdits({
             profilePhoto: k.profilePhoto || "",
             aadhaar: k.aadhaar || "",
@@ -282,6 +337,9 @@ export default function ProfilePage() {
 
     async function handleSaveAllDocs(e) {
         e.preventDefault();
+        if (savingDocsRef.current || hasModalUploadBusy)
+            return;
+        savingDocsRef.current = true;
         setSavingDocs(true);
         try {
             const payload = {};
@@ -295,7 +353,7 @@ export default function ProfilePage() {
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({ docKeys: payload }),
             });
-            const out = await res.json().catch(() => ({}));
+            const out = await parseJsonSafe(res);
             if (!res.ok) {
                 toast(out.error || "Failed to update documents", "error");
                 return;
@@ -305,10 +363,15 @@ export default function ProfilePage() {
             }
             qc.invalidateQueries({ queryKey: ["auth-profile"] });
             qc.invalidateQueries({ queryKey: ["auth-me"] });
+            qc.invalidateQueries({ queryKey: ["employee-me"] });
             setDocsOpen(false);
             toast("Documents updated successfully!", "success");
         }
+        catch {
+            toast("Network error while saving documents. Please try again.", "error");
+        }
         finally {
+            savingDocsRef.current = false;
             setSavingDocs(false);
         }
     }
@@ -322,6 +385,9 @@ export default function ProfilePage() {
     }
 
     async function handleSaveProfile() {
+        if (savingProfileRef.current)
+            return;
+        savingProfileRef.current = true;
         setSavingProfile(true);
         try {
             const body = {
@@ -382,7 +448,7 @@ export default function ProfilePage() {
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify(body),
             });
-            const out = await res.json().catch(() => ({}));
+            const out = await parseJsonSafe(res);
             if (!res.ok) {
                 toast(out.error || "Failed to update profile", "error");
                 return;
@@ -390,6 +456,7 @@ export default function ProfilePage() {
             if (out.user) {
                 qc.setQueryData(["auth-me"], { user: out.user });
             }
+            dirtyRef.current = false;
             setAadhaarNumber("");
             setPanNumber("");
             setBankAccountNumber("");
@@ -397,7 +464,11 @@ export default function ProfilePage() {
             qc.invalidateQueries({ queryKey: ["employee-me"] });
             toast("Profile details updated successfully", "success");
         }
+        catch {
+            toast("Network error while saving profile. Please try again.", "error");
+        }
         finally {
+            savingProfileRef.current = false;
             setSavingProfile(false);
             setConfirmSaveOpen(false);
         }
@@ -414,10 +485,13 @@ export default function ProfilePage() {
 
     async function handleChangePassword(e) {
         e.preventDefault();
+        if (savingPwdRef.current)
+            return;
         if (newPassword !== confirmPassword) {
             toast("New password and confirm password do not match", "error");
             return;
         }
+        savingPwdRef.current = true;
         setSavingPwd(true);
         try {
             const res = await fetch("/api/auth/change-password", {
@@ -426,7 +500,7 @@ export default function ProfilePage() {
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({ currentPassword, newPassword }),
             });
-            const out = await res.json().catch(() => ({}));
+            const out = await parseJsonSafe(res);
             if (!res.ok) {
                 toast(out.error || "Failed to change password", "error");
                 return;
@@ -437,12 +511,34 @@ export default function ProfilePage() {
             setConfirmPassword("");
             qc.invalidateQueries({ queryKey: ["auth-profile"] });
         }
+        catch {
+            toast("Network error while updating password. Please try again.", "error");
+        }
         finally {
+            savingPwdRef.current = false;
             setSavingPwd(false);
         }
     }
 
-    if (isLoading || !profile) {
+    if (isLoading) {
+        return <BrandedLoader label="Loading your profile..."/>;
+    }
+
+    if (isError && !profile) {
+        return (
+          <Card className="p-10 text-center space-y-3 max-w-md mx-auto my-12">
+            <h2 className="text-base font-bold text-slate-900 dark:text-white">Could not load profile</h2>
+            <p className="text-sm text-rose-600 dark:text-rose-400">
+              {error?.message || "Failed to load your profile right now."}
+            </p>
+            <Button type="button" size="sm" variant="outline" disabled={isFetching} onClick={() => refetch()}>
+              {isFetching ? "Retrying..." : "Retry"}
+            </Button>
+          </Card>
+        );
+    }
+
+    if (!profile) {
         return <BrandedLoader label="Loading your profile..."/>;
     }
 
@@ -532,33 +628,33 @@ export default function ProfilePage() {
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
                     <Label required>Full Name</Label>
-                    <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Your full name" required/>
+                    <Input value={name} onChange={(e) => { markDirty(); setName(e.target.value); }} placeholder="Your full name" required/>
                   </div>
                   <div>
                     <Label required>Login Email</Label>
                     <div className="relative">
                       <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-3 pointer-events-none"/>
-                      <Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="name@company.com" className="pl-9" required/>
+                      <Input type="email" value={email} onChange={(e) => { markDirty(); setEmail(e.target.value); }} placeholder="name@company.com" className="pl-9" required/>
                     </div>
                   </div>
                   <div>
                     <Label>Phone Number</Label>
                     <div className="relative">
                       <Phone className="w-4 h-4 text-slate-400 absolute left-3 top-3 pointer-events-none"/>
-                      <Input type="tel" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="10-digit mobile number" className="pl-9"/>
+                      <Input type="tel" value={phone} onChange={(e) => { markDirty(); setPhone(e.target.value); }} placeholder="10-digit mobile number" className="pl-9"/>
                     </div>
                   </div>
                   <div>
                     <Label>Date of Birth</Label>
                     <div className="relative">
                       <Calendar className="w-4 h-4 text-slate-400 absolute left-3 top-3 pointer-events-none"/>
-                      <Input type="date" value={dob} onChange={(e) => setDob(e.target.value)} className="pl-9"/>
+                      <Input type="date" value={dob} onChange={(e) => { markDirty(); setDob(e.target.value); }} className="pl-9"/>
                     </div>
                   </div>
                   {emp && (
                     <div>
                       <Label>Gender</Label>
-                      <Select value={gender} onChange={(e) => setGender(e.target.value)}>
+                      <Select value={gender} onChange={(e) => { markDirty(); setGender(e.target.value); }}>
                         <option value="Male">Male</option>
                         <option value="Female">Female</option>
                         <option value="Other">Other</option>
@@ -577,23 +673,23 @@ export default function ProfilePage() {
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                         <div>
                           <Label>Current Address</Label>
-                          <Textarea rows={2} value={currentAddress} onChange={(e) => setCurrentAddress(e.target.value)} placeholder="Current residential address"/>
+                          <Textarea rows={2} value={currentAddress} onChange={(e) => { markDirty(); setCurrentAddress(e.target.value); }} placeholder="Current residential address"/>
                         </div>
                         <div>
                           <Label>Permanent Address</Label>
-                          <Textarea rows={2} value={permanentAddress} onChange={(e) => setPermanentAddress(e.target.value)} placeholder="Permanent address"/>
+                          <Textarea rows={2} value={permanentAddress} onChange={(e) => { markDirty(); setPermanentAddress(e.target.value); }} placeholder="Permanent address"/>
                         </div>
                         <div>
                           <Label>Emergency Contact Name</Label>
-                          <Input value={emergencyContactName} onChange={(e) => setEmergencyContactName(e.target.value)} placeholder="Contact person name"/>
+                          <Input value={emergencyContactName} onChange={(e) => { markDirty(); setEmergencyContactName(e.target.value); }} placeholder="Contact person name"/>
                         </div>
                         <div>
                           <Label>Emergency Relation</Label>
-                          <Input value={emergencyContactRelation} onChange={(e) => setEmergencyContactRelation(e.target.value)} placeholder="e.g. Father / Spouse"/>
+                          <Input value={emergencyContactRelation} onChange={(e) => { markDirty(); setEmergencyContactRelation(e.target.value); }} placeholder="e.g. Father / Spouse"/>
                         </div>
                         <div className="sm:col-span-2">
                           <Label>Emergency Contact Phone</Label>
-                          <Input type="tel" value={emergencyContactPhone} onChange={(e) => setEmergencyContactPhone(e.target.value)} placeholder="Emergency phone number"/>
+                          <Input type="tel" value={emergencyContactPhone} onChange={(e) => { markDirty(); setEmergencyContactPhone(e.target.value); }} placeholder="Emergency phone number"/>
                         </div>
                       </div>
                     </div>
@@ -606,19 +702,19 @@ export default function ProfilePage() {
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                         <div>
                           <Label>Father&apos;s Name</Label>
-                          <Input value={fatherName} onChange={(e) => setFatherName(e.target.value)} placeholder="Father's full name"/>
+                          <Input value={fatherName} onChange={(e) => { markDirty(); setFatherName(e.target.value); }} placeholder="Father's full name"/>
                         </div>
                         <div>
                           <Label>Father&apos;s Phone</Label>
-                          <Input type="tel" value={fatherPhone} onChange={(e) => setFatherPhone(e.target.value)} placeholder="Father's mobile number"/>
+                          <Input type="tel" value={fatherPhone} onChange={(e) => { markDirty(); setFatherPhone(e.target.value); }} placeholder="Father's mobile number"/>
                         </div>
                         <div>
                           <Label>Mother&apos;s Name</Label>
-                          <Input value={motherName} onChange={(e) => setMotherName(e.target.value)} placeholder="Mother's full name"/>
+                          <Input value={motherName} onChange={(e) => { markDirty(); setMotherName(e.target.value); }} placeholder="Mother's full name"/>
                         </div>
                         <div>
                           <Label>Spouse Name</Label>
-                          <Input value={spouseName} onChange={(e) => setSpouseName(e.target.value)} placeholder="Optional"/>
+                          <Input value={spouseName} onChange={(e) => { markDirty(); setSpouseName(e.target.value); }} placeholder="Optional"/>
                         </div>
                       </div>
                     </div>
@@ -631,38 +727,38 @@ export default function ProfilePage() {
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                         <div>
                           <Label>Highest Qualification</Label>
-                          <Input value={highestQualification} onChange={(e) => setHighestQualification(e.target.value)} placeholder="e.g. BBA / B.Tech"/>
+                          <Input value={highestQualification} onChange={(e) => { markDirty(); setHighestQualification(e.target.value); }} placeholder="e.g. BBA / B.Tech"/>
                         </div>
                         <div>
                           <Label>Institution / University</Label>
-                          <Input value={institution} onChange={(e) => setInstitution(e.target.value)} placeholder="College / University name"/>
+                          <Input value={institution} onChange={(e) => { markDirty(); setInstitution(e.target.value); }} placeholder="College / University name"/>
                         </div>
                         <div>
                           <Label>Passing Year</Label>
-                          <Input value={passingYear} onChange={(e) => setPassingYear(e.target.value)} placeholder="e.g. 2023"/>
+                          <Input value={passingYear} onChange={(e) => { markDirty(); setPassingYear(e.target.value); }} placeholder="e.g. 2023"/>
                         </div>
                         <div>
                           <Label>Percentage / CGPA</Label>
-                          <Input value={percentage} onChange={(e) => setPercentage(e.target.value)} placeholder="e.g. 74% / 7.8"/>
+                          <Input value={percentage} onChange={(e) => { markDirty(); setPercentage(e.target.value); }} placeholder="e.g. 74% / 7.8"/>
                         </div>
                         <div>
                           <Label>UAN</Label>
-                          <Input value={uan} onChange={(e) => setUan(e.target.value)} placeholder="Optional UAN number"/>
+                          <Input value={uan} onChange={(e) => { markDirty(); setUan(e.target.value); }} placeholder="Optional UAN number"/>
                         </div>
                         <div>
                           <Label>Last Salary</Label>
-                          <Input value={lastSalary} onChange={(e) => setLastSalary(e.target.value)} placeholder="Optional previous salary"/>
+                          <Input value={lastSalary} onChange={(e) => { markDirty(); setLastSalary(e.target.value); }} placeholder="Optional previous salary"/>
                         </div>
                         <div>
                           <Label>Health Status</Label>
-                          <Select value={healthStatus} onChange={(e) => setHealthStatus(e.target.value)}>
+                          <Select value={healthStatus} onChange={(e) => { markDirty(); setHealthStatus(e.target.value); }}>
                             <option value="FIT">Fit</option>
                             <option value="HAS_CONCERN">Has Concern</option>
                           </Select>
                         </div>
                         <div>
                           <Label>Health Description</Label>
-                          <Input value={healthDescription} onChange={(e) => setHealthDescription(e.target.value)} placeholder="Optional notes"/>
+                          <Input value={healthDescription} onChange={(e) => { markDirty(); setHealthDescription(e.target.value); }} placeholder="Optional notes"/>
                         </div>
                       </div>
                     </div>
@@ -682,7 +778,7 @@ export default function ProfilePage() {
                           <Label>New Aadhaar Number (12 digits)</Label>
                           <Input
                             value={aadhaarNumber}
-                            onChange={(e) => setAadhaarNumber(e.target.value.replace(/\D/g, ""))}
+                            onChange={(e) => { markDirty(); setAadhaarNumber(e.target.value.replace(/\D/g, "")); }}
                             placeholder={emp.identity?.aadhaarMasked || "12 digits"}
                             maxLength={12}
                             className="font-mono"
@@ -692,7 +788,7 @@ export default function ProfilePage() {
                           <Label>New PAN Number</Label>
                           <Input
                             value={panNumber}
-                            onChange={(e) => setPanNumber(e.target.value.toUpperCase())}
+                            onChange={(e) => { markDirty(); setPanNumber(e.target.value.toUpperCase()); }}
                             placeholder={emp.identity?.panMasked || "ABCDE1234F"}
                             maxLength={10}
                             className="font-mono"
@@ -700,17 +796,17 @@ export default function ProfilePage() {
                         </div>
                         <div>
                           <Label>Account Holder Name</Label>
-                          <Input value={bankHolderName} onChange={(e) => setBankHolderName(e.target.value)}/>
+                          <Input value={bankHolderName} onChange={(e) => { markDirty(); setBankHolderName(e.target.value); }}/>
                         </div>
                         <div>
                           <Label>Bank Name</Label>
-                          <Input value={bankName} onChange={(e) => setBankName(e.target.value)}/>
+                          <Input value={bankName} onChange={(e) => { markDirty(); setBankName(e.target.value); }}/>
                         </div>
                         <div>
                           <Label>New Account Number</Label>
                           <Input
                             value={bankAccountNumber}
-                            onChange={(e) => setBankAccountNumber(e.target.value.replace(/\D/g, ""))}
+                            onChange={(e) => { markDirty(); setBankAccountNumber(e.target.value.replace(/\D/g, "")); }}
                             placeholder={emp.bank?.accountMasked || "9-18 digits"}
                             maxLength={18}
                             className="font-mono"
@@ -720,7 +816,7 @@ export default function ProfilePage() {
                           <Label>IFSC Code</Label>
                           <Input
                             value={bankIfsc}
-                            onChange={(e) => setBankIfsc(e.target.value.toUpperCase())}
+                            onChange={(e) => { markDirty(); setBankIfsc(e.target.value.toUpperCase()); }}
                             placeholder="HDFC0001234"
                             maxLength={11}
                             className="font-mono"
@@ -728,7 +824,7 @@ export default function ProfilePage() {
                         </div>
                         <div className="sm:col-span-2">
                           <Label>Bank Branch</Label>
-                          <Input value={bankBranch} onChange={(e) => setBankBranch(e.target.value)} placeholder="Branch name"/>
+                          <Input value={bankBranch} onChange={(e) => { markDirty(); setBankBranch(e.target.value); }} placeholder="Branch name"/>
                         </div>
                       </div>
                     </div>
@@ -736,8 +832,8 @@ export default function ProfilePage() {
                 )}
 
                 <div className="pt-2 flex justify-end">
-                  <Button type="submit" disabled={savingProfile}>
-                    <Save className="w-4 h-4"/>
+                  <Button type="submit" disabled={savingProfile} loading={savingProfile}>
+                    {!savingProfile && <Save className="w-4 h-4"/>}
                     {savingProfile ? "Saving..." : "Save Profile Changes"}
                   </Button>
                 </div>
@@ -764,7 +860,7 @@ export default function ProfilePage() {
                       const key = docKeys[doc.field] || "";
                       const url = docUrls[doc.field] || "";
                       const hasDoc = Boolean(key || url);
-                      const busy = uploadingDocField === doc.field;
+                      const busy = uploadingFields.has(doc.field);
                       return (
                         <div key={doc.field} className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-3 text-xs bg-white dark:bg-slate-900">
                           <div className="flex items-center gap-2 min-w-0">
@@ -877,8 +973,8 @@ export default function ProfilePage() {
                     <p className="text-xs text-rose-600 mt-1">Passwords do not match</p>
                   )}
                 </div>
-                <Button type="submit" className="w-full" disabled={savingPwd}>
-                  <KeyRound className="w-4 h-4"/>
+                <Button type="submit" className="w-full" disabled={savingPwd} loading={savingPwd}>
+                  {!savingPwd && <KeyRound className="w-4 h-4"/>}
                   {savingPwd ? "Updating..." : "Update Password"}
                 </Button>
               </form>
@@ -887,7 +983,13 @@ export default function ProfilePage() {
         </div>
 
         {emp && (
-          <Modal open={docsOpen} onClose={() => setDocsOpen(false)} title="Update All Documents" maxWidth="max-w-lg">
+          <Modal
+            open={docsOpen}
+            disableClose={savingDocs || hasModalUploadBusy}
+            onClose={() => { if (!savingDocs && !hasModalUploadBusy) setDocsOpen(false); }}
+            title="Update All Documents"
+            maxWidth="max-w-lg"
+          >
             <form onSubmit={handleSaveAllDocs} className="space-y-4 max-h-[75vh] overflow-y-auto pr-1">
               {EMPLOYEE_DOC_DEFS.map((doc) => (
                 <FileUpload
@@ -896,12 +998,22 @@ export default function ProfilePage() {
                   folder={doc.folder}
                   accept={doc.accept}
                   value={docEdits[doc.field] || ""}
+                  onBusyChange={(isBusy) => setDocsBusyFields((prev) => {
+                      const next = new Set(prev);
+                      if (isBusy)
+                          next.add(doc.field);
+                      else
+                          next.delete(doc.field);
+                      return next;
+                  })}
                   onChange={(k) => setDocEdits((p) => ({ ...p, [doc.field]: k }))}
                 />
               ))}
               <div className="flex justify-end gap-2 pt-2">
-                <Button type="button" variant="outline" onClick={() => setDocsOpen(false)}>Cancel</Button>
-                <Button type="submit" disabled={savingDocs}>{savingDocs ? "Saving..." : "Save Documents"}</Button>
+                <Button type="button" variant="outline" disabled={savingDocs || hasModalUploadBusy} onClick={() => setDocsOpen(false)}>Cancel</Button>
+                <Button type="submit" disabled={savingDocs || hasModalUploadBusy} loading={savingDocs}>
+                  {savingDocs ? "Saving..." : hasModalUploadBusy ? "Uploading..." : "Save Documents"}
+                </Button>
               </div>
             </form>
           </Modal>

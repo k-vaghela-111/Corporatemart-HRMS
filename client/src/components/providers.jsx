@@ -1,18 +1,22 @@
-import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { CheckCircle2, AlertCircle, Info, X } from "lucide-react";
+
 export const BRANCH_OPTIONS = [
     { value: "AHMEDABAD", label: "Ahmedabad", shortLabel: "AMD" },
     { value: "CHENNAI", label: "Chennai", shortLabel: "CHN" },
 ];
+
 const BranchContext = createContext({
     branch: "AHMEDABAD",
     branchLabel: "Ahmedabad",
     setBranch: () => { },
 });
+
 export function useBranch() {
     return useContext(BranchContext);
 }
+
 function readInitialBranch() {
     try {
         const saved = localStorage.getItem("cm_branch");
@@ -22,17 +26,31 @@ function readInitialBranch() {
         return "AHMEDABAD";
     }
 }
+
+function readInitialTheme() {
+    try {
+        return localStorage.getItem("hr_theme") === "dark" ? "dark" : "light";
+    }
+    catch {
+        return "light";
+    }
+}
+
 const ThemeContext = createContext({
     theme: "light",
     toggleTheme: () => { },
 });
+
 export function useTheme() {
     return useContext(ThemeContext);
 }
+
 const ToastContext = createContext({ toast: () => { } });
+
 export function useToast() {
     return useContext(ToastContext);
 }
+
 export function Providers({ children }) {
     const [queryClient] = useState(() => new QueryClient({
         defaultOptions: {
@@ -44,13 +62,28 @@ export function Providers({ children }) {
             },
         },
     }));
-    const [theme, setTheme] = useState("light");
+    const [theme, setTheme] = useState(readInitialTheme);
     const [branch, setBranchState] = useState(readInitialBranch);
     const branchRef = useRef(branch);
     const [toasts, setToasts] = useState([]);
+    const toastTimersRef = useRef(new Map());
+
     useEffect(() => {
         branchRef.current = branch;
     }, [branch]);
+
+    useEffect(() => {
+        document.documentElement.classList.toggle("dark", theme === "dark");
+    }, [theme]);
+
+    useEffect(() => {
+        const timers = toastTimersRef.current;
+        return () => {
+            timers.forEach((t) => clearTimeout(t));
+            timers.clear();
+        };
+    }, []);
+
     useEffect(() => {
         if (typeof window === "undefined" || typeof window.fetch !== "function")
             return;
@@ -83,14 +116,40 @@ export function Providers({ children }) {
             }
         };
     }, []);
+
+    const dismissToast = useCallback((id) => {
+        const timer = toastTimersRef.current.get(id);
+        if (timer) {
+            clearTimeout(timer);
+            toastTimersRef.current.delete(id);
+        }
+        setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, []);
+
     const toast = useCallback((title, type = "info") => {
-        const id = Math.random().toString(36).slice(2);
-        setToasts((prev) => [...prev, { id, title, type }]);
-        setTimeout(() => {
+        const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+        setToasts((prev) => {
+            const next = [...prev, { id, title, type }];
+            if (next.length > 5) {
+                const dropped = next.shift();
+                if (dropped) {
+                    const oldTimer = toastTimersRef.current.get(dropped.id);
+                    if (oldTimer) {
+                        clearTimeout(oldTimer);
+                        toastTimersRef.current.delete(dropped.id);
+                    }
+                }
+            }
+            return next;
+        });
+        const timer = setTimeout(() => {
+            toastTimersRef.current.delete(id);
             setToasts((prev) => prev.filter((t) => t.id !== id));
         }, 4000);
+        toastTimersRef.current.set(id, timer);
     }, []);
-    const setBranch = useCallback((next) => {
+
+    const setBranch = useCallback(async (next) => {
         const normalized = String(next || "").toUpperCase() === "CHENNAI" ? "CHENNAI" : "AHMEDABAD";
         if (normalized === branchRef.current)
             return;
@@ -102,31 +161,35 @@ export function Providers({ children }) {
         catch {
             // ignore storage quota errors
         }
-        queryClient.invalidateQueries({
-            predicate: (q) => q.queryKey[0] !== "auth-me" && q.queryKey[0] !== "dev-emails",
-        });
+        const predicate = (q) => q.queryKey[0] !== "auth-me" && q.queryKey[0] !== "dev-emails" && q.queryKey[0] !== "auth-profile";
+        await queryClient.cancelQueries({ predicate });
+        queryClient.removeQueries({ predicate });
         toast(`Switched to ${normalized === "CHENNAI" ? "Chennai" : "Ahmedabad"} branch`, "info");
     }, [queryClient, toast]);
-    const branchLabel = branch === "CHENNAI" ? "Chennai" : "Ahmedabad";
-    useEffect(() => {
-        const saved = localStorage.getItem("hr_theme");
-        if (saved === "dark") {
-            setTheme("dark");
-            document.documentElement.classList.add("dark");
-        }
-    }, []);
-    const toggleTheme = () => {
+
+    const toggleTheme = useCallback(() => {
         setTheme((prev) => {
             const next = prev === "light" ? "dark" : "light";
-            localStorage.setItem("hr_theme", next);
+            try {
+                localStorage.setItem("hr_theme", next);
+            }
+            catch {
+                // ignore storage errors
+            }
             document.documentElement.classList.toggle("dark", next === "dark");
             return next;
         });
-    };
+    }, []);
+
+    const branchLabel = branch === "CHENNAI" ? "Chennai" : "Ahmedabad";
+    const themeValue = useMemo(() => ({ theme, toggleTheme }), [theme, toggleTheme]);
+    const branchValue = useMemo(() => ({ branch, branchLabel, setBranch }), [branch, branchLabel, setBranch]);
+    const toastValue = useMemo(() => ({ toast }), [toast]);
+
     return (<QueryClientProvider client={queryClient}>
-      <ThemeContext.Provider value={{ theme, toggleTheme }}>
-        <BranchContext.Provider value={{ branch, branchLabel, setBranch }}>
-          <ToastContext.Provider value={{ toast }}>
+      <ThemeContext.Provider value={themeValue}>
+        <BranchContext.Provider value={branchValue}>
+          <ToastContext.Provider value={toastValue}>
             {children}
           <div className="fixed bottom-4 left-3 right-3 sm:left-auto sm:right-4 z-[120] flex flex-col gap-2 sm:max-w-sm">
             {toasts.map((t) => (<div key={t.id} className={`flex items-center gap-2.5 px-4 py-3 rounded-xl shadow-lg border text-sm font-medium transition-all ${t.type === "success"
@@ -138,7 +201,7 @@ export function Providers({ children }) {
                 {t.type === "error" && <AlertCircle className="w-4 h-4 text-rose-600 shrink-0"/>}
                 {t.type === "info" && <Info className="w-4 h-4 text-blue-600 shrink-0"/>}
                 <span className="flex-1">{t.title}</span>
-                <button onClick={() => setToasts((p) => p.filter((x) => x.id !== t.id))} className="opacity-60 hover:opacity-100">
+                <button type="button" aria-label="Dismiss notification" onClick={() => dismissToast(t.id)} className="opacity-60 hover:opacity-100 cursor-pointer">
                   <X className="w-3.5 h-3.5"/>
                 </button>
               </div>))}

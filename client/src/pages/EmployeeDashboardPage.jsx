@@ -16,7 +16,8 @@ import {
     UserCircle,
 } from "lucide-react";
 import { BrandedLoader, Button, Card, StatusBadge } from "../components/ui/primitives";
-import { formatINR } from "../lib/utils";
+import { apiJson } from "../lib/api";
+import { EMPTY_ARRAY, formatINR } from "../lib/utils";
 
 const ACCENT_MAP = {
     sky: { bar: "bg-sky-500", icon: "bg-sky-50 text-sky-600 dark:bg-sky-950/60 dark:text-sky-400" },
@@ -48,30 +49,39 @@ function StatCard({ label, value, sub, icon: Icon, tone = "sky", to }) {
 
 export default function EmployeeDashboardPage() {
     const [activeSection, setActiveSection] = useState("overview");
-    const { data, isLoading } = useQuery({
+    const { data, isLoading, isError, error, refetch } = useQuery({
         queryKey: ["employee-dashboard"],
-        queryFn: async () => {
-            const r = await fetch("/api/dashboard/employee", { credentials: "include" });
-            if (!r.ok)
-                throw new Error("Failed to load dashboard");
-            return r.json();
-        },
+        queryFn: ({ signal }) => apiJson("/api/dashboard/employee", { signal }),
     });
 
     if (isLoading) {
         return <BrandedLoader label="Loading your dashboard..."/>;
     }
 
+    if (isError) {
+        return (
+          <Card className="p-8 text-center space-y-3 max-w-lg mx-auto my-8">
+            <p className="text-base font-bold text-slate-900 dark:text-white">Failed to load dashboard</p>
+            <p className="text-sm text-slate-500 dark:text-slate-400">
+              {error?.message || "Could not fetch your dashboard summary. Please try again."}
+            </p>
+            <div className="pt-1">
+              <Button type="button" onClick={() => refetch()}>Retry</Button>
+            </div>
+          </Card>
+        );
+    }
+
     const emp = data?.employee || {};
     const att = data?.attSummary || {};
     const leaves = data?.leaveSummary || {};
-    const recentLeaves = data?.recentLeaves || [];
-    const recentSlips = data?.recentSlips || [];
+    const recentLeaves = data?.recentLeaves || EMPTY_ARRAY;
+    const recentSlips = data?.recentSlips || EMPTY_ARRAY;
     const latestSlip = recentSlips[0] || null;
-    const holidays = data?.upcomingHolidays || [];
-    const announcements = data?.announcements || [];
+    const holidays = data?.upcomingHolidays || EMPTY_ARRAY;
+    const announcements = data?.announcements || EMPTY_ARRAY;
     const tickets = data?.ticketSummary || {};
-    const recentTickets = data?.recentTickets || [];
+    const recentTickets = data?.recentTickets || EMPTY_ARRAY;
 
     const tabs = [
         { key: "overview", label: "Overview", icon: LayoutGrid },

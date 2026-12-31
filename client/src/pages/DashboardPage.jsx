@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import {
@@ -41,7 +41,8 @@ import {
 } from "recharts";
 import { BrandedLoader, Button, Card, Input, Modal, StatusBadge } from "../components/ui/primitives";
 import { useBranch, useToast } from "../components/providers";
-import { formatINR, getCurrentMonth } from "../lib/utils";
+import { apiJson } from "../lib/api";
+import { EMPTY_ARRAY, formatINR, getCurrentMonth } from "../lib/utils";
 import { exportToExcel } from "../lib/export-excel";
 
 const MONTHS_SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -297,47 +298,99 @@ export default function DashboardPage() {
     const [selectedMonth, setSelectedMonth] = useState(currentMonthVal);
     const [drillType, setDrillType] = useState(null);
     const [drillSearch, setDrillSearch] = useState("");
-    const { data, isLoading } = useQuery({
+    const deferredDrillSearch = useDeferredValue(drillSearch);
+    const [exportingDrill, setExportingDrill] = useState(false);
+    const exportingDrillRef = useRef(false);
+    const exportDrillTimerRef = useRef(null);
+
+    useEffect(() => () => {
+        if (exportDrillTimerRef.current)
+            clearTimeout(exportDrillTimerRef.current);
+    }, []);
+
+    const { data, isLoading, isError, error, isFetching, refetch } = useQuery({
         queryKey: ["dashboard", selectedMonth],
-        queryFn: () => fetch(`/api/dashboard?month=${encodeURIComponent(selectedMonth)}`, { credentials: "include" }).then((r) => r.json()),
+        queryFn: ({ signal }) => apiJson(`/api/dashboard?month=${encodeURIComponent(selectedMonth)}`, { signal }),
         placeholderData: keepPreviousData,
     });
-    const { data: drillData, isLoading: drillLoading } = useQuery({
+    const { data: drillData, isLoading: drillLoading, isError: drillError, error: drillErrObj, isFetching: drillFetching, refetch: refetchDrill } = useQuery({
         queryKey: ["dashboard-drilldown", drillType, selectedMonth],
-        queryFn: () => fetch(`/api/dashboard/drilldown?type=${encodeURIComponent(drillType)}&month=${encodeURIComponent(selectedMonth)}`, { credentials: "include" }).then((r) => r.json()),
+        queryFn: ({ signal }) => apiJson(`/api/dashboard/drilldown?type=${encodeURIComponent(drillType)}&month=${encodeURIComponent(selectedMonth)}`, { signal }),
         enabled: Boolean(drillType),
     });
     const openDrill = (type) => {
         setDrillSearch("");
         setDrillType(type);
     };
-    const filteredDrillRows = (drillData?.rows || []).filter((r) => {
-        if (!drillSearch.trim())
-            return true;
-        const q = drillSearch.trim().toLowerCase();
-        return Object.values(r).some((v) => String(v || "").toLowerCase().includes(q));
-    });
-    function exportDrillExcel() {
-        if (!filteredDrillRows.length)
+    const rawDrillRows = drillData?.rows ?? EMPTY_ARRAY;
+    const filteredDrillRows = useMemo(() => {
+        const q = deferredDrillSearch.trim().toLowerCase();
+        if (!q)
+            return rawDrillRows;
+        return rawDrillRows.filter((r) => Object.values(r).some((v) => String(v || "").toLowerCase().includes(q)));
+    }, [rawDrillRows, deferredDrillSearch]);
+
+    async function handleCopyJoinUrl() {
+        if (typeof navigator === "undefined" || !navigator.clipboard?.writeText) {
+            toast("Clipboard unavailable. Please copy the link manually.", "error");
             return;
-        const isCallsToday = drillData?.type === "calls_today" || drillType === "calls_today";
-        const cols = [
-            { header: "Code / ID", value: (r) => r.code || "-" },
-            { header: "Name / Title", value: (r) => r.name || "-" },
-            { header: "Phone", value: (r) => r.phone || "-" },
-            { header: "Email", value: (r) => r.email || "-" },
-            { header: "Role / Dept", value: (r) => r.department ? `${r.department} / ${r.role || ""}` : (r.role || "-") },
-            { header: "Status", value: (r) => r.status || "-" },
-            { header: "Calls", value: (r) => (typeof r.calls === "number" ? r.calls : "") },
-            { header: "Caller / By", value: (r) => r.caller || "-" },
-            { header: "Date / Time", value: (r) => r.date || (r.inTime ? `In: ${r.inTime}${r.outTime && r.outTime !== "-" ? ` · Out: ${r.outTime}` : ""}` : "-") },
-            { header: "Note", value: (r) => r.note || "" },
-        ];
-        exportToExcel(`${drillData?.type || "dashboard"}-${selectedMonth}.xlsx`, "Data", cols, filteredDrillRows);
+        }
+        try {
+            await navigator.clipboard.writeText(joinUrl);
+            toast("Onboarding form link copied!", "success");
+        }
+        catch {
+            toast("Could not copy link. Please copy it manually.", "error");
+        }
+    }
+
+    async function exportDrillExcel() {
+        if (!filteredDrillRows.length || exportingDrillRef.current)
+            return;
+        exportingDrillRef.current = true;
+        setExportingDrill(true);
+        try {
+            const cols = [
+                { header: "Code / ID", value: (r) => r.code || "-" },
+                { header: "Name / Title", value: (r) => r.name || "-" },
+                { header: "Phone", value: (r) => r.phone || "-" },
+                { header: "Email", value: (r) => r.email || "-" },
+                { header: "Role / Dept", value: (r) => r.department ? `${r.department} / ${r.role || ""}` : (r.role || "-") },
+                { header: "Status", value: (r) => r.status || "-" },
+                { header: "Calls", value: (r) => (typeof r.calls === "number" ? r.calls : "") },
+                { header: "Caller / By", value: (r) => r.caller || "-" },
+                { header: "Date / Time", value: (r) => r.date || (r.inTime ? `In: ${r.inTime}${r.outTime && r.outTime !== "-" ? ` · Out: ${r.outTime}` : ""}` : "-") },
+                { header: "Note", value: (r) => r.note || "" },
+            ];
+            await exportToExcel(`${drillData?.type || "dashboard"}-${selectedMonth}.xlsx`, "Data", cols, filteredDrillRows);
+        }
+        finally {
+            if (exportDrillTimerRef.current)
+                clearTimeout(exportDrillTimerRef.current);
+            exportDrillTimerRef.current = setTimeout(() => {
+                exportingDrillRef.current = false;
+                setExportingDrill(false);
+                exportDrillTimerRef.current = null;
+            }, 350);
+        }
     }
 
     if (isLoading) {
         return <BrandedLoader label="Loading dashboard insights..."/>;
+    }
+
+    if (isError && !data) {
+        return (
+          <Card className="p-10 text-center space-y-3 max-w-md mx-auto my-12">
+            <h2 className="text-base font-bold text-slate-900 dark:text-white">Could not load dashboard</h2>
+            <p className="text-sm text-rose-600 dark:text-rose-400">
+              {error?.message || "Failed to fetch dashboard data."}
+            </p>
+            <Button type="button" size="sm" variant="outline" disabled={isFetching} onClick={() => refetch()}>
+              {isFetching ? "Retrying..." : "Retry"}
+            </Button>
+          </Card>
+        );
     }
 
     const role = data?.role;
@@ -627,11 +680,7 @@ export default function DashboardPage() {
                     <Button
                       type="button"
                       size="sm"
-                      onClick={() => {
-                          navigator.clipboard?.writeText(joinUrl)
-                              .then(() => toast("Onboarding form link copied!", "success"))
-                              .catch(() => toast("Could not copy link", "error"));
-                      }}
+                      onClick={handleCopyJoinUrl}
                     >
                       <Copy className="w-3.5 h-3.5"/> Copy Link
                     </Button>
@@ -1022,14 +1071,23 @@ export default function DashboardPage() {
               <span className="text-xs font-semibold px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 font-mono">
                 {drillData?.month === "ALL" ? "All Months" : (drillData?.month || selectedMonth)}
               </span>
-              <Button type="button" size="sm" variant="outline" onClick={exportDrillExcel} disabled={!filteredDrillRows.length}>
-                <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600"/> Export Excel
+              <Button type="button" size="sm" variant="outline" onClick={exportDrillExcel} disabled={!filteredDrillRows.length || exportingDrill} loading={exportingDrill}>
+                {!exportingDrill && <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600"/>} Export Excel
               </Button>
             </div>
 
             <div className="overflow-x-auto max-h-[60vh] rounded-xl border border-slate-200 dark:border-slate-800">
               {drillLoading ? (
                 <BrandedLoader label="Loading records..."/>
+              ) : drillError ? (
+                <div className="py-12 text-center space-y-3 px-4">
+                  <p className="text-sm text-rose-600 dark:text-rose-400">
+                    {drillErrObj?.message || "Failed to load records."}
+                  </p>
+                  <Button type="button" size="sm" variant="outline" disabled={drillFetching} onClick={() => refetchDrill()}>
+                    {drillFetching ? "Retrying..." : "Retry"}
+                  </Button>
+                </div>
               ) : filteredDrillRows.length === 0 ? (
                 <p className="py-12 text-center text-sm text-slate-400">No records found for this filter.</p>
               ) : (

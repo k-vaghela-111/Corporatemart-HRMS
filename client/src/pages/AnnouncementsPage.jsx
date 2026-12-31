@@ -1,11 +1,22 @@
-import React, { useMemo, useState } from "react";
+import React, { useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, Calendar, Clock, FileSpreadsheet, Megaphone, PartyPopper, Power, Send, Sparkles, Trash2, Trees, UserPlus, Users, Utensils } from "lucide-react";
+import { AlertCircle, AlertTriangle, Calendar, Clock, FileSpreadsheet, Megaphone, PartyPopper, Power, Send, Sparkles, Trash2, Trees, UserPlus, Users, Utensils } from "lucide-react";
 import { BrandedLoader, Button, Card, ConfirmModal, Input, Label, Select, StatusBadge, Textarea } from "../components/ui/primitives";
+import { Pagination } from "../components/ui/pagination";
 import { useToast } from "../components/providers";
+import { apiJson, parseJsonSafe } from "../lib/api";
 import { AUTH_ME_QUERY_OPTIONS } from "../lib/auth-query";
-import { getTodayDate } from "../lib/utils";
+import { EMPTY_ARRAY, getTodayDate } from "../lib/utils";
 import { exportToExcel } from "../lib/export-excel";
+
+const PAGE_SIZE = 10;
+
+function formatDateTimeSafe(iso) {
+    if (!iso)
+        return "—";
+    const d = new Date(iso);
+    return Number.isNaN(d.getTime()) ? "—" : d.toLocaleString();
+}
 
 const CATEGORIES = [
     { value: "DINNER", label: "Team Dinner" },
@@ -100,17 +111,26 @@ export default function AnnouncementsPage() {
     const [expiresInDays, setExpiresInDays] = useState(3);
     const [submitting, setSubmitting] = useState(false);
     const [confirmDelete, setConfirmDelete] = useState(null);
+    const [deleting, setDeleting] = useState(false);
+    const [togglingIds, setTogglingIds] = useState(() => new Set());
     const [catFilter, setCatFilter] = useState("ALL");
+    const [page, setPage] = useState(1);
+    const submittingRef = useRef(false);
+    const deletingRef = useRef(false);
+    const togglingRef = useRef(new Set());
 
-    const { data, isLoading } = useQuery({
+    const { data, isLoading, isError, error, refetch } = useQuery({
         queryKey: ["admin-announcements"],
-        queryFn: () => fetch("/api/popups", { credentials: "include" }).then((r) => r.json()),
+        queryFn: ({ signal }) => apiJson("/api/popups", { signal }),
     });
 
-    const announcements = data?.announcements || [];
+    const announcements = data?.announcements || EMPTY_ARRAY;
     const filteredAnnouncements = useMemo(() => (catFilter === "ALL"
         ? announcements
         : announcements.filter((a) => a.category === catFilter)), [announcements, catFilter]);
+    const totalPages = Math.max(1, Math.ceil(filteredAnnouncements.length / PAGE_SIZE));
+    const safePage = Math.min(page, totalPages);
+    const paginatedAnnouncements = filteredAnnouncements.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
 
     function toggleRole(role) {
         setTargetRoles((prev) => (prev.includes(role) ? prev.filter((r) => r !== role) : [...prev, role]));
@@ -118,6 +138,8 @@ export default function AnnouncementsPage() {
 
     async function handleCreate(e) {
         e.preventDefault();
+        if (submittingRef.current || submitting)
+            return;
         if (targetRoles.length === 0) {
             toast("Select at least one target role", "error");
             return;
@@ -126,6 +148,16 @@ export default function AnnouncementsPage() {
             toast("To Date cannot be earlier than From Date", "error");
             return;
         }
+        if (eventStartTime && eventEndTime && (!eventFromDate || !eventToDate || eventFromDate === eventToDate) && eventEndTime < eventStartTime) {
+            toast("End Time cannot be earlier than Start Time", "error");
+            return;
+        }
+        const parsedDays = Number(expiresInDays);
+        if (!Number.isFinite(parsedDays) || parsedDays < 0 || parsedDays > 90) {
+            toast("Popup auto-expire days must be between 0 and 90", "error");
+            return;
+        }
+        submittingRef.current = true;
         setSubmitting(true);
         try {
             const res = await fetch("/api/popups", {
@@ -141,10 +173,10 @@ export default function AnnouncementsPage() {
                     eventEndTime,
                     message,
                     targetRoles,
-                    expiresInDays: Number(expiresInDays),
+                    expiresInDays: Math.floor(parsedDays),
                 }),
             });
-            const d = await res.json().catch(() => ({}));
+            const d = await parseJsonSafe(res);
             if (!res.ok) {
                 toast(d.error || "Failed to publish popup announcement", "error");
                 return;
@@ -157,35 +189,72 @@ export default function AnnouncementsPage() {
             qc.invalidateQueries({ queryKey: ["admin-announcements"] });
             qc.invalidateQueries({ queryKey: ["active-popups"] });
         }
+        catch (err) {
+            toast(err instanceof Error ? err.message : "Failed to publish popup announcement", "error");
+        }
         finally {
+            submittingRef.current = false;
             setSubmitting(false);
         }
     }
 
     async function toggleActive(item) {
-        const res = await fetch(`/api/popups/${item._id}`, {
-            method: "PATCH",
-            credentials: "include",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ isActive: !item.isActive }),
-        });
-        if (res.ok) {
+        const id = item._id;
+        if (togglingRef.current.has(id))
+            return;
+        togglingRef.current.add(id);
+        setTogglingIds(new Set(togglingRef.current));
+        try {
+            const res = await fetch(`/api/popups/${id}`, {
+                method: "PATCH",
+                credentials: "include",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ isActive: !item.isActive }),
+            });
+            const d = await parseJsonSafe(res);
+            if (!res.ok) {
+                toast(d.error || "Failed to update popup status", "error");
+                return;
+            }
             toast(item.isActive ? "Popup paused" : "Popup activated", "info");
             qc.invalidateQueries({ queryKey: ["admin-announcements"] });
             qc.invalidateQueries({ queryKey: ["active-popups"] });
         }
+        catch (err) {
+            toast(err instanceof Error ? err.message : "Failed to update popup status", "error");
+        }
+        finally {
+            togglingRef.current.delete(id);
+            setTogglingIds(new Set(togglingRef.current));
+        }
     }
 
     async function deletePopup(id) {
-        const res = await fetch(`/api/popups/${id}`, {
-            method: "DELETE",
-            credentials: "include",
-        });
-        if (res.ok) {
+        if (deletingRef.current || deleting)
+            return;
+        deletingRef.current = true;
+        setDeleting(true);
+        try {
+            const res = await fetch(`/api/popups/${id}`, {
+                method: "DELETE",
+                credentials: "include",
+            });
+            const d = await parseJsonSafe(res);
+            if (!res.ok) {
+                toast(d.error || "Failed to delete popup", "error");
+                return;
+            }
             toast("Popup removed", "info");
             setConfirmDelete(null);
             qc.invalidateQueries({ queryKey: ["admin-announcements"] });
             qc.invalidateQueries({ queryKey: ["active-popups"] });
+        }
+        catch (err) {
+            toast(err instanceof Error ? err.message : "Failed to delete popup", "error");
+        }
+        finally {
+            deletingRef.current = false;
+            setDeleting(false);
         }
     }
 
@@ -322,7 +391,7 @@ export default function AnnouncementsPage() {
                   </p>
                 </div>
 
-                <Button type="submit" className="w-full" disabled={submitting}>
+                <Button type="submit" className="w-full" loading={submitting}>
                   <Send className="w-4 h-4"/>
                   {submitting ? "Publishing..." : "Publish Screen Popup"}
                 </Button>
@@ -336,7 +405,7 @@ export default function AnnouncementsPage() {
                 <button
                   key={cat}
                   type="button"
-                  onClick={() => setCatFilter(cat)}
+                  onClick={() => { setCatFilter(cat); setPage(1); }}
                   className={`px-3 py-1.5 rounded-full text-xs font-semibold transition-all cursor-pointer ${catFilter === cat
                       ? "bg-sky-600 text-white shadow-sm shadow-sky-600/20"
                       : "bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"}`}
@@ -348,6 +417,16 @@ export default function AnnouncementsPage() {
 
             {isLoading ? (
               <BrandedLoader label="Loading announcements..."/>
+            ) : isError ? (
+              <Card className="p-10 text-center space-y-3">
+                <AlertCircle className="w-8 h-8 text-rose-500 mx-auto"/>
+                <p className="text-sm font-semibold text-rose-600 dark:text-rose-400">
+                  {error?.message || "Failed to load announcements."}
+                </p>
+                <Button type="button" size="sm" variant="outline" onClick={() => refetch()}>
+                  Retry
+                </Button>
+              </Card>
             ) : filteredAnnouncements.length === 0 ? (
               <Card className="p-12 text-center">
                 <Megaphone className="w-10 h-10 text-slate-300 dark:text-slate-600 mx-auto mb-3"/>
@@ -359,10 +438,12 @@ export default function AnnouncementsPage() {
                 </p>
               </Card>
             ) : (
+              <>
               <div className={`grid grid-cols-1 ${isAdmin ? "" : "md:grid-cols-2"} gap-4`}>
-                {filteredAnnouncements.map((a) => {
+                {paginatedAnnouncements.map((a) => {
                   const theme = CATEGORY_THEME[a.category] || CATEGORY_THEME.GENERAL;
                   const CatIcon = theme.icon;
+                  const isToggling = togglingIds.has(a._id);
                   return (
                     <Card key={a._id} className="overflow-hidden flex flex-col hover:shadow-md transition-shadow">
                       <div className={`h-1.5 w-full bg-gradient-to-r ${theme.bar}`}/>
@@ -387,12 +468,13 @@ export default function AnnouncementsPage() {
                             </div>
 
                             {isAdmin && (
-                              <div className="flex items-center gap-1.5 shrink-0">
-                                <Button size="sm" variant="outline" onClick={() => toggleActive(a)} title={a.isActive ? "Pause popup" : "Activate popup"}>
-                                  <Power className={`w-3.5 h-3.5 ${a.isActive ? "text-emerald-600" : "text-slate-400"}`}/>
+                              <div className="flex items-center gap-2.5 shrink-0">
+                                <Button size="sm" variant="outline" loading={isToggling} onClick={() => toggleActive(a)} title={a.isActive ? "Pause popup" : "Activate popup"}>
+                                  {!isToggling && <Power className={`w-3.5 h-3.5 ${a.isActive ? "text-emerald-600" : "text-slate-400"}`}/>}
                                   {a.isActive ? "Active" : "Paused"}
                                 </Button>
-                                <Button size="sm" variant="ghost" onClick={() => setConfirmDelete(a)}>
+                                <span className="h-5 w-px bg-slate-200 dark:bg-slate-700" aria-hidden="true"/>
+                                <Button size="sm" variant="ghost" disabled={deleting} onClick={() => setConfirmDelete(a)} title="Delete announcement">
                                   <Trash2 className="w-4 h-4 text-rose-500"/>
                                 </Button>
                               </div>
@@ -424,7 +506,7 @@ export default function AnnouncementsPage() {
                             )}
                           </div>
                           <span className="inline-flex items-center gap-1">
-                            <Clock className="w-3 h-3"/> {new Date(a.createdAt).toLocaleString()}
+                            <Clock className="w-3 h-3"/> {formatDateTimeSafe(a.createdAt)}
                           </span>
                         </div>
                       </div>
@@ -432,6 +514,12 @@ export default function AnnouncementsPage() {
                   );
                 })}
               </div>
+              {filteredAnnouncements.length > PAGE_SIZE && (
+                <Card className="overflow-hidden">
+                  <Pagination page={safePage} totalItems={filteredAnnouncements.length} pageSize={PAGE_SIZE} onPageChange={setPage}/>
+                </Card>
+              )}
+              </>
             )}
           </div>
         </div>
@@ -444,6 +532,7 @@ export default function AnnouncementsPage() {
           message={`Remove "${confirmDelete?.title}"? Users who haven't seen it yet will no longer see this popup.`}
           confirmLabel="Delete"
           variant="danger"
+          loading={deleting}
         />
       </div>
     );

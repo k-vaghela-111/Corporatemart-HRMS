@@ -1,20 +1,33 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, CheckCircle2, Eye, XCircle, AlertTriangle, FileText, ExternalLink, User, ShieldCheck, GraduationCap, HeartPulse, Landmark, } from "lucide-react";
+import { AlertCircle, ArrowLeft, CheckCircle2, Eye, XCircle, AlertTriangle, FileText, ExternalLink, Loader2, User, ShieldCheck, GraduationCap, HeartPulse, Landmark, } from "lucide-react";
 import { BrandedLoader, Button, Card, Input, Label, Modal, Select, StatusBadge, Textarea, } from "../components/ui/primitives";
 import { useToast } from "../components/providers";
+import { apiJson, parseJsonSafe } from "../lib/api";
 import { DEPARTMENTS, DEPARTMENT_ROLES, JOB_ROLES, getTodayDate } from "../lib/utils";
+function formatDateTimeSafe(iso) {
+    if (!iso)
+        return "—";
+    const d = new Date(iso);
+    return Number.isNaN(d.getTime()) ? "—" : d.toLocaleString();
+}
 export default function OnboardingDetailPage() {
     const { id } = useParams();
     const navigate = useNavigate();
     const qc = useQueryClient();
     const { toast } = useToast();
     const [revealed, setRevealed] = useState({});
+    const [revealingFields, setRevealingFields] = useState(() => new Set());
+    const [openingDocs, setOpeningDocs] = useState(() => new Set());
     const [approveOpen, setApproveOpen] = useState(false);
     const [actionModal, setActionModal] = useState(null);
     const [remarks, setRemarks] = useState("");
     const [submitting, setSubmitting] = useState(false);
+    const submittingRef = useRef(false);
+    const revealingRef = useRef(new Set());
+    const openingDocsRef = useRef(new Set());
+    const blobTimersRef = useRef([]);
     const [department, setDepartment] = useState("Sales");
     const [branch, setBranch] = useState("AHMEDABAD");
     const [designation, setDesignation] = useState("BDE");
@@ -35,9 +48,10 @@ export default function OnboardingDetailPage() {
         const cleaned = e.target.value.replace(/[^0-9]/g, "").replace(/^0+(?=\d)/, "");
         setter(cleaned);
     };
-    const { data, isLoading } = useQuery({
+    const { data, isLoading, isError, error, refetch } = useQuery({
         queryKey: ["onboarding-detail", id],
-        queryFn: () => fetch(`/api/onboarding/${id}`, { credentials: "include" }).then((r) => r.json()),
+        queryFn: ({ signal }) => apiJson(`/api/onboarding/${id}`, { signal }),
+        enabled: Boolean(id),
     });
     const sub = data?.submission;
     useEffect(() => {
@@ -45,29 +59,58 @@ export default function OnboardingDetailPage() {
             setBranch(sub.branch === "CHENNAI" ? "CHENNAI" : "AHMEDABAD");
         }
     }, [sub?._id, sub?.branch]);
+    useEffect(() => {
+        return () => {
+            for (const entry of blobTimersRef.current) {
+                clearTimeout(entry.timer);
+                URL.revokeObjectURL(entry.url);
+            }
+            blobTimersRef.current = [];
+        };
+    }, []);
+    function openActionModal(action) {
+        setRemarks("");
+        setActionModal(action);
+    }
     async function revealField(field) {
-        const res = await fetch(`/api/onboarding/${id}/reveal`, {
-            method: "POST",
-            credentials: "include",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ field }),
-        });
-        const d = await res.json().catch(() => ({}));
-        if (res.ok) {
-            setRevealed((p) => ({ ...p, [field]: d.value }));
-            toast(`Revealed ${field} (recorded in audit log)`, "info");
+        if (revealingRef.current.has(field))
+            return;
+        revealingRef.current.add(field);
+        setRevealingFields(new Set(revealingRef.current));
+        try {
+            const res = await fetch(`/api/onboarding/${id}/reveal`, {
+                method: "POST",
+                credentials: "include",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ field }),
+            });
+            const d = await parseJsonSafe(res);
+            if (res.ok) {
+                setRevealed((p) => ({ ...p, [field]: d.value }));
+                toast(`Revealed ${field} (recorded in audit log)`, "info");
+            }
+            else {
+                toast(d.error || `Failed to reveal ${field}`, "error");
+            }
         }
-        else {
-            toast(d.error || `Failed to reveal ${field}`, "error");
+        catch (err) {
+            toast(err instanceof Error ? err.message : `Failed to reveal ${field}`, "error");
+        }
+        finally {
+            revealingRef.current.delete(field);
+            setRevealingFields(new Set(revealingRef.current));
         }
     }
     async function handleApprove(e) {
         e.preventDefault();
+        if (submittingRef.current || submitting)
+            return;
         const monthlyGross = Number(basicRupees) + Number(hraRupees) + Number(daRupees) + Number(allowancesRupees) + Number(incentiveRupees);
         if (monthlyGross <= 0) {
             toast("Monthly gross salary must be greater than ₹0", "error");
             return;
         }
+        submittingRef.current = true;
         setSubmitting(true);
         try {
             const res = await fetch(`/api/onboarding/${id}/review`, {
@@ -99,12 +142,13 @@ export default function OnboardingDetailPage() {
                     },
                 }),
             });
-            const d = await res.json();
+            const d = await parseJsonSafe(res);
             if (!res.ok) {
                 toast(d.error || "Approval failed", "error");
                 return;
             }
             toast(`Approved ${d.employeeCode}! Portal login: ${d.portalLoginEmail} / ${d.tempPassword} (welcome email sent).`, "success");
+            qc.invalidateQueries({ queryKey: ["onboarding-detail", id] });
             qc.invalidateQueries({ queryKey: ["onboarding-list"] });
             qc.invalidateQueries({ queryKey: ["employees"] });
             qc.invalidateQueries({ queryKey: ["dashboard"] });
@@ -113,14 +157,19 @@ export default function OnboardingDetailPage() {
                 state: { issuedPortalCreds: { email: d.portalLoginEmail, tempPassword: d.tempPassword } },
             });
         }
+        catch (err) {
+            toast(err instanceof Error ? err.message : "Approval failed", "error");
+        }
         finally {
+            submittingRef.current = false;
             setSubmitting(false);
         }
     }
     async function handleOtherAction(e) {
         e.preventDefault();
-        if (!actionModal)
+        if (!actionModal || submittingRef.current || submitting)
             return;
+        submittingRef.current = true;
         setSubmitting(true);
         try {
             const res = await fetch(`/api/onboarding/${id}/review`, {
@@ -129,44 +178,83 @@ export default function OnboardingDetailPage() {
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({ action: actionModal, remarks }),
             });
-            const d = await res.json();
+            const d = await parseJsonSafe(res);
             if (!res.ok) {
                 toast(d.error || "Action failed", "error");
                 return;
             }
             toast(`Status updated to ${d.status}`, "success");
             setActionModal(null);
+            setRemarks("");
             qc.invalidateQueries({ queryKey: ["onboarding-detail", id] });
             qc.invalidateQueries({ queryKey: ["onboarding-list"] });
         }
+        catch (err) {
+            toast(err instanceof Error ? err.message : "Action failed", "error");
+        }
         finally {
+            submittingRef.current = false;
             setSubmitting(false);
         }
     }
     async function openDocument(key, fallbackUrl, label) {
+        const lockKey = key || fallbackUrl || label;
+        if (openingDocsRef.current.has(lockKey))
+            return;
         const target = key ? `/api/files/${encodeURIComponent(key)}` : fallbackUrl;
         if (!target) {
             toast(`${label} is not available`, "error");
             return;
         }
+        openingDocsRef.current.add(lockKey);
+        setOpeningDocs(new Set(openingDocsRef.current));
         try {
             const res = await fetch(target, { credentials: "include" });
             if (!res.ok) {
-                const err = await res.json().catch(() => ({}));
+                const err = await parseJsonSafe(res);
                 toast(err.error || `${label} file not found`, "error");
                 return;
             }
             const blob = await res.blob();
             const blobUrl = URL.createObjectURL(blob);
-            window.open(blobUrl, "_blank", "noopener,noreferrer");
-            setTimeout(() => URL.revokeObjectURL(blobUrl), 60_000);
+            const win = window.open(blobUrl, "_blank", "noopener,noreferrer");
+            if (!win) {
+                toast("Popup blocked by browser. Please allow popups to view documents.", "error");
+            }
+            const timer = setTimeout(() => {
+                URL.revokeObjectURL(blobUrl);
+                blobTimersRef.current = blobTimersRef.current.filter((e) => e.url !== blobUrl);
+            }, 60_000);
+            blobTimersRef.current.push({ url: blobUrl, timer });
         }
         catch {
             toast(`Unable to open ${label}`, "error");
         }
+        finally {
+            openingDocsRef.current.delete(lockKey);
+            setOpeningDocs(new Set(openingDocsRef.current));
+        }
     }
     if (isLoading)
         return <BrandedLoader label="Loading candidate profile..."/>;
+    if (isError) {
+        return (
+          <Card className="p-10 text-center space-y-3">
+            <AlertCircle className="w-8 h-8 text-rose-500 mx-auto"/>
+            <p className="text-sm font-semibold text-rose-600 dark:text-rose-400">
+              {error?.status === 404 ? "Submission not found." : (error?.message || "Failed to load onboarding submission.")}
+            </p>
+            <div className="flex justify-center gap-2">
+              <Link to="/onboarding">
+                <Button type="button" size="sm" variant="outline">Back to Queue</Button>
+              </Link>
+              {error?.status !== 404 && (
+                <Button type="button" size="sm" onClick={() => refetch()}>Retry</Button>
+              )}
+            </div>
+          </Card>
+        );
+    }
     const urls = data?.signedUrls || {};
     const keys = data?.docKeys || {};
     if (!sub)
@@ -193,10 +281,10 @@ export default function OnboardingDetailPage() {
         </Link>
 
         {sub.status !== "APPROVED" && (<div className="flex flex-wrap gap-2">
-            <Button variant="outline" size="sm" onClick={() => setActionModal("REQUEST_CORRECTION")}>
+            <Button variant="outline" size="sm" onClick={() => openActionModal("REQUEST_CORRECTION")}>
               <AlertTriangle className="w-3.5 h-3.5 text-amber-600"/> Request Correction
             </Button>
-            <Button variant="danger" size="sm" onClick={() => setActionModal("REJECT")}>
+            <Button variant="danger" size="sm" onClick={() => openActionModal("REJECT")}>
               <XCircle className="w-3.5 h-3.5"/> Reject
             </Button>
             <Button size="sm" onClick={() => setApproveOpen(true)}>
@@ -208,17 +296,17 @@ export default function OnboardingDetailPage() {
       <Card className="p-5">
         <div className="flex flex-col sm:flex-row sm:items-center gap-5">
           {urls.profilePhoto ? (<button type="button" onClick={() => openDocument(sub.profilePhotoKey, urls.profilePhoto, "Passport Size Photo")} title="Click to view full passport photo" className="w-24 h-32 rounded-2xl border-2 border-slate-200 dark:border-slate-700 shadow-sm overflow-hidden shrink-0 bg-slate-100 dark:bg-slate-900 cursor-pointer hover:ring-2 hover:ring-sky-500 transition-all">
-              <img src={urls.profilePhoto} alt={sub.personal.fullName || "Candidate"} className="w-full h-full object-cover object-top"/>
+              <img src={urls.profilePhoto} alt={sub.personal?.fullName || "Candidate"} className="w-full h-full object-cover object-top"/>
             </button>) : (<div className="w-24 h-32 rounded-2xl bg-sky-50 dark:bg-sky-950/60 border-2 border-sky-200 dark:border-sky-800 flex items-center justify-center text-sky-700 dark:text-sky-300 font-bold text-3xl shrink-0">
-              {sub.personal.fullName?.charAt(0)?.toUpperCase() || "C"}
+              {sub.personal?.fullName?.charAt(0)?.toUpperCase() || "C"}
             </div>)}
           <div className="space-y-1.5 min-w-0">
             <div className="flex flex-wrap items-center gap-2.5">
-              <h1 className="text-2xl font-bold tracking-tight">{sub.personal.fullName}</h1>
+              <h1 className="text-2xl font-bold tracking-tight">{sub.personal?.fullName || "Candidate"}</h1>
               <StatusBadge status={sub.status}/>
             </div>
             <p className="text-xs font-mono text-slate-500">
-              {sub.referenceNo} · Submitted {new Date(sub.createdAt).toLocaleString()}
+              {sub.referenceNo} · Submitted {formatDateTimeSafe(sub.createdAt)}
             </p>
           </div>
         </div>
@@ -242,19 +330,19 @@ export default function OnboardingDetailPage() {
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-6 gap-y-4 text-sm">
               <div>
                 <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">Email</p>
-                <p className="font-medium break-all mt-0.5">{sub.personal.email}</p>
+                <p className="font-medium break-all mt-0.5">{sub.personal?.email || "—"}</p>
               </div>
               <div>
                 <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">Phone</p>
-                <p className="font-medium tabular-nums mt-0.5">{sub.personal.phone}</p>
+                <p className="font-medium tabular-nums mt-0.5">{sub.personal?.phone || "—"}</p>
               </div>
               <div>
                 <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">Date of Birth</p>
-                <p className="font-medium tabular-nums mt-0.5">{sub.personal.dob}</p>
+                <p className="font-medium tabular-nums mt-0.5">{sub.personal?.dob || "—"}</p>
               </div>
               <div>
                 <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">Gender</p>
-                <p className="font-medium mt-0.5">{sub.personal.gender || "—"}</p>
+                <p className="font-medium mt-0.5">{sub.personal?.gender || "—"}</p>
               </div>
               <div>
                 <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">Father</p>
@@ -268,21 +356,21 @@ export default function OnboardingDetailPage() {
               <div>
                 <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">Emergency Contact</p>
                 <p className="font-medium mt-0.5">
-                  {sub.personal.emergencyContactName || "—"}
-                  {sub.personal.emergencyContactRelation ? ` (${sub.personal.emergencyContactRelation})` : ""}
+                  {sub.personal?.emergencyContactName || "—"}
+                  {sub.personal?.emergencyContactRelation ? ` (${sub.personal.emergencyContactRelation})` : ""}
                 </p>
-                {sub.personal.emergencyContactPhone && (<p className="text-xs text-slate-500 tabular-nums">{sub.personal.emergencyContactPhone}</p>)}
+                {sub.personal?.emergencyContactPhone && (<p className="text-xs text-slate-500 tabular-nums">{sub.personal.emergencyContactPhone}</p>)}
               </div>
             </div>
 
             <div className="pt-4 border-t border-slate-100 dark:border-slate-800 grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
               <div>
                 <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">Current Address</p>
-                <p className="text-slate-700 dark:text-slate-300 mt-0.5 leading-relaxed">{sub.personal.currentAddress || "—"}</p>
+                <p className="text-slate-700 dark:text-slate-300 mt-0.5 leading-relaxed">{sub.personal?.currentAddress || "—"}</p>
               </div>
               <div>
                 <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">Permanent Address</p>
-                <p className="text-slate-700 dark:text-slate-300 mt-0.5 leading-relaxed">{sub.personal.permanentAddress || "—"}</p>
+                <p className="text-slate-700 dark:text-slate-300 mt-0.5 leading-relaxed">{sub.personal?.permanentAddress || "—"}</p>
               </div>
             </div>
           </Card>
@@ -300,11 +388,11 @@ export default function OnboardingDetailPage() {
                 <div>
                   <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">Aadhaar Number</p>
                   <p className="font-mono font-semibold mt-0.5">
-                    {revealed.aadhaar || sub.identity.aadhaarMasked}
+                    {revealed.aadhaar || sub.identity?.aadhaarMasked || "—"}
                   </p>
                 </div>
-                {!revealed.aadhaar && (<button onClick={() => revealField("aadhaar")} className="text-xs font-semibold text-sky-600 hover:underline flex items-center gap-1 shrink-0">
-                    <Eye className="w-3.5 h-3.5"/> Reveal
+                {!revealed.aadhaar && sub.identity?.aadhaarMasked && (<button type="button" disabled={revealingFields.has("aadhaar")} onClick={() => revealField("aadhaar")} className="text-xs font-semibold text-sky-600 hover:underline flex items-center gap-1 shrink-0 cursor-pointer disabled:opacity-50">
+                    {revealingFields.has("aadhaar") ? <Loader2 className="w-3.5 h-3.5 animate-spin"/> : <Eye className="w-3.5 h-3.5"/>} Reveal
                   </button>)}
               </div>
 
@@ -312,11 +400,11 @@ export default function OnboardingDetailPage() {
                 <div>
                   <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">PAN Number</p>
                   <p className="font-mono font-semibold mt-0.5">
-                    {revealed.pan || sub.identity.panMasked || "—"}
+                    {revealed.pan || sub.identity?.panMasked || "—"}
                   </p>
                 </div>
-                {!revealed.pan && sub.identity.panMasked && (<button onClick={() => revealField("pan")} className="text-xs font-semibold text-sky-600 hover:underline flex items-center gap-1 shrink-0">
-                    <Eye className="w-3.5 h-3.5"/> Reveal
+                {!revealed.pan && sub.identity?.panMasked && (<button type="button" disabled={revealingFields.has("pan")} onClick={() => revealField("pan")} className="text-xs font-semibold text-sky-600 hover:underline flex items-center gap-1 shrink-0 cursor-pointer disabled:opacity-50">
+                    {revealingFields.has("pan") ? <Loader2 className="w-3.5 h-3.5 animate-spin"/> : <Eye className="w-3.5 h-3.5"/>} Reveal
                   </button>)}
               </div>
             </div>
@@ -326,25 +414,25 @@ export default function OnboardingDetailPage() {
                 <div className="flex items-center gap-2">
                   <Landmark className="w-4 h-4 text-slate-500"/>
                   <span className="text-xs font-bold uppercase tracking-wide text-slate-600 dark:text-slate-300">
-                    {sub.bank.bankName} {sub.bank.branch ? `· ${sub.bank.branch}` : ""}
+                    {sub.bank?.bankName || "—"} {sub.bank?.branch ? `· ${sub.bank.branch}` : ""}
                   </span>
                 </div>
-                {!revealed.account && (<button onClick={() => revealField("account")} className="text-xs font-semibold text-sky-600 hover:underline flex items-center gap-1">
-                    <Eye className="w-3.5 h-3.5"/> Reveal A/C
+                {!revealed.account && sub.bank?.accountMasked && (<button type="button" disabled={revealingFields.has("account")} onClick={() => revealField("account")} className="text-xs font-semibold text-sky-600 hover:underline flex items-center gap-1 cursor-pointer disabled:opacity-50">
+                    {revealingFields.has("account") ? <Loader2 className="w-3.5 h-3.5 animate-spin"/> : <Eye className="w-3.5 h-3.5"/>} Reveal A/C
                   </button>)}
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-sm">
                 <div>
                   <p className="text-[11px] text-slate-400">Account Holder</p>
-                  <p className="font-medium">{sub.bank.holderName || sub.personal.fullName}</p>
+                  <p className="font-medium">{sub.bank?.holderName || sub.personal?.fullName || "—"}</p>
                 </div>
                 <div>
                   <p className="text-[11px] text-slate-400">Account Number</p>
-                  <p className="font-mono font-semibold">{revealed.account || sub.bank.accountMasked}</p>
+                  <p className="font-mono font-semibold">{revealed.account || sub.bank?.accountMasked || "—"}</p>
                 </div>
                 <div>
                   <p className="text-[11px] text-slate-400">IFSC Code</p>
-                  <p className="font-mono font-semibold">{sub.bank.ifsc}</p>
+                  <p className="font-mono font-semibold">{sub.bank?.ifsc || "—"}</p>
                 </div>
                 <div>
                   <p className="text-[11px] text-slate-400">PF / UAN No.</p>
@@ -413,10 +501,13 @@ export default function OnboardingDetailPage() {
               <span className="text-[11px] text-slate-400">Click to open</span>
             </div>
             {docs.length === 0 ? (<p className="text-sm text-slate-500 py-4 text-center">No documents uploaded.</p>) : (<div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                {docs.map((d) => (<button type="button" key={d.label} onClick={() => openDocument(d.key, d.url, d.label)} className="w-full text-left flex items-center justify-between gap-2.5 p-3 rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900 hover:bg-sky-50/80 hover:border-sky-300 dark:hover:bg-slate-800/80 transition-all group cursor-pointer">
+                {docs.map((d) => {
+                  const lockKey = d.key || d.url || d.label;
+                  const busy = openingDocs.has(lockKey);
+                  return (<button type="button" key={d.label} disabled={busy} onClick={() => openDocument(d.key, d.url, d.label)} className="w-full text-left flex items-center justify-between gap-2.5 p-3 rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900 hover:bg-sky-50/80 hover:border-sky-300 dark:hover:bg-slate-800/80 transition-all group cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed">
                     <div className="flex items-center gap-2.5 min-w-0">
                       <div className="w-8 h-8 rounded-lg bg-white dark:bg-slate-800 border border-slate-200/70 dark:border-slate-700 text-sky-600 flex items-center justify-center shrink-0">
-                        <FileText className="w-4 h-4"/>
+                        {busy ? <Loader2 className="w-4 h-4 animate-spin"/> : <FileText className="w-4 h-4"/>}
                       </div>
                       <div className="min-w-0">
                         <p className="text-xs font-semibold text-slate-800 dark:text-slate-100 group-hover:text-sky-700 dark:group-hover:text-sky-300 truncate">
@@ -426,13 +517,14 @@ export default function OnboardingDetailPage() {
                       </div>
                     </div>
                     <ExternalLink className="w-3.5 h-3.5 text-slate-400 group-hover:text-sky-600 shrink-0"/>
-                  </button>))}
+                  </button>);
+                })}
               </div>)}
           </Card>
         </div>
       </div>
 
-      <Modal open={approveOpen} onClose={() => setApproveOpen(false)} title="Approve & Complete Employment Details" maxWidth="max-w-3xl">
+      <Modal open={approveOpen} onClose={() => !submitting && setApproveOpen(false)} disableClose={submitting} title="Approve & Complete Employment Details" maxWidth="max-w-3xl">
         <form onSubmit={handleApprove} className="space-y-3">
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
             <div>
@@ -528,34 +620,56 @@ export default function OnboardingDetailPage() {
               <Input type="text" inputMode="numeric" placeholder="0" value={tds} onChange={handleRupeeChange(setTds)} className="h-9"/>
             </div>
           </div>
-          <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 px-3.5 py-2.5 flex items-center justify-between text-xs font-semibold tabular-nums">
-            <span>Monthly Gross: ₹{(Number(basicRupees) + Number(hraRupees) + Number(daRupees) + Number(allowancesRupees) + Number(incentiveRupees)).toLocaleString("en-IN")}</span>
-            <span className="text-emerald-600">Est. Net: ₹{Math.max(0, Number(basicRupees) + Number(hraRupees) + Number(daRupees) + Number(allowancesRupees) + Number(incentiveRupees) - (Number(pf) + Number(esi) + Number(pt) + Number(tds))).toLocaleString("en-IN")}</span>
-          </div>
+          {(() => {
+            const monthlyGross = Number(basicRupees) + Number(hraRupees) + Number(daRupees) + Number(allowancesRupees) + Number(incentiveRupees);
+            const totalDeductions = Number(pf) + Number(esi) + Number(pt) + Number(tds);
+            const estNet = Math.max(0, monthlyGross - totalDeductions);
+            return (
+              <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700 px-3.5 py-2.5 space-y-1.5 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2 font-semibold tabular-nums">
+                  <span>Monthly Gross: ₹{monthlyGross.toLocaleString("en-IN")} (Annual CTC: ₹{(monthlyGross * 12).toLocaleString("en-IN")})</span>
+                  <span className="text-emerald-600">Est. Net: ₹{estNet.toLocaleString("en-IN")}/mo</span>
+                </div>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Approving will activate <strong>{sub.personal?.fullName || "this candidate"}</strong> and email portal credentials to <strong>{sub.personal?.email || "their email"}</strong>.
+                </p>
+              </div>
+            );
+          })()}
 
           <div className="flex justify-end gap-2 pt-1">
-            <Button type="button" variant="outline" onClick={() => setApproveOpen(false)}>
+            <Button type="button" variant="outline" disabled={submitting} onClick={() => setApproveOpen(false)}>
               Cancel
             </Button>
-            <Button type="submit" disabled={submitting}>
+            <Button type="submit" loading={submitting}>
               {submitting ? "Activating..." : "Approve & Create Employee"}
             </Button>
           </div>
         </form>
       </Modal>
 
-      <Modal open={Boolean(actionModal)} onClose={() => setActionModal(null)} title="Review Action">
+      <Modal
+        open={Boolean(actionModal)}
+        onClose={() => !submitting && setActionModal(null)}
+        disableClose={submitting}
+        title={actionModal === "REJECT" ? "Reject Candidate Submission" : "Request Correction"}
+      >
         <form onSubmit={handleOtherAction} className="space-y-4">
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            {actionModal === "REJECT"
+                ? `Provide a reason for rejecting ${sub.personal?.fullName || "this submission"}.`
+                : `Specify what details or documents ${sub.personal?.fullName || "the candidate"} needs to correct.`}
+          </p>
           <div>
             <Label required>Remarks</Label>
             <Textarea rows={3} value={remarks} onChange={(e) => setRemarks(e.target.value)} required/>
           </div>
           <div className="flex justify-end gap-2">
-            <Button type="button" variant="outline" onClick={() => setActionModal(null)}>
+            <Button type="button" variant="outline" disabled={submitting} onClick={() => setActionModal(null)}>
               Cancel
             </Button>
-            <Button type="submit" disabled={submitting}>
-              Confirm
+            <Button type="submit" variant={actionModal === "REJECT" ? "danger" : "primary"} loading={submitting}>
+              {submitting ? "Saving..." : actionModal === "REJECT" ? "Confirm Reject" : "Send Correction Request"}
             </Button>
           </div>
         </form>

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useDeferredValue, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
     AlertCircle,
@@ -24,10 +24,22 @@ import {
     Select,
     Textarea,
 } from "../components/ui/primitives";
+import { Pagination } from "../components/ui/pagination";
 import { FileUpload } from "../components/ui/file-upload";
 import { useToast } from "../components/providers";
+import { apiJson, parseJsonSafe } from "../lib/api";
 import { AUTH_ME_QUERY_OPTIONS } from "../lib/auth-query";
+import { EMPTY_ARRAY } from "../lib/utils";
 import { exportToExcel } from "../lib/export-excel";
+
+const PAGE_SIZE = 15;
+
+function formatDateTimeSafe(iso) {
+    if (!iso)
+        return "—";
+    const d = new Date(iso);
+    return Number.isNaN(d.getTime()) ? "—" : d.toLocaleString();
+}
 
 const CATEGORIES = [
     { value: "BUG", label: "Bug / Error" },
@@ -98,10 +110,13 @@ export default function TicketsPage() {
     const isAdmin = meData?.user?.role === "ADMIN";
 
     const [search, setSearch] = useState("");
+    const deferredSearch = useDeferredValue(search);
     const [statusFilter, setStatusFilter] = useState("ALL");
+    const [page, setPage] = useState(1);
     const [createOpen, setCreateOpen] = useState(false);
     const [form, setForm] = useState(EMPTY_FORM);
     const [submitting, setSubmitting] = useState(false);
+    const [screenshotBusy, setScreenshotBusy] = useState(false);
 
     const [selectedTicket, setSelectedTicket] = useState(null);
     const [editStatus, setEditStatus] = useState("OPEN");
@@ -112,17 +127,17 @@ export default function TicketsPage() {
     const [confirmDelete, setConfirmDelete] = useState(null);
     const [deleting, setDeleting] = useState(false);
 
-    const { data, isLoading } = useQuery({
+    const submittingRef = useRef(false);
+    const updatingRef = useRef(false);
+    const deletingRef = useRef(false);
+    const activeIdRef = useRef(null);
+
+    const { data, isLoading, isError, error, refetch } = useQuery({
         queryKey: ["tickets"],
-        queryFn: async () => {
-            const r = await fetch("/api/tickets", { credentials: "include" });
-            if (!r.ok)
-                throw new Error("Failed to load tickets");
-            return r.json();
-        },
+        queryFn: ({ signal }) => apiJson("/api/tickets", { signal }),
     });
 
-    const tickets = data?.tickets || [];
+    const tickets = data?.tickets || EMPTY_ARRAY;
 
     const stats = useMemo(() => ({
         total: tickets.length,
@@ -132,31 +147,45 @@ export default function TicketsPage() {
     }), [tickets]);
 
     const filteredTickets = useMemo(() => {
-        const q = search.trim().toLowerCase();
+        const q = deferredSearch.trim().toLowerCase();
         return tickets.filter((t) => {
             if (statusFilter !== "ALL" && t.status !== statusFilter)
                 return false;
             if (!q)
                 return true;
-            return `${t.ticketNumber} ${t.title} ${t.description} ${t.category} ${t.pagePath || ""} ${t.createdByName || ""} ${t.createdByRole || ""}`
+            return `${t.ticketNumber || ""} ${t.title || ""} ${t.description || ""} ${t.category || ""} ${t.pagePath || ""} ${t.createdByName || ""} ${t.createdByRole || ""}`
                 .toLowerCase()
                 .includes(q);
         });
-    }, [tickets, search, statusFilter]);
+    }, [tickets, deferredSearch, statusFilter]);
+    const totalPages = Math.max(1, Math.ceil(filteredTickets.length / PAGE_SIZE));
+    const safePage = Math.min(page, totalPages);
+    const paginatedTickets = filteredTickets.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
 
     function openDetail(ticket) {
+        activeIdRef.current = ticket?._id || null;
         setSelectedTicket(ticket);
         setEditStatus(ticket.status || "OPEN");
         setEditPriority(ticket.priority || "MEDIUM");
         setEditNote(ticket.resolutionNote || "");
     }
 
+    function closeDetail() {
+        if (updating)
+            return;
+        activeIdRef.current = null;
+        setSelectedTicket(null);
+    }
+
     async function handleCreate(e) {
         e.preventDefault();
+        if (submittingRef.current || submitting || screenshotBusy)
+            return;
         if (!form.title.trim() || !form.description.trim()) {
             toast("Subject and description are required", "error");
             return;
         }
+        submittingRef.current = true;
         setSubmitting(true);
         try {
             const res = await fetch("/api/tickets", {
@@ -173,7 +202,7 @@ export default function TicketsPage() {
                     screenshotName: form.screenshotName || (form.screenshotKey ? form.screenshotKey.split("/").pop() : ""),
                 }),
             });
-            const d = await res.json().catch(() => ({}));
+            const d = await parseJsonSafe(res);
             if (!res.ok) {
                 toast(d.error || "Failed to raise ticket", "error");
                 return;
@@ -184,18 +213,24 @@ export default function TicketsPage() {
             qc.invalidateQueries({ queryKey: ["tickets"] });
             qc.invalidateQueries({ queryKey: ["notifications"] });
         }
+        catch (err) {
+            toast(err instanceof Error ? err.message : "Failed to raise ticket", "error");
+        }
         finally {
+            submittingRef.current = false;
             setSubmitting(false);
         }
     }
 
     async function handleUpdateTicket(e) {
         e.preventDefault();
-        if (!selectedTicket)
+        if (!selectedTicket || updatingRef.current || updating)
             return;
+        const targetId = selectedTicket._id;
+        updatingRef.current = true;
         setUpdating(true);
         try {
-            const res = await fetch(`/api/tickets/${selectedTicket._id}`, {
+            const res = await fetch(`/api/tickets/${targetId}`, {
                 method: "PATCH",
                 credentials: "include",
                 headers: { "Content-Type": "application/json" },
@@ -205,48 +240,76 @@ export default function TicketsPage() {
                     resolutionNote: editNote.trim(),
                 }),
             });
-            const d = await res.json().catch(() => ({}));
+            const d = await parseJsonSafe(res);
             if (!res.ok) {
                 toast(d.error || "Failed to update ticket", "error");
                 return;
             }
             toast("Ticket updated", "success");
-            setSelectedTicket(d.ticket || null);
+            if (d.ticket?._id && d.ticket._id === activeIdRef.current) {
+                setSelectedTicket(d.ticket);
+            }
             qc.invalidateQueries({ queryKey: ["tickets"] });
+            qc.invalidateQueries({ queryKey: ["notifications"] });
+        }
+        catch (err) {
+            toast(err instanceof Error ? err.message : "Failed to update ticket", "error");
         }
         finally {
+            updatingRef.current = false;
             setUpdating(false);
         }
     }
 
     async function handleDelete() {
-        if (!confirmDelete)
+        if (!confirmDelete || deletingRef.current || deleting)
             return;
+        deletingRef.current = true;
         setDeleting(true);
         try {
             const res = await fetch(`/api/tickets/${confirmDelete._id}`, {
                 method: "DELETE",
                 credentials: "include",
             });
+            const d = await parseJsonSafe(res);
             if (!res.ok) {
-                const d = await res.json().catch(() => ({}));
                 toast(d.error || "Failed to delete ticket", "error");
                 return;
             }
             toast("Ticket deleted", "success");
             if (selectedTicket?._id === confirmDelete._id) {
+                activeIdRef.current = null;
                 setSelectedTicket(null);
             }
             setConfirmDelete(null);
             qc.invalidateQueries({ queryKey: ["tickets"] });
+            qc.invalidateQueries({ queryKey: ["notifications"] });
+        }
+        catch (err) {
+            toast(err instanceof Error ? err.message : "Failed to delete ticket", "error");
         }
         finally {
+            deletingRef.current = false;
             setDeleting(false);
         }
     }
 
     if (isLoading) {
         return <BrandedLoader label="Loading support tickets..."/>;
+    }
+
+    if (isError) {
+        return (
+          <Card className="p-10 text-center space-y-3">
+            <AlertCircle className="w-8 h-8 text-rose-500 mx-auto"/>
+            <p className="text-sm font-semibold text-rose-600 dark:text-rose-400">
+              {error?.message || "Failed to load support tickets."}
+            </p>
+            <Button type="button" size="sm" variant="outline" onClick={() => refetch()}>
+              Retry
+            </Button>
+          </Card>
+        );
     }
 
     function handleExportExcel() {
@@ -261,7 +324,7 @@ export default function TicketsPage() {
             { header: "Page", value: (t) => t.pagePath || "" },
             { header: "Description", key: "description" },
             { header: "Resolution Note", value: (t) => t.resolutionNote || "" },
-            { header: "Created At", value: (t) => (t.createdAt ? new Date(t.createdAt).toLocaleString() : "") },
+            { header: "Created At", value: (t) => formatDateTimeSafe(t.createdAt) },
         ], filteredTickets);
     }
 
@@ -339,12 +402,12 @@ export default function TicketsPage() {
             <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"/>
             <Input
               value={search}
-              onChange={(e) => setSearch(e.target.value)}
+              onChange={(e) => { setSearch(e.target.value); setPage(1); }}
               placeholder="Search by ticket ID, subject, page, or user..."
               className="pl-9"
             />
           </div>
-          <Select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="w-44">
+          <Select value={statusFilter} onChange={(e) => { setStatusFilter(e.target.value); setPage(1); }} className="w-44">
             <option value="ALL">All Statuses</option>
             {STATUSES.map((s) => (
               <option key={s.value} value={s.value}>{s.label}</option>
@@ -369,7 +432,7 @@ export default function TicketsPage() {
           </Card>
         ) : (
           <div className="space-y-3">
-            {filteredTickets.map((t) => (
+            {paginatedTickets.map((t) => (
               <Card
                 key={t._id}
                 className="p-4 sm:p-5 hover:shadow-md transition-shadow flex flex-col md:flex-row md:items-center justify-between gap-4"
@@ -385,6 +448,7 @@ export default function TicketsPage() {
                       <img
                         src={fileUrl(t.screenshotKey)}
                         alt={t.title}
+                        loading="lazy"
                         className="w-full h-full object-cover"
                       />
                     </button>
@@ -430,7 +494,7 @@ export default function TicketsPage() {
                         </span>
                       )}
                       {t.pagePath && <span>Page: {t.pagePath}</span>}
-                      <span>{new Date(t.createdAt).toLocaleString()}</span>
+                      <span>{formatDateTimeSafe(t.createdAt)}</span>
                       {t.screenshotKey && (
                         <span className="inline-flex items-center gap-1 text-sky-600 dark:text-sky-400 font-semibold">
                           <ImageIcon className="w-3 h-3"/> Screenshot attached
@@ -448,8 +512,9 @@ export default function TicketsPage() {
                     <button
                       type="button"
                       onClick={() => setConfirmDelete(t)}
+                      disabled={deleting}
                       title="Delete ticket"
-                      className="inline-flex items-center justify-center h-8 w-8 rounded-xl border border-rose-200/80 dark:border-rose-900/60 text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer"
+                      className="inline-flex items-center justify-center h-8 w-8 rounded-xl border border-rose-200/80 dark:border-rose-900/60 text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer disabled:opacity-50"
                     >
                       <Trash2 className="w-3.5 h-3.5"/>
                     </button>
@@ -457,13 +522,19 @@ export default function TicketsPage() {
                 </div>
               </Card>
             ))}
+            {filteredTickets.length > PAGE_SIZE && (
+              <Card className="overflow-hidden">
+                <Pagination page={safePage} totalItems={filteredTickets.length} pageSize={PAGE_SIZE} onPageChange={setPage}/>
+              </Card>
+            )}
           </div>
         )}
 
         {/* Raise Ticket Modal */}
         <Modal
           open={createOpen}
-          onClose={() => !submitting && setCreateOpen(false)}
+          onClose={() => !submitting && !screenshotBusy && setCreateOpen(false)}
+          disableClose={submitting || screenshotBusy}
           title="Raise a Support Ticket"
           maxWidth="max-w-xl"
         >
@@ -529,6 +600,7 @@ export default function TicketsPage() {
                 folder="tickets"
                 accept="image/png,image/jpeg,application/pdf"
                 value={form.screenshotKey}
+                onBusyChange={setScreenshotBusy}
                 onChange={(key) => setForm((p) => ({
                     ...p,
                     screenshotKey: key,
@@ -540,6 +612,7 @@ export default function TicketsPage() {
                   <img
                     src={fileUrl(form.screenshotKey)}
                     alt="Uploaded screenshot preview"
+                    loading="lazy"
                     className="max-h-48 w-auto mx-auto rounded-lg object-contain"
                   />
                   <button
@@ -565,11 +638,11 @@ export default function TicketsPage() {
             </div>
 
             <div className="flex justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
-              <Button type="button" variant="outline" onClick={() => setCreateOpen(false)} disabled={submitting}>
+              <Button type="button" variant="outline" onClick={() => setCreateOpen(false)} disabled={submitting || screenshotBusy}>
                 Cancel
               </Button>
-              <Button type="submit" loading={submitting}>
-                {submitting ? "Submitting..." : "Submit Ticket"}
+              <Button type="submit" loading={submitting} disabled={screenshotBusy}>
+                {screenshotBusy ? "Uploading file..." : submitting ? "Submitting..." : "Submit Ticket"}
               </Button>
             </div>
           </form>
@@ -578,7 +651,8 @@ export default function TicketsPage() {
         {/* View / Manage Ticket Modal */}
         <Modal
           open={Boolean(selectedTicket)}
-          onClose={() => setSelectedTicket(null)}
+          onClose={closeDetail}
+          disableClose={updating}
           title={selectedTicket ? `${selectedTicket.ticketNumber} — ${selectedTicket.title}` : "Ticket Details"}
           maxWidth="max-w-2xl"
         >
@@ -605,7 +679,7 @@ export default function TicketsPage() {
                 Raised by <strong className="text-slate-700 dark:text-slate-200">{selectedTicket.createdByName}</strong>{" "}
                 ({selectedTicket.createdByRole})
                 {selectedTicket.createdByEmail ? ` · ${selectedTicket.createdByEmail}` : ""}
-                {` · ${new Date(selectedTicket.createdAt).toLocaleString()}`}
+                {` · ${formatDateTimeSafe(selectedTicket.createdAt)}`}
               </div>
 
               <div className="rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 p-4">
@@ -638,6 +712,7 @@ export default function TicketsPage() {
                       <img
                         src={fileUrl(selectedTicket.screenshotKey)}
                         alt="Ticket screenshot"
+                        loading="lazy"
                         className="max-h-72 w-auto mx-auto rounded-lg object-contain"
                       />
                     </a>
@@ -698,6 +773,9 @@ export default function TicketsPage() {
                     />
                   </div>
                   <div className="flex justify-end gap-2">
+                    <Button type="button" variant="outline" onClick={closeDetail} disabled={updating}>
+                      Cancel
+                    </Button>
                     <Button type="submit" loading={updating}>
                       {updating ? "Saving..." : "Save Update"}
                     </Button>

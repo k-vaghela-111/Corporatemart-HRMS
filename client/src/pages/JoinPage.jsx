@@ -1,12 +1,51 @@
-import React, { useEffect, useRef, useState } from "react";
-import { CheckCircle2, ChevronLeft, ChevronRight, Lock, Edit3, AlertTriangle, PenTool, } from "lucide-react";
-import { BrandedLoader, Button, Card, Input, Label, Select, Textarea, } from "../components/ui/primitives";
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { AlertCircle, CheckCircle2, ChevronLeft, ChevronRight, Lock, Edit3, AlertTriangle } from "lucide-react";
+import { BrandedLoader, Button, Card, ConfirmModal, Input, Label, Select, Textarea, } from "../components/ui/primitives";
 import { FileUpload } from "../components/ui/file-upload";
 import { useToast } from "../components/providers";
+import { parseJsonSafe } from "../lib/api";
 import { getTodayDate } from "../lib/utils";
-const DRAFT_KEY = "corporatemart_onboarding_draft_v2";
+const DRAFT_KEY_PREFIX = "corporatemart_onboarding_draft_v2_";
+function getDraftKey(inviteToken) {
+    return `${DRAFT_KEY_PREFIX}${inviteToken || "default"}`;
+}
+function isPlainObject(val) {
+    return Boolean(val) && typeof val === "object" && !Array.isArray(val);
+}
+function mergeSubmissionOntoInitial(raw) {
+    if (!isPlainObject(raw))
+        return INITIAL_STATE;
+    return {
+        ...INITIAL_STATE,
+        referenceNo: typeof raw.referenceNo === "string" ? raw.referenceNo : "",
+        honeypot: "",
+        sameAsCurrent: Boolean(raw.sameAsCurrent),
+        profilePhotoKey: typeof raw.profilePhotoKey === "string" ? raw.profilePhotoKey : "",
+        declarationAccepted: Boolean(raw.declarationAccepted),
+        personal: { ...INITIAL_STATE.personal, ...(isPlainObject(raw.personal) ? raw.personal : {}) },
+        family: { ...INITIAL_STATE.family, ...(isPlainObject(raw.family) ? raw.family : {}) },
+        education: { ...INITIAL_STATE.education, ...(isPlainObject(raw.education) ? raw.education : {}) },
+        identity: { ...INITIAL_STATE.identity, ...(isPlainObject(raw.identity) ? raw.identity : {}) },
+        bank: { ...INITIAL_STATE.bank, ...(isPlainObject(raw.bank) ? raw.bank : {}) },
+        previousEmployment: { ...INITIAL_STATE.previousEmployment, ...(isPlainObject(raw.previousEmployment) ? raw.previousEmployment : {}) },
+        health: { ...INITIAL_STATE.health, ...(isPlainObject(raw.health) ? raw.health : {}) },
+    };
+}
+function isAtLeast18YearsOld(dobStr, todayStr) {
+    const dob = new Date(`${dobStr}T00:00:00`);
+    const today = new Date(`${todayStr}T00:00:00`);
+    if (Number.isNaN(dob.getTime()) || Number.isNaN(today.getTime()))
+        return false;
+    let age = today.getFullYear() - dob.getFullYear();
+    const m = today.getMonth() - dob.getMonth();
+    if (m < 0 || (m === 0 && today.getDate() < dob.getDate())) {
+        age -= 1;
+    }
+    return age >= 18;
+}
 const STEPS = ["Personal", "Family", "Education", "Identity", "Bank", "Employment", "Health & Submit"];
 const INITIAL_STATE = {
+    referenceNo: "",
     honeypot: "",
     personal: {
         fullName: "",
@@ -64,7 +103,10 @@ const INITIAL_STATE = {
 export default function JoinPage() {
     const { toast } = useToast();
     const inviteToken = new URLSearchParams(window.location.search).get("token") || "";
+    const draftKey = getDraftKey(inviteToken);
     const [statusLoading, setStatusLoading] = useState(true);
+    const [statusError, setStatusError] = useState("");
+    const [statusAttempt, setStatusAttempt] = useState(0);
     const [enabled, setEnabled] = useState(true);
     const [inviteValid, setInviteValid] = useState(false);
     const [inviteReason, setInviteReason] = useState("");
@@ -72,6 +114,7 @@ export default function JoinPage() {
     const [passcodeRequired, setPasscodeRequired] = useState(false);
     const [passcodeVerified, setPasscodeVerified] = useState(false);
     const [passcode, setPasscode] = useState("");
+    const [verifyingPasscode, setVerifyingPasscode] = useState(false);
     const [companyName, setCompanyName] = useState("Company");
     const [step, setStep] = useState(0);
     const [stepError, setStepError] = useState("");
@@ -82,103 +125,210 @@ export default function JoinPage() {
     const [lookupMode, setLookupMode] = useState(false);
     const [lookupRef, setLookupRef] = useState("");
     const [lookupPhone, setLookupPhone] = useState("");
-    const canvasRef = useRef(null);
-    const drawingRef = useRef(false);
+    const [lookingUp, setLookingUp] = useState(false);
+    const [pendingLookupData, setPendingLookupData] = useState(null);
+    const [busyUploads, setBusyUploads] = useState({});
+    const anyUploadBusy = Object.values(busyUploads).some(Boolean);
+    const verifyRef = useRef(false);
+    const lookupRefLock = useRef(false);
+    const submittingRef = useRef(false);
+
+    const makeBusyHandler = useCallback((field) => (busy) => {
+        setBusyUploads((prev) => {
+            if (Boolean(prev[field]) === busy)
+                return prev;
+            return { ...prev, [field]: busy };
+        });
+    }, []);
+
     useEffect(() => {
-        const saved = localStorage.getItem(DRAFT_KEY);
-        if (saved) {
-            try {
-                setForm((prev) => ({ ...prev, ...JSON.parse(saved) }));
-            }
-            catch {
-                // Ignore
+        let active = true;
+        try {
+            const saved = localStorage.getItem(draftKey);
+            if (saved) {
+                const candidate = JSON.parse(saved);
+                if (isPlainObject(candidate)) {
+                    setForm(mergeSubmissionOntoInitial(candidate));
+                }
             }
         }
+        catch {
+            // Ignore storage errors
+        }
+        setStatusLoading(true);
+        setStatusError("");
         fetch(`/api/onboarding/status?token=${encodeURIComponent(inviteToken)}`)
-            .then((r) => r.json())
+            .then(async (r) => {
+                const d = await parseJsonSafe(r);
+                if (!r.ok) {
+                    throw new Error(d.error || `Failed to load onboarding status (HTTP ${r.status})`);
+                }
+                return d;
+            })
             .then((d) => {
-            setEnabled(d.enabled ?? true);
-            setInviteValid(Boolean(d.inviteValid));
-            setInviteReason(d.inviteReason || "This onboarding form can only be opened using the personal link sent to your email by HR.");
-            setPasscodeRequired(Boolean(d.passcodeRequired));
-            setPasscodeVerified(!d.passcodeRequired);
-            setCompanyName(d.companyName || "Company");
-            if (d.invitedCandidate) {
-                const ic = d.invitedCandidate;
-                if (ic.email)
-                    setInvitedEmail(ic.email);
-                setForm((prev) => ({
-                    ...prev,
-                    personal: {
-                        ...prev.personal,
-                        fullName: prev.personal.fullName || ic.name || "",
-                        email: ic.email || prev.personal.email || "",
-                        phone: prev.personal.phone || String(ic.phone || "").replace(/\D/g, "").slice(-10),
-                    },
-                }));
-            }
-        })
-            .finally(() => setStatusLoading(false));
-    }, [inviteToken]);
+                if (!active)
+                    return;
+                setEnabled(d.enabled ?? true);
+                setInviteValid(Boolean(d.inviteValid));
+                setInviteReason(d.inviteReason || "This onboarding form can only be opened using the personal link sent to your email by HR.");
+                setPasscodeRequired(Boolean(d.passcodeRequired));
+                setPasscodeVerified(!d.passcodeRequired);
+                setCompanyName(d.companyName || "Company");
+                if (d.invitedCandidate) {
+                    const ic = d.invitedCandidate;
+                    const icEmail = String(ic.email || "").trim();
+                    if (icEmail)
+                        setInvitedEmail(icEmail);
+                    setForm((prev) => {
+                        const draftEmail = String(prev.personal?.email || "").trim().toLowerCase();
+                        const mismatch = Boolean(icEmail && draftEmail && draftEmail !== icEmail.toLowerCase());
+                        if (mismatch) {
+                            try {
+                                localStorage.removeItem(draftKey);
+                            }
+                            catch {
+                                // Ignore storage errors
+                            }
+                            return {
+                                ...INITIAL_STATE,
+                                personal: {
+                                    ...INITIAL_STATE.personal,
+                                    fullName: ic.name || "",
+                                    email: icEmail,
+                                    phone: String(ic.phone || "").replace(/\D/g, "").slice(-10),
+                                },
+                            };
+                        }
+                        return {
+                            ...prev,
+                            personal: {
+                                ...prev.personal,
+                                fullName: prev.personal.fullName || ic.name || "",
+                                email: icEmail || prev.personal.email || "",
+                                phone: prev.personal.phone || String(ic.phone || "").replace(/\D/g, "").slice(-10),
+                            },
+                        };
+                    });
+                }
+            })
+            .catch((err) => {
+                if (active) {
+                    setStatusError(err instanceof Error ? err.message : "Unable to load onboarding form status.");
+                }
+            })
+            .finally(() => {
+                if (active)
+                    setStatusLoading(false);
+            });
+        return () => { active = false; };
+    }, [inviteToken, draftKey, statusAttempt]);
     useEffect(() => {
-        if (!submittedRef) {
-            const safeDraft = {
-                ...form,
-                referenceNo: "",
-                identity: {
-                    ...form.identity,
-                    aadhaarNumber: "",
-                    panNumber: "",
-                },
-                bank: {
-                    ...form.bank,
-                    accountNumber: "",
-                    confirmAccountNumber: "",
-                },
-            };
-            localStorage.setItem(DRAFT_KEY, JSON.stringify(safeDraft));
-        }
         if (stepError) {
             setStepError("");
         }
-    }, [form, submittedRef]);
+        if (submittedRef)
+            return;
+        const timer = setTimeout(() => {
+            try {
+                const safeDraft = {
+                    ...form,
+                    referenceNo: form.referenceNo || "",
+                    identity: {
+                        ...form.identity,
+                        aadhaarNumber: "",
+                        panNumber: "",
+                    },
+                    bank: {
+                        ...form.bank,
+                        accountNumber: "",
+                        confirmAccountNumber: "",
+                    },
+                };
+                localStorage.setItem(draftKey, JSON.stringify(safeDraft));
+            }
+            catch {
+                // Ignore storage quota/access errors
+            }
+        }, 400);
+        return () => clearTimeout(timer);
+    }, [form, submittedRef, draftKey]);
     async function verifyPasscode(e) {
         e.preventDefault();
-        const res = await fetch("/api/onboarding/verify-passcode", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ passcode }),
-        });
-        const data = await res.json();
-        if (!res.ok) {
-            toast(data.error || "Invalid passcode", "error");
+        if (verifyRef.current || verifyingPasscode)
             return;
+        verifyRef.current = true;
+        setVerifyingPasscode(true);
+        try {
+            const res = await fetch("/api/onboarding/verify-passcode", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ passcode }),
+            });
+            const data = await parseJsonSafe(res);
+            if (!res.ok) {
+                toast(data.error || "Invalid passcode", "error");
+                return;
+            }
+            setPasscodeVerified(true);
         }
-        setPasscodeVerified(true);
+        catch (err) {
+            toast(err instanceof Error ? err.message : "Failed to verify passcode", "error");
+        }
+        finally {
+            verifyRef.current = false;
+            setVerifyingPasscode(false);
+        }
+    }
+    function applyLookupSubmission(submission) {
+        const merged = mergeSubmissionOntoInitial(submission);
+        setForm({
+            ...merged,
+            sameAsCurrent: Boolean(merged.personal.currentAddress && merged.personal.currentAddress === merged.personal.permanentAddress),
+            declarationAccepted: false,
+        });
+        setCorrectionRemarks(submission.remarks || "");
+        setLookupMode(false);
+        setPendingLookupData(null);
+        setStep(0);
+        toast("Submission loaded for correction", "info");
+    }
+    function hasInProgressData() {
+        return Boolean(form.personal.fullName || form.personal.phone || form.personal.currentAddress || form.identity.aadhaarFrontKey || form.bank.accountNumber);
     }
     async function handleLookup(e) {
         e.preventDefault();
-        const res = await fetch("/api/onboarding/lookup", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ referenceNo: lookupRef, phone: lookupPhone }),
-        });
-        const data = await res.json();
-        if (!res.ok) {
-            toast(data.error || "Submission not found", "error");
+        if (lookupRefLock.current || lookingUp)
             return;
+        lookupRefLock.current = true;
+        setLookingUp(true);
+        try {
+            const res = await fetch("/api/onboarding/lookup", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ referenceNo: lookupRef.trim(), phone: lookupPhone.trim() }),
+            });
+            const data = await parseJsonSafe(res);
+            if (!res.ok) {
+                toast(data.error || "Submission not found", "error");
+                return;
+            }
+            if (!data.submission) {
+                toast("Submission data unavailable", "error");
+                return;
+            }
+            if (hasInProgressData()) {
+                setPendingLookupData(data.submission);
+                return;
+            }
+            applyLookupSubmission(data.submission);
         }
-        setForm((prev) => ({
-            ...prev,
-            ...data.submission,
-            sameAsCurrent: data.submission.personal.currentAddress ===
-                data.submission.personal.permanentAddress,
-            declarationAccepted: false,
-        }));
-        setCorrectionRemarks(data.submission.remarks || "");
-        setLookupMode(false);
-        setStep(0);
-        toast("Submission loaded for correction", "info");
+        catch (err) {
+            toast(err instanceof Error ? err.message : "Failed to lookup submission", "error");
+        }
+        finally {
+            lookupRefLock.current = false;
+            setLookingUp(false);
+        }
     }
     function validateStep(currentStep) {
         if (currentStep === 0) {
@@ -188,17 +338,19 @@ export default function JoinPage() {
                 return "Please upload your passport size photo (JPG or PNG).";
             if (!p.fullName.trim() || p.fullName.trim().length < 2)
                 return "Please enter your full name (minimum 2 characters).";
-            if (!p.dob || !/^(19|20)\d{2}-\d{2}-\d{2}$/.test(p.dob) || p.dob > today)
-                return "Please enter a valid Date of Birth (4-digit year, not in future).";
+            if (!p.dob || !/^(19|20)\d{2}-\d{2}-\d{2}$/.test(p.dob) || p.dob >= today)
+                return "Please enter a valid Date of Birth (4-digit year, not today or in future).";
+            if (!isAtLeast18YearsOld(p.dob, today))
+                return "Candidate must be at least 18 years old.";
             if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(p.email.trim()))
                 return "Please enter a valid personal email address.";
-            if (!/^[6-9]\d{9}$/.test(p.phone))
+            if (!/^[6-9]\d{9}$/.test(p.phone) || /^0+$/.test(p.phone))
                 return "Enter a valid 10-digit Indian mobile number (starts with 6–9).";
             if (!p.emergencyContactName.trim() || p.emergencyContactName.trim().length < 2)
                 return "Emergency contact name is required.";
             if (!p.emergencyContactRelation.trim() || p.emergencyContactRelation.trim().length < 2)
                 return "Emergency contact relationship is required.";
-            if (!/^\d{10}$/.test(p.emergencyContactPhone))
+            if (!/^\d{10}$/.test(p.emergencyContactPhone) || /^0+$/.test(p.emergencyContactPhone))
                 return "Enter a valid 10-digit emergency contact phone number.";
             if (!p.currentAddress.trim() || p.currentAddress.trim().length < 5)
                 return "Current address is required (minimum 5 characters).";
@@ -208,7 +360,7 @@ export default function JoinPage() {
         if (currentStep === 1) {
             if (!form.family.fatherName.trim() || form.family.fatherName.trim().length < 2)
                 return "Father's full name is required.";
-            if (!/^\d{10}$/.test(form.family.fatherPhone || ""))
+            if (!/^\d{10}$/.test(form.family.fatherPhone || "") || /^0+$/.test(form.family.fatherPhone || ""))
                 return "Enter a valid 10-digit phone number for father.";
             if (!form.family.motherName.trim() || form.family.motherName.trim().length < 2)
                 return "Mother's full name is required.";
@@ -218,8 +370,12 @@ export default function JoinPage() {
                 return "Highest qualification is required.";
             if (!form.education.institution.trim() || form.education.institution.trim().length < 2)
                 return "College / University / Board name is required.";
-            if (form.education.passingYear && !/^(19[5-9]\d|20[0-3]\d)$/.test(form.education.passingYear))
-                return "Passing year must be a valid 4-digit year (e.g. 2023).";
+            if (form.education.passingYear) {
+                const yr = Number(form.education.passingYear);
+                const maxYr = new Date().getFullYear() + 1;
+                if (!/^\d{4}$/.test(form.education.passingYear) || yr < 1950 || yr > maxYr)
+                    return `Passing year must be between 1950 and ${maxYr}.`;
+            }
         }
         if (currentStep === 3) {
             if (!/^\d{12}$/.test(form.identity.aadhaarNumber))
@@ -245,6 +401,9 @@ export default function JoinPage() {
                 return "Bank branch name is required.";
             if (!form.bank.chequeKey)
                 return "Please upload bank account proof PDF (passbook or statement).";
+            const uanClean = (form.previousEmployment.uan || "").trim();
+            if (uanClean && !/^\d{12}$/.test(uanClean))
+                return "UAN number must be exactly 12 digits (or left blank).";
         }
         if (currentStep === 6) {
             if (form.health.status === "HAS_CONCERN" && (!form.health.description || form.health.description.trim().length < 3))
@@ -255,6 +414,10 @@ export default function JoinPage() {
         return null;
     }
     function goToStep(targetIdx) {
+        if (anyUploadBusy) {
+            toast("Please wait for the active file upload to finish", "info");
+            return;
+        }
         if (targetIdx <= step) {
             setStepError("");
             setStep(targetIdx);
@@ -273,6 +436,10 @@ export default function JoinPage() {
         setStep(targetIdx);
     }
     function handleNext() {
+        if (anyUploadBusy) {
+            toast("Please wait for the active file upload to finish", "info");
+            return;
+        }
         const err = validateStep(step);
         if (err) {
             setStepError(err);
@@ -284,6 +451,16 @@ export default function JoinPage() {
     }
     async function handleSubmit(e) {
         e.preventDefault();
+        if (step < STEPS.length - 1) {
+            handleNext();
+            return;
+        }
+        if (anyUploadBusy) {
+            toast("Please wait for file uploads to finish before submitting", "error");
+            return;
+        }
+        if (submittingRef.current || submitting)
+            return;
         for (let s = 0; s < STEPS.length; s++) {
             const err = validateStep(s);
             if (err) {
@@ -293,6 +470,7 @@ export default function JoinPage() {
                 return;
             }
         }
+        submittingRef.current = true;
         setStepError("");
         setSubmitting(true);
         const urlBranch = new URLSearchParams(window.location.search).get("branch") || undefined;
@@ -321,56 +499,42 @@ export default function JoinPage() {
                     declarationAccepted: true,
                 }),
             });
-            const data = await res.json();
+            const data = await parseJsonSafe(res);
             if (!res.ok) {
                 toast(data.error || "Submission failed", "error");
                 return;
             }
-            localStorage.removeItem(DRAFT_KEY);
+            try {
+                localStorage.removeItem(draftKey);
+            }
+            catch {
+                // Ignore storage errors
+            }
             setSubmittedRef(data.referenceNo);
             toast("Onboarding form submitted successfully!", "success");
         }
+        catch (err) {
+            toast(err instanceof Error ? err.message : "Submission failed", "error");
+        }
         finally {
+            submittingRef.current = false;
             setSubmitting(false);
         }
     }
-    function startDraw(e) {
-        const canvas = canvasRef.current;
-        if (!canvas)
-            return;
-        const ctx = canvas.getContext("2d");
-        if (!ctx)
-            return;
-        drawingRef.current = true;
-        const rect = canvas.getBoundingClientRect();
-        ctx.beginPath();
-        ctx.moveTo(e.clientX - rect.left, e.clientY - rect.top);
-    }
-    function moveDraw(e) {
-        if (!drawingRef.current || !canvasRef.current)
-            return;
-        const canvas = canvasRef.current;
-        const ctx = canvas.getContext("2d");
-        if (!ctx)
-            return;
-        const rect = canvas.getBoundingClientRect();
-        ctx.lineWidth = 2;
-        ctx.strokeStyle = "#1e293b";
-        ctx.lineTo(e.clientX - rect.left, e.clientY - rect.top);
-        ctx.stroke();
-    }
-    function endDraw() {
-        if (!drawingRef.current || !canvasRef.current)
-            return;
-        drawingRef.current = false;
-        setForm((p) => ({
-            ...p,
-            signatureType: "DRAWN",
-            signatureValue: canvasRef.current.toDataURL("image/png"),
-        }));
-    }
     if (statusLoading) {
         return <BrandedLoader fullScreen label="Loading onboarding form..."/>;
+    }
+    if (statusError) {
+        return (<div className="min-h-screen flex items-center justify-center p-4 bg-slate-50 dark:bg-slate-950">
+        <Card className="max-w-md w-full p-8 text-center space-y-4">
+          <AlertCircle className="w-10 h-10 text-rose-500 mx-auto"/>
+          <h1 className="text-xl font-bold">Unable to Load Onboarding Form</h1>
+          <p className="text-sm text-slate-500 dark:text-slate-400">{statusError}</p>
+          <Button type="button" onClick={() => setStatusAttempt((n) => n + 1)}>
+            Retry
+          </Button>
+        </Card>
+      </div>);
     }
     if (!enabled) {
         return (<div className="min-h-screen flex items-center justify-center p-4 bg-slate-50 dark:bg-slate-950">
@@ -413,8 +577,8 @@ export default function JoinPage() {
           </div>
           <form onSubmit={verifyPasscode} className="space-y-3">
             <Input type="password" value={passcode} onChange={(e) => setPasscode(e.target.value)} placeholder="Enter company joining passcode" required/>
-            <Button type="submit" className="w-full">
-              Unlock Onboarding Form
+            <Button type="submit" className="w-full" loading={verifyingPasscode}>
+              {verifyingPasscode ? "Unlocking..." : "Unlock Onboarding Form"}
             </Button>
           </form>
         </Card>
@@ -483,7 +647,9 @@ export default function JoinPage() {
                 <Label required>Personal Phone Number</Label>
                 <Input value={lookupPhone} onChange={(e) => setLookupPhone(e.target.value)} required/>
               </div>
-              <Button type="submit">Load My Submission</Button>
+              <Button type="submit" loading={lookingUp}>
+                {lookingUp ? "Loading..." : "Load My Submission"}
+              </Button>
             </form>
           </Card>) : (<>
             <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2">
@@ -498,7 +664,16 @@ export default function JoinPage() {
             </div>
 
             <Card className="p-6">
-              <form onSubmit={handleSubmit} className="space-y-5">
+              <form
+                onSubmit={handleSubmit}
+                onKeyDown={(e) => {
+                    if (e.key === "Enter" && step < STEPS.length - 1 && e.target.tagName !== "TEXTAREA") {
+                        e.preventDefault();
+                        handleNext();
+                    }
+                }}
+                className="space-y-5"
+              >
                 {stepError && (<div className="rounded-xl border border-rose-200 bg-rose-50 dark:border-rose-900/60 dark:bg-rose-950/40 px-4 py-3 text-sm font-medium text-rose-700 dark:text-rose-300 flex items-center gap-2.5">
                     <AlertTriangle className="w-4 h-4 shrink-0"/>
                     <span>{stepError}</span>
@@ -507,7 +682,7 @@ export default function JoinPage() {
 
                 {step === 0 && (<div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div className="sm:col-span-2">
-                      <FileUpload label="Passport Size Photo" required accept="image/jpeg,image/png" value={form.profilePhotoKey} onChange={(k) => setForm((p) => ({ ...p, profilePhotoKey: k }))}/>
+                      <FileUpload label="Passport Size Photo" required accept="image/jpeg,image/png" value={form.profilePhotoKey} onBusyChange={makeBusyHandler("profilePhoto")} onChange={(k) => setForm((p) => ({ ...p, profilePhotoKey: k }))}/>
                     </div>
                     <div className="sm:col-span-2">
                       <Label required>Full Name</Label>
@@ -706,7 +881,7 @@ export default function JoinPage() {
                 }))}/>
                       </div>
                     </div>
-                    <FileUpload label="Qualification / Degree Certificate (Optional)" value={form.education.certificateKey} onChange={(k) => setForm((p) => ({
+                    <FileUpload label="Qualification / Degree Certificate (Optional)" value={form.education.certificateKey} onBusyChange={makeBusyHandler("certificate")} onChange={(k) => setForm((p) => ({
                     ...p,
                     education: { ...p.education, certificateKey: k },
                 }))}/>
@@ -735,11 +910,11 @@ export default function JoinPage() {
                 }))}/>
                       </div>
                     </div>
-                    <FileUpload label="Aadhaar Document" required value={form.identity.aadhaarFrontKey} onChange={(k) => setForm((p) => ({
+                    <FileUpload label="Aadhaar Document" required value={form.identity.aadhaarFrontKey} onBusyChange={makeBusyHandler("aadhaar")} onChange={(k) => setForm((p) => ({
                     ...p,
                     identity: { ...p.identity, aadhaarFrontKey: k },
                 }))}/>
-                    <FileUpload label="PAN Document (Optional)" value={form.identity.panDocKey} onChange={(k) => setForm((p) => ({
+                    <FileUpload label="PAN Document (Optional)" value={form.identity.panDocKey} onBusyChange={makeBusyHandler("panDoc")} onChange={(k) => setForm((p) => ({
                     ...p,
                     identity: { ...p.identity, panDocKey: k },
                 }))}/>
@@ -796,7 +971,7 @@ export default function JoinPage() {
                 }))}/>
                       </div>
                     </div>
-                    <FileUpload label="Bank Account Proof PDF (Passbook / Statement)" accept="application/pdf" required value={form.bank.chequeKey} onChange={(k) => setForm((p) => ({ ...p, bank: { ...p.bank, chequeKey: k } }))}/>
+                    <FileUpload label="Bank Account Proof PDF (Passbook / Statement)" accept="application/pdf" required value={form.bank.chequeKey} onBusyChange={makeBusyHandler("cheque")} onChange={(k) => setForm((p) => ({ ...p, bank: { ...p.bank, chequeKey: k } }))}/>
                     <div className="pt-4 mt-4 border-t border-slate-200 dark:border-slate-800 space-y-3">
                       <h3 className="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
                         PF Details
@@ -854,14 +1029,14 @@ export default function JoinPage() {
                 }))}/>
                       </div>
                     </div>
-                    <FileUpload label="Last Salary Slip" value={form.previousEmployment.lastSlipKey} onChange={(k) => setForm((p) => ({
+                    <FileUpload label="Last Salary Slip" value={form.previousEmployment.lastSlipKey} onBusyChange={makeBusyHandler("lastSlip")} onChange={(k) => setForm((p) => ({
                     ...p,
                     previousEmployment: {
                         ...p.previousEmployment,
                         lastSlipKey: k,
                     },
                 }))}/>
-                    <FileUpload label="Joining Letter of Last Company" value={form.previousEmployment.joiningLetterKey} onChange={(k) => setForm((p) => ({
+                    <FileUpload label="Joining Letter of Last Company" value={form.previousEmployment.joiningLetterKey} onBusyChange={makeBusyHandler("joiningLetter")} onChange={(k) => setForm((p) => ({
                     ...p,
                     previousEmployment: {
                         ...p.previousEmployment,
@@ -911,15 +1086,24 @@ export default function JoinPage() {
                 }} disabled={step === 0}>
                     <ChevronLeft className="w-4 h-4"/> Previous
                   </Button>
-                  {step < STEPS.length - 1 ? (<Button type="button" onClick={handleNext}>
-                      Next <ChevronRight className="w-4 h-4"/>
-                    </Button>) : (<Button type="submit" disabled={submitting}>
-                      {submitting ? "Submitting..." : "Submit Onboarding Form"}
+                  {step < STEPS.length - 1 ? (<Button type="button" onClick={handleNext} disabled={anyUploadBusy}>
+                      {anyUploadBusy ? "Uploading..." : <>Next <ChevronRight className="w-4 h-4"/></>}
+                    </Button>) : (<Button type="submit" loading={submitting} disabled={anyUploadBusy}>
+                      {anyUploadBusy ? "Uploading..." : submitting ? "Submitting..." : "Submit Onboarding Form"}
                     </Button>)}
                 </div>
               </form>
             </Card>
           </>)}
       </div>
+      <ConfirmModal
+        open={Boolean(pendingLookupData)}
+        onClose={() => setPendingLookupData(null)}
+        onConfirm={() => pendingLookupData && applyLookupSubmission(pendingLookupData)}
+        title="Overwrite Current Draft?"
+        message="Loading your existing submission for correction will replace the unsaved form details currently entered in your browser. Continue?"
+        confirmLabel="Load & Overwrite"
+        variant="danger"
+      />
     </div>);
 }

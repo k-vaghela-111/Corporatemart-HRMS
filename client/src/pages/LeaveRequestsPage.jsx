@@ -1,10 +1,14 @@
-import React, { useMemo, useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import React, { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { FileSpreadsheet, RotateCcw, Search } from "lucide-react";
 import { BrandedLoader, Button, Card, ConfirmModal, Input, Label, Modal, Select, StatusBadge } from "../components/ui/primitives";
+import { Pagination } from "../components/ui/pagination";
 import { useToast } from "../components/providers";
-import { getCurrentMonth, getTodayDate } from "../lib/utils";
+import { apiJson, parseJsonSafe } from "../lib/api";
+import { EMPTY_ARRAY, getCurrentMonth, getTodayDate } from "../lib/utils";
 import { exportToExcel } from "../lib/export-excel";
+
+const PAGE_SIZE = 10;
 
 export default function LeaveRequestsPage() {
     const qc = useQueryClient();
@@ -14,8 +18,10 @@ export default function LeaveRequestsPage() {
     const [date, setDate] = useState(getTodayDate());
     const [month, setMonth] = useState(getCurrentMonth());
     const [search, setSearch] = useState("");
+    const deferredSearch = useDeferredValue(search);
     const [typeFilter, setTypeFilter] = useState("ALL");
     const [statusFilter, setStatusFilter] = useState("ALL");
+    const [page, setPage] = useState(1);
 
     const [approveModalLeave, setApproveModalLeave] = useState(null);
     const [approveMarkAs, setApproveMarkAs] = useState("PAID_LEAVE");
@@ -23,13 +29,19 @@ export default function LeaveRequestsPage() {
     const [approvingLeave, setApprovingLeave] = useState(false);
     const [rejectingLeave, setRejectingLeave] = useState(false);
     const [rejectTarget, setRejectTarget] = useState(null);
+    const reviewLockRef = useRef(false);
 
-    const { data: leavesData, isLoading } = useQuery({
+    useEffect(() => {
+        setPage(1);
+    }, [viewMode, date, month, deferredSearch, typeFilter, statusFilter]);
+
+    const { data: leavesData, isLoading, isError, error, refetch } = useQuery({
         queryKey: ["leaves"],
-        queryFn: () => fetch("/api/leaves", { credentials: "include" }).then((r) => r.json()),
+        queryFn: ({ signal }) => apiJson("/api/leaves", { signal }),
+        placeholderData: keepPreviousData,
     });
 
-    const allLeaves = leavesData?.leaves || [];
+    const allLeaves = leavesData?.leaves || EMPTY_ARRAY;
 
     const filteredLeaves = useMemo(() => {
         const monthStart = `${month}-01`;
@@ -47,33 +59,50 @@ export default function LeaveRequestsPage() {
                 return false;
             if (typeFilter !== "ALL" && l.leaveType !== typeFilter)
                 return false;
-            if (search.trim()) {
-                const q = search.trim().toLowerCase();
+            if (deferredSearch.trim()) {
+                const q = deferredSearch.trim().toLowerCase();
                 if (!`${l.employeeId?.employeeCode || ""} ${l.employeeId?.personal?.fullName || ""} ${l.reason || ""}`.toLowerCase().includes(q))
                     return false;
             }
             return true;
         });
-    }, [allLeaves, viewMode, date, month, statusFilter, typeFilter, search]);
+    }, [allLeaves, viewMode, date, month, statusFilter, typeFilter, deferredSearch]);
+
+    const totalPages = Math.max(1, Math.ceil(filteredLeaves.length / PAGE_SIZE));
+    const safePage = Math.min(page, totalPages);
+    const paginatedLeaves = filteredLeaves.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
 
     async function reviewLeave(id, status, markAs, remarks) {
-        const res = await fetch(`/api/leaves/${id}`, {
-            method: "PATCH",
-            credentials: "include",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ status, ...(markAs ? { markAs } : {}), ...(remarks ? { remarks } : {}) }),
-        });
-        const d = await res.json().catch(() => ({}));
-        if (!res.ok) {
-            toast(d.error || "Failed to update leave request", "error");
+        if (reviewLockRef.current)
+            return false;
+        reviewLockRef.current = true;
+        try {
+            const res = await fetch(`/api/leaves/${id}`, {
+                method: "PATCH",
+                credentials: "include",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ status, ...(markAs ? { markAs } : {}), ...(remarks ? { remarks } : {}) }),
+            });
+            const d = await parseJsonSafe(res);
+            if (!res.ok) {
+                toast(d.error || "Failed to update leave request", "error");
+                return false;
+            }
+            toast(status === "REJECTED"
+                ? "Leave request rejected"
+                : `Leave confirmed & marked as ${markAs === "PAID_LEAVE" ? "Paid Leave" : "Leave (Unpaid)"}`, status === "REJECTED" ? "info" : "success");
+            qc.invalidateQueries({ queryKey: ["leaves"] });
+            qc.invalidateQueries({ queryKey: ["attendance"] });
+            qc.invalidateQueries({ queryKey: ["employee-dashboard"] });
+            return true;
+        }
+        catch {
+            toast("Network error while updating leave request", "error");
             return false;
         }
-        toast(status === "REJECTED"
-            ? "Leave request rejected"
-            : `Leave confirmed & marked as ${markAs === "PAID_LEAVE" ? "Paid Leave" : "Leave (Unpaid)"}`, status === "REJECTED" ? "info" : "success");
-        qc.invalidateQueries({ queryKey: ["leaves"] });
-        qc.invalidateQueries({ queryKey: ["attendance"] });
-        return true;
+        finally {
+            reviewLockRef.current = false;
+        }
     }
 
     function exportLeavesExcel() {
@@ -128,9 +157,9 @@ export default function LeaveRequestsPage() {
                 {viewMode === "daily" ? "Date" : "Month"}
               </Label>
               {viewMode === "daily" ? (
-                <Input type="date" value={date} onChange={(e) => setDate(e.target.value)} className="w-44 shrink-0"/>
+                <Input type="date" value={date} onChange={(e) => { if (e.target.value) setDate(e.target.value); }} className="w-44 shrink-0"/>
               ) : (
-                <Input type="month" value={month} onChange={(e) => setMonth(e.target.value)} className="w-48 shrink-0"/>
+                <Input type="month" value={month} onChange={(e) => { if (e.target.value) setMonth(e.target.value); }} className="w-48 shrink-0"/>
               )}
             </div>
             <div className="relative flex-1 min-w-0">
@@ -160,6 +189,13 @@ export default function LeaveRequestsPage() {
           </div>
         </Card>
 
+        {isError && (
+          <div className="rounded-xl border border-rose-200 bg-rose-50 dark:border-rose-800 dark:bg-rose-950/40 px-4 py-3 text-xs flex items-center justify-between gap-2 text-rose-800 dark:text-rose-200">
+            <span>{error?.message || "Failed to load leave requests."}</span>
+            <Button type="button" size="sm" variant="outline" onClick={() => refetch()}>Retry</Button>
+          </div>
+        )}
+
         <Card className="overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full text-sm text-left">
@@ -176,9 +212,16 @@ export default function LeaveRequestsPage() {
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                 {isLoading ? (
                   <tr><td colSpan={6}><BrandedLoader label="Loading leave requests..."/></td></tr>
-                ) : filteredLeaves.length === 0 ? (
+                ) : isError && !leavesData ? (
+                  <tr>
+                    <td colSpan={6} className="px-4 py-10 text-center text-slate-500 space-y-2">
+                      <p>{error?.message || "Unable to fetch leave requests."}</p>
+                      <Button type="button" size="sm" variant="outline" onClick={() => refetch()}>Retry</Button>
+                    </td>
+                  </tr>
+                ) : paginatedLeaves.length === 0 ? (
                   <tr><td colSpan={6} className="px-4 py-10 text-center text-slate-500">No leave requests found for this {viewMode === "daily" ? "date" : "month"}.</td></tr>
-                ) : filteredLeaves.map((l) => {
+                ) : paginatedLeaves.map((l) => {
                   const markLabel = l.approvedMarkAs === "UNPAID_LEAVE" ? "Leave (Unpaid)" : l.approvedMarkAs === "PAID_LEAVE" ? "Paid Leave" : "-";
                   return (
                     <tr key={l._id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/35 transition-colors">
@@ -235,9 +278,10 @@ export default function LeaveRequestsPage() {
               </tbody>
             </table>
           </div>
+          <Pagination page={safePage} totalItems={filteredLeaves.length} pageSize={PAGE_SIZE} onPageChange={setPage}/>
         </Card>
 
-        <Modal open={Boolean(approveModalLeave)} onClose={() => setApproveModalLeave(null)} title="Confirm Leave Request">
+        <Modal open={Boolean(approveModalLeave)} onClose={() => { if (!approvingLeave) setApproveModalLeave(null); }} disableClose={approvingLeave} title="Confirm Leave Request">
           {approveModalLeave && (
             <div className="space-y-4">
               <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 p-3.5 text-xs space-y-1">
@@ -285,7 +329,7 @@ export default function LeaveRequestsPage() {
 
         <ConfirmModal
           open={Boolean(rejectTarget)}
-          onClose={() => setRejectTarget(null)}
+          onClose={() => { if (!rejectingLeave) setRejectTarget(null); }}
           title="Reject Leave Request?"
           message={`Reject ${rejectTarget?.leaveType} leave (${rejectTarget?.days} day(s)) for ${rejectTarget?.employeeId?.personal?.fullName || "employee"}?`}
           confirmLabel="Reject Leave"
@@ -296,8 +340,9 @@ export default function LeaveRequestsPage() {
                   return;
               setRejectingLeave(true);
               try {
-                  await reviewLeave(rejectTarget._id, "REJECTED");
-                  setRejectTarget(null);
+                  const ok = await reviewLeave(rejectTarget._id, "REJECTED");
+                  if (ok)
+                      setRejectTarget(null);
               }
               finally {
                   setRejectingLeave(false);

@@ -6,18 +6,35 @@ import { Pagination } from "../components/ui/pagination";
 import { MonthlyAttendanceGrid } from "../components/monthly-attendance-grid";
 import { WfhFacePunchModal, WfhPunchDetailsModal } from "../components/wfh-face-punch";
 import { useToast } from "../components/providers";
-import { DEPARTMENTS, getCurrentMonth, getTodayDate } from "../lib/utils";
+import { apiJson } from "../lib/api";
+import { useDebounce } from "../lib/use-debounce";
+import { DEPARTMENTS, EMPTY_ARRAY, getCurrentMonth, getTodayDate } from "../lib/utils";
 import { exportToExcel } from "../lib/export-excel";
 import { AUTH_ME_QUERY_OPTIONS } from "../lib/auth-query";
 
+const IST_CLOCK_FORMATTER = new Intl.DateTimeFormat("en-IN", {
+    timeZone: "Asia/Kolkata",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: true,
+});
+
 function getISTClockLabel() {
-    return new Intl.DateTimeFormat("en-IN", {
-        timeZone: "Asia/Kolkata",
-        hour: "2-digit",
-        minute: "2-digit",
-        second: "2-digit",
-        hour12: true,
-    }).format(new Date());
+    return IST_CLOCK_FORMATTER.format(new Date());
+}
+
+function IstClock() {
+    const [clock, setClock] = useState(getISTClockLabel);
+    useEffect(() => {
+        const timer = setInterval(() => setClock(getISTClockLabel()), 1000);
+        return () => clearInterval(timer);
+    }, []);
+    return (
+      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-mono font-semibold bg-sky-100 text-sky-800 dark:bg-sky-950/60 dark:text-sky-300 tabular-nums">
+        <Clock className="w-3 h-3"/> {clock} IST
+      </span>
+    );
 }
 
 export default function BdmAttendanceReportPage() {
@@ -26,6 +43,7 @@ export default function BdmAttendanceReportPage() {
     const [month, setMonth] = useState(getCurrentMonth());
     const [department, setDepartment] = useState("ALL");
     const [search, setSearch] = useState("");
+    const debouncedSearch = useDebounce(search, 280);
     const deferredSearch = useDeferredValue(search);
     const [logFilter, setLogFilter] = useState("ALL");
     const [dateFilter, setDateFilter] = useState("");
@@ -33,7 +51,8 @@ export default function BdmAttendanceReportPage() {
     const [logPage, setLogPage] = useState(1);
     const [punchModalType, setPunchModalType] = useState(null);
     const [wfhDetailRec, setWfhDetailRec] = useState(null);
-    const [istClock, setIstClock] = useState(getISTClockLabel);
+    const [exporting, setExporting] = useState(false);
+    const exportLockRef = useRef(false);
     const LOG_PAGE_SIZE = 10;
     const initDateRef = useRef(false);
 
@@ -52,34 +71,28 @@ export default function BdmAttendanceReportPage() {
 
     const { data: profileData } = useQuery({
         queryKey: ["employee-me"],
-        queryFn: () => fetch("/api/employees/me", { credentials: "include" }).then((r) => r.json()),
+        queryFn: ({ signal }) => apiJson("/api/employees/me", { signal }),
         enabled: isEmployee,
     });
 
     const { data: wfhData } = useQuery({
         queryKey: ["wfh-today"],
-        queryFn: () => fetch("/api/attendance/wfh-today", { credentials: "include" }).then((r) => r.json()),
+        queryFn: ({ signal }) => apiJson("/api/attendance/wfh-today", { signal }),
         enabled: isEmployee,
     });
 
     const isWfhEmployee = isEmployee && wfhData?.workMode === "WFH";
     const wfhTodayRec = wfhData?.record || null;
 
-    useEffect(() => {
-        if (!isWfhEmployee) return;
-        const timer = setInterval(() => setIstClock(getISTClockLabel()), 1000);
-        return () => clearInterval(timer);
-    }, [isWfhEmployee]);
-
-    const { data: reportData, isLoading } = useQuery({
-        queryKey: ["bdm-report", month, department, isEmployee ? "" : deferredSearch],
-        queryFn: () => fetch(`/api/attendance/bdm-report?month=${encodeURIComponent(month)}&department=${encodeURIComponent(department)}${!isEmployee && deferredSearch.trim() ? `&search=${encodeURIComponent(deferredSearch.trim())}` : ""}`, { credentials: "include" }).then((r) => r.json()),
+    const { data: reportData, isLoading, isError, error, refetch } = useQuery({
+        queryKey: ["bdm-report", month, department, isEmployee ? "" : debouncedSearch],
+        queryFn: ({ signal }) => apiJson(`/api/attendance/bdm-report?month=${encodeURIComponent(month)}&department=${encodeURIComponent(department)}${!isEmployee && debouncedSearch.trim() ? `&search=${encodeURIComponent(debouncedSearch.trim())}` : ""}`, { signal }),
         enabled: Boolean(user),
         placeholderData: keepPreviousData,
     });
 
-    const allRows = reportData?.rows || [];
-    const allDailyLogs = reportData?.dailyLogs || [];
+    const allRows = reportData?.rows || EMPTY_ARRAY;
+    const allDailyLogs = reportData?.dailyLogs || EMPTY_ARRAY;
     const rows = useMemo(() => {
         const q = deferredSearch.trim().toLowerCase();
         if (!q || isEmployee)
@@ -122,6 +135,8 @@ export default function BdmAttendanceReportPage() {
     const paginatedLogs = filteredLogs.slice((safeLogPage - 1) * LOG_PAGE_SIZE, safeLogPage * LOG_PAGE_SIZE);
 
     const dayWiseSummary = useMemo(() => {
+        if (isEmployee)
+            return EMPTY_ARRAY;
         const map = new Map();
         for (const l of allDailyLogs) {
             if (!map.has(l.date)) {
@@ -137,7 +152,7 @@ export default function BdmAttendanceReportPage() {
             if (l.earlyGoing) b.early++;
         }
         return Array.from(map.values()).sort((a, b) => b.date.localeCompare(a.date));
-    }, [allDailyLogs]);
+    }, [allDailyLogs, isEmployee]);
 
     const selectedDayStats = useMemo(() => {
         return dayWiseSummary.find((d) => d.date === dayDashDate) || {
@@ -159,29 +174,44 @@ export default function BdmAttendanceReportPage() {
         return dailyLogs.filter((l) => String(l.employeeId) === String(spotlightEmployee.employeeId));
     }, [spotlightEmployee, dailyLogs]);
 
-    function handleExportExcel() {
-        if (isEmployee) {
-            exportToExcel(`my-bdm-attendance-${month}.xlsx`, `Attendance ${month}`, [
-                { header: "Date", key: "date" },
-                { header: "Status", key: "status" },
-                { header: "Late Coming", value: (r) => (r.lateComing ? "Yes" : "No") },
-                { header: "Early Going", value: (r) => (r.earlyGoing ? "Yes" : "No") },
-                { header: "Remarks", key: "remarks" },
-            ], filteredLogs);
+    async function handleExportExcel() {
+        if (exportLockRef.current)
+            return;
+        if (!isEmployee && !rows.length)
+            return;
+        exportLockRef.current = true;
+        setExporting(true);
+        try {
+            if (isEmployee) {
+                await Promise.resolve(exportToExcel(`my-bdm-attendance-${month}.xlsx`, `Attendance ${month}`, [
+                    { header: "Date", key: "date" },
+                    { header: "Status", key: "status" },
+                    { header: "Late Coming", value: (r) => (r.lateComing ? "Yes" : "No") },
+                    { header: "Early Going", value: (r) => (r.earlyGoing ? "Yes" : "No") },
+                    { header: "Remarks", key: "remarks" },
+                ], filteredLogs));
+            }
+            else {
+                await Promise.resolve(exportToExcel(`bdm-attendance-report-${month}.xlsx`, `BDM Report ${month}`, [
+                    { header: "Emp ID", key: "employeeCode" },
+                    { header: "Employee Name", key: "fullName" },
+                    { header: "Department", key: "department" },
+                    { header: "Present", key: "presentDays" },
+                    { header: "WFH", key: "wfhDays" },
+                    { header: "Half-Day", key: "halfDays" },
+                    { header: "Leave", key: "leaveDays" },
+                    { header: "Absent", key: "absentDays" },
+                    { header: "Late Coming", key: "lateComingCount" },
+                    { header: "Early Going", key: "earlyGoingCount" },
+                ], rows));
+            }
         }
-        else {
-            exportToExcel(`bdm-attendance-report-${month}.xlsx`, `BDM Report ${month}`, [
-                { header: "Emp ID", key: "employeeCode" },
-                { header: "Employee Name", key: "fullName" },
-                { header: "Department", key: "department" },
-                { header: "Present", key: "presentDays" },
-                { header: "WFH", key: "wfhDays" },
-                { header: "Half-Day", key: "halfDays" },
-                { header: "Leave", key: "leaveDays" },
-                { header: "Absent", key: "absentDays" },
-                { header: "Late Coming", key: "lateComingCount" },
-                { header: "Early Going", key: "earlyGoingCount" },
-            ], rows);
+        catch {
+            toast("Failed to export attendance report Excel file", "error");
+        }
+        finally {
+            exportLockRef.current = false;
+            setExporting(false);
         }
     }
 
@@ -191,8 +221,28 @@ export default function BdmAttendanceReportPage() {
         return <BrandedLoader label="Loading BDM attendance report..."/>;
     }
 
+    if (isError && !reportData) {
+        return (
+          <Card className="p-8 text-center space-y-3 max-w-lg mx-auto my-8">
+            <p className="text-base font-bold text-slate-900 dark:text-white">Failed to load attendance report</p>
+            <p className="text-sm text-slate-500 dark:text-slate-400">
+              {error?.message || "Unable to fetch attendance data. Please try again."}
+            </p>
+            <div className="pt-1">
+              <Button type="button" onClick={() => refetch()}>Retry</Button>
+            </div>
+          </Card>
+        );
+    }
+
     return (
       <div className="space-y-6">
+        {isError && (
+          <div className="rounded-xl border border-rose-200 bg-rose-50 dark:border-rose-800 dark:bg-rose-950/40 px-4 py-3 text-xs flex items-center justify-between gap-2 text-rose-800 dark:text-rose-200">
+            <span>{error?.message || "Failed to refresh attendance report."}</span>
+            <Button type="button" size="sm" variant="outline" onClick={() => refetch()}>Retry</Button>
+          </div>
+        )}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
             <h1 className="text-2xl font-bold tracking-tight flex flex-wrap items-center gap-2">
@@ -210,9 +260,9 @@ export default function BdmAttendanceReportPage() {
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
-            <Input type="month" value={month} onChange={(e) => setMonth(e.target.value)} className="w-full sm:w-44"/>
+            <Input type="month" value={month} onChange={(e) => { if (e.target.value) setMonth(e.target.value); }} className="w-full sm:w-44"/>
             {!isEmployee && (
-              <Button variant="outline" size="sm" onClick={handleExportExcel} disabled={!rows.length}>
+              <Button variant="outline" size="sm" loading={exporting} onClick={handleExportExcel} disabled={!rows.length || exporting}>
                 <FileSpreadsheet className="w-4 h-4 text-emerald-600"/> Export Excel
               </Button>
             )}
@@ -230,9 +280,7 @@ export default function BdmAttendanceReportPage() {
                   <span className="px-2.5 py-0.5 rounded-full text-[11px] font-mono font-semibold bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-200">
                     {wfhData?.today || getTodayDate()}
                   </span>
-                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-mono font-semibold bg-sky-100 text-sky-800 dark:bg-sky-950/60 dark:text-sky-300 tabular-nums">
-                    <Clock className="w-3 h-3"/> {istClock} IST
-                  </span>
+                  <IstClock/>
                 </div>
                 <p className="text-xs text-slate-600 dark:text-slate-300 flex items-center gap-1.5">
                   <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0"/>

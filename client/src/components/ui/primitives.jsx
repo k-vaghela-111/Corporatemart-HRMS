@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { cn } from "../../lib/utils";
 import { Eye, EyeOff, Loader2, X } from "lucide-react";
@@ -163,29 +163,35 @@ const STATUS_MAP = {
 };
 
 export function StatusBadge({ status }) {
-    const entry = STATUS_MAP[status] || {
+    const key = String(status || "UNKNOWN");
+    const entry = STATUS_MAP[key] || {
         badge: "bg-slate-100 text-slate-700 ring-slate-600/15 dark:bg-slate-800 dark:text-slate-300",
         dot: "bg-slate-400",
     };
     return (
       <span className={cn("inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold ring-1 ring-inset whitespace-nowrap", entry.badge)}>
         <span className={cn("w-1.5 h-1.5 rounded-full shrink-0", entry.dot)}/>
-        {status.replace(/_/g, " ")}
+        {key.replace(/_/g, " ")}
       </span>
     );
 }
 
-export function Modal({ open, onClose, title, children, maxWidth = "max-w-lg" }) {
+export function Modal({ open, onClose, title, children, maxWidth = "max-w-lg", disableClose = false }) {
     useEffect(() => {
         if (!open)
             return;
+        const prevOverflow = document.body.style.overflow;
+        document.body.style.overflow = "hidden";
         const onKeyDown = (e) => {
-            if (e.key === "Escape")
+            if (e.key === "Escape" && !disableClose)
                 onClose?.();
         };
         window.addEventListener("keydown", onKeyDown);
-        return () => window.removeEventListener("keydown", onKeyDown);
-    }, [open, onClose]);
+        return () => {
+            document.body.style.overflow = prevOverflow;
+            window.removeEventListener("keydown", onKeyDown);
+        };
+    }, [open, onClose, disableClose]);
 
     if (!open || typeof document === "undefined")
         return null;
@@ -194,7 +200,7 @@ export function Modal({ open, onClose, title, children, maxWidth = "max-w-lg" })
       <div
         className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/60 p-2 sm:p-4 backdrop-blur-sm overflow-y-auto"
         onClick={(e) => {
-            if (e.target === e.currentTarget)
+            if (e.target === e.currentTarget && !disableClose)
                 onClose?.();
         }}
       >
@@ -203,10 +209,11 @@ export function Modal({ open, onClose, title, children, maxWidth = "max-w-lg" })
             <h3 className="text-sm sm:text-base font-bold tracking-tight text-slate-900 dark:text-white truncate">{title}</h3>
             <button
               type="button"
-              onClick={onClose}
+              disabled={disableClose}
+              onClick={() => { if (!disableClose) onClose?.(); }}
               aria-label="Close modal"
               title="Close"
-              className="rounded-xl p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white transition-colors cursor-pointer shrink-0"
+              className="rounded-xl p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed shrink-0"
             >
               <X className="w-5 h-5"/>
             </button>
@@ -219,15 +226,35 @@ export function Modal({ open, onClose, title, children, maxWidth = "max-w-lg" })
 }
 
 export function ConfirmModal({ open, onClose, onConfirm, title = "Confirm Action", message, confirmLabel = "Confirm", variant = "primary", loading = false }) {
+    const busyRef = useRef(false);
+    useEffect(() => {
+        if (!loading && !open) {
+            busyRef.current = false;
+        }
+        else if (!loading) {
+            busyRef.current = false;
+        }
+    }, [loading, open]);
+    async function handleConfirm() {
+        if (loading || busyRef.current)
+            return;
+        busyRef.current = true;
+        try {
+            await onConfirm?.();
+        }
+        finally {
+            busyRef.current = false;
+        }
+    }
     return (
-      <Modal open={open} onClose={loading ? () => {} : onClose} title={title} maxWidth="max-w-md">
+      <Modal open={open} onClose={onClose} disableClose={loading} title={title} maxWidth="max-w-md">
         <div className="space-y-5">
           <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">{message}</p>
           <div className="flex justify-end gap-2">
             <Button type="button" variant="outline" onClick={onClose} disabled={loading}>
               Cancel
             </Button>
-            <Button type="button" variant={variant} onClick={onConfirm} disabled={loading}>
+            <Button type="button" variant={variant} loading={loading} disabled={loading} onClick={handleConfirm}>
               {loading ? "Processing..." : confirmLabel}
             </Button>
           </div>

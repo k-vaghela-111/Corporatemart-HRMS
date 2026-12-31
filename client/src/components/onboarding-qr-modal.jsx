@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Check, Copy, Image as ImageIcon, Share2 } from "lucide-react";
 import { Button, Modal, StatusBadge } from "./ui/primitives";
 import { useToast } from "./providers";
@@ -7,6 +7,8 @@ const WHATSAPP_NUMBER = "919662659793";
 
 async function dataUrlToPngBlob(dataUrl) {
     const res = await fetch(dataUrl);
+    if (!res.ok)
+        throw new Error("Failed to prepare QR image");
     return res.blob();
 }
 
@@ -22,53 +24,133 @@ export function OnboardingQrModal({ open, onClose, qrDataUrl, joinUrl, isActive 
     const { toast } = useToast();
     const [copiedLink, setCopiedLink] = useState(false);
     const [copiedQr, setCopiedQr] = useState(false);
+    const [copyingQr, setCopyingQr] = useState(false);
+    const [sharing, setSharing] = useState(false);
+    const linkTimerRef = useRef(null);
+    const qrTimerRef = useRef(null);
+    const copyingLinkRef = useRef(false);
+    const copyingQrRef = useRef(false);
+    const sharingRef = useRef(false);
+    const mountedRef = useRef(true);
 
-    function handleCopyLink() {
-        navigator.clipboard.writeText(joinUrl);
-        setCopiedLink(true);
-        toast("Public onboarding link copied!", "success");
-        setTimeout(() => setCopiedLink(false), 2000);
+    useEffect(() => {
+        mountedRef.current = true;
+        return () => {
+            mountedRef.current = false;
+            if (linkTimerRef.current)
+                clearTimeout(linkTimerRef.current);
+            if (qrTimerRef.current)
+                clearTimeout(qrTimerRef.current);
+        };
+    }, []);
+
+    function scheduleLinkReset() {
+        if (linkTimerRef.current)
+            clearTimeout(linkTimerRef.current);
+        linkTimerRef.current = setTimeout(() => {
+            if (mountedRef.current)
+                setCopiedLink(false);
+            linkTimerRef.current = null;
+        }, 2000);
+    }
+
+    function scheduleQrReset(ms = 2000) {
+        if (qrTimerRef.current)
+            clearTimeout(qrTimerRef.current);
+        qrTimerRef.current = setTimeout(() => {
+            if (mountedRef.current)
+                setCopiedQr(false);
+            qrTimerRef.current = null;
+        }, ms);
+    }
+
+    async function handleCopyLink() {
+        if (copyingLinkRef.current)
+            return;
+        if (typeof navigator === "undefined" || !navigator.clipboard?.writeText) {
+            toast("Clipboard is unavailable in this browser. Please copy the link manually.", "error");
+            return;
+        }
+        copyingLinkRef.current = true;
+        try {
+            await navigator.clipboard.writeText(joinUrl);
+            if (mountedRef.current) {
+                setCopiedLink(true);
+                scheduleLinkReset();
+            }
+            toast("Public onboarding link copied!", "success");
+        }
+        catch {
+            toast("Failed to copy onboarding link. Please copy it manually.", "error");
+        }
+        finally {
+            copyingLinkRef.current = false;
+        }
     }
 
     async function handleCopyQr() {
+        if (copyingQrRef.current || !qrDataUrl)
+            return;
+        copyingQrRef.current = true;
+        setCopyingQr(true);
         try {
             await copyQrImageToClipboard(qrDataUrl);
-            setCopiedQr(true);
+            if (mountedRef.current) {
+                setCopiedQr(true);
+                scheduleQrReset(2000);
+            }
             toast("QR image copied to clipboard!", "success");
-            setTimeout(() => setCopiedQr(false), 2000);
         }
         catch {
             toast("Unable to copy QR image in this browser. Try HTTPS or right-click Save Image.", "error");
         }
+        finally {
+            copyingQrRef.current = false;
+            if (mountedRef.current)
+                setCopyingQr(false);
+        }
     }
 
     async function handleShareWhatsApp() {
-        let imgCopied = false;
+        if (sharingRef.current)
+            return;
+        sharingRef.current = true;
+        setSharing(true);
         try {
-            await copyQrImageToClipboard(qrDataUrl);
-            imgCopied = true;
-            setCopiedQr(true);
-            setTimeout(() => setCopiedQr(false), 2500);
+            let imgCopied = false;
+            try {
+                await copyQrImageToClipboard(qrDataUrl);
+                imgCopied = true;
+                if (mountedRef.current) {
+                    setCopiedQr(true);
+                    scheduleQrReset(2500);
+                }
+            }
+            catch {
+                imgCopied = false;
+            }
+
+            const message = [
+                "Welcome to CorporateMart!",
+                "Please complete your employee onboarding form using the link or QR code:",
+                joinUrl,
+            ].join("\n");
+
+            const waUrl = `https://wa.me/${WHATSAPP_NUMBER}?text=${encodeURIComponent(message)}`;
+            window.open(waUrl, "_blank", "noopener,noreferrer");
+
+            toast(
+                imgCopied
+                    ? "Opening WhatsApp. QR image copied — press Ctrl+V in chat to attach it!"
+                    : "Opening WhatsApp with onboarding link.",
+                "success"
+            );
         }
-        catch {
-            imgCopied = false;
+        finally {
+            sharingRef.current = false;
+            if (mountedRef.current)
+                setSharing(false);
         }
-
-        const message = [
-            "Welcome to CorporateMart!",
-            "Please complete your employee onboarding form using the link or QR code:",
-            joinUrl,
-        ].join("\n");
-
-        const waUrl = `https://wa.me/${WHATSAPP_NUMBER}?text=${encodeURIComponent(message)}`;
-        window.open(waUrl, "_blank", "noopener,noreferrer");
-
-        toast(
-            imgCopied
-                ? "Opening WhatsApp. QR image copied — press Ctrl+V in chat to attach it!"
-                : "Opening WhatsApp with onboarding link.",
-            "success"
-        );
     }
 
     return (
@@ -89,8 +171,8 @@ export function OnboardingQrModal({ open, onClose, qrDataUrl, joinUrl, isActive 
             {joinUrl}
           </code>
           <div className="grid grid-cols-2 gap-2">
-            <Button type="button" variant="outline" onClick={handleCopyQr} disabled={!qrDataUrl}>
-              {copiedQr ? <Check className="w-4 h-4 text-emerald-600"/> : <ImageIcon className="w-4 h-4"/>}
+            <Button type="button" variant="outline" onClick={handleCopyQr} disabled={!qrDataUrl || copyingQr || sharing} loading={copyingQr}>
+              {!copyingQr && (copiedQr ? <Check className="w-4 h-4 text-emerald-600"/> : <ImageIcon className="w-4 h-4"/>)}
               {copiedQr ? "Copied QR" : "Copy QR"}
             </Button>
             <Button type="button" onClick={handleCopyLink}>
@@ -101,9 +183,11 @@ export function OnboardingQrModal({ open, onClose, qrDataUrl, joinUrl, isActive 
           <Button
             type="button"
             onClick={handleShareWhatsApp}
+            disabled={sharing}
+            loading={sharing}
             className="w-full bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm shadow-emerald-600/20"
           >
-            <Share2 className="w-4 h-4"/>
+            {!sharing && <Share2 className="w-4 h-4"/>}
             Share QR on WhatsApp
           </Button>
         </div>

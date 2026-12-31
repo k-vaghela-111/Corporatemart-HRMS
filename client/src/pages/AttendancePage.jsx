@@ -1,12 +1,25 @@
-import React, { useMemo, useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Camera, CheckSquare, FileSpreadsheet, Lock, RefreshCw, Search, Unlock, Upload, RotateCcw } from "lucide-react";
 import { BrandedLoader, Button, Card, ConfirmModal, Input, Label, Modal, Select } from "../components/ui/primitives";
+import { Pagination } from "../components/ui/pagination";
 import { WfhPunchDetailsModal } from "../components/wfh-face-punch";
 import { useToast } from "../components/providers";
-import { DEPARTMENTS, getCurrentMonth, getDaysInMonth, getTodayDate } from "../lib/utils";
+import { apiJson, parseJsonSafe } from "../lib/api";
+import { useDebounce } from "../lib/use-debounce";
+import { DEPARTMENTS, EMPTY_ARRAY, getCurrentMonth, getDaysInMonth, getTodayDate } from "../lib/utils";
 import { exportToExcel } from "../lib/export-excel";
 import { AUTH_ME_QUERY_OPTIONS } from "../lib/auth-query";
+
+const DAILY_PAGE_SIZE = 20;
+const IST_NOW_FORMATTER = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kolkata",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    hour12: false,
+});
 const STATUS_OPTIONS = [
     "PRESENT",
     "WFH",
@@ -51,14 +64,7 @@ function calcTotalMinutes(inTime, outTime) {
     return b - a;
 }
 function getISTNowParts() {
-    const parts = new Intl.DateTimeFormat("en-CA", {
-        timeZone: "Asia/Kolkata",
-        year: "numeric",
-        month: "2-digit",
-        day: "2-digit",
-        hour: "2-digit",
-        hour12: false,
-    }).formatToParts(new Date());
+    const parts = IST_NOW_FORMATTER.formatToParts(new Date());
     const map = Object.fromEntries(parts.map((p) => [p.type, p.value]));
     return {
         dateStr: `${map.year}-${map.month}-${map.day}`,
@@ -93,13 +99,47 @@ export default function AttendancePage() {
     const [unlockTargetEmp, setUnlockTargetEmp] = useState(null);
     const [unlockReason, setUnlockReason] = useState("");
     const [empSearch, setEmpSearch] = useState("");
+    const debouncedSearch = useDebounce(empSearch, 200);
     const [deptFilter, setDeptFilter] = useState("ALL");
     const [statusFilter, setStatusFilter] = useState("ALL");
+    const [dailyPage, setDailyPage] = useState(1);
     const [confirmAction, setConfirmAction] = useState(null);
     const [syncingPg, setSyncingPg] = useState(false);
+    const [bulking, setBulking] = useState(false);
+    const [locking, setLocking] = useState(false);
+    const [unlocking, setUnlocking] = useState(false);
+    const [importing, setImporting] = useState(false);
+    const [pendingEmpIds, setPendingEmpIds] = useState(() => new Set());
     const [wfhViewTarget, setWfhViewTarget] = useState(null);
+    const pendingEmpRef = useRef(new Set());
+    const invalidateTimerRef = useRef(null);
+    const syncLockRef = useRef(false);
+    const bulkLockRef = useRef(false);
+    const lockRef = useRef(false);
+    const importLockRef = useRef(false);
+
+    useEffect(() => () => {
+        if (invalidateTimerRef.current)
+            clearTimeout(invalidateTimerRef.current);
+    }, []);
+
+    useEffect(() => {
+        setDailyPage(1);
+    }, [date, debouncedSearch, deptFilter, statusFilter]);
+
+    function scheduleAttendanceInvalidate() {
+        if (invalidateTimerRef.current)
+            clearTimeout(invalidateTimerRef.current);
+        invalidateTimerRef.current = setTimeout(() => {
+            invalidateTimerRef.current = null;
+            qc.invalidateQueries({ queryKey: ["attendance"] });
+        }, 500);
+    }
 
     async function syncPagarGuru() {
+        if (syncLockRef.current)
+            return false;
+        syncLockRef.current = true;
         setSyncingPg(true);
         try {
             const monthDays = getDaysInMonth(activeMonth);
@@ -112,20 +152,23 @@ export default function AttendancePage() {
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify(body),
             });
-            const d = await res.json().catch(() => ({}));
+            const d = await parseJsonSafe(res);
             if (!res.ok) {
                 toast(d.error || "PagarGuru sync failed", "error");
-                return;
+                return false;
             }
             const failedNote = d.failedEmployees?.length ? ` (${d.failedEmployees.length} failed)` : "";
             const partialNote = d.partial ? ` — partial sync (${d.processedEmployees}/${d.matchedEmployees} employees before timeout)` : "";
             toast(`PagarGuru synced ${d.syncedRecords ?? 0} record(s) across ${d.matchedEmployees ?? 0} employee(s)${failedNote}${partialNote}!`, (failedNote || partialNote) ? "info" : "success");
             qc.invalidateQueries({ queryKey: ["attendance"] });
+            return true;
         }
         catch (err) {
             toast(err?.message || "Network error during PagarGuru sync", "error");
+            return false;
         }
         finally {
+            syncLockRef.current = false;
             setSyncingPg(false);
         }
     }
@@ -135,16 +178,17 @@ export default function AttendancePage() {
     const today = getTodayDate();
     const isDateBlockedForHR = isHR && date !== today;
     const activeMonth = tab === "daily" ? date.slice(0, 7) : month;
-    const { data: attData, isLoading: attLoading } = useQuery({
+    const { data: attData, isLoading: attLoading, isError: attError, error: attErrorObj, refetch: refetchAtt } = useQuery({
         queryKey: ["attendance", tab === "daily" ? date : activeMonth, tab],
-        queryFn: () => fetch(tab === "daily"
-            ? `/api/attendance?date=${date}`
-            : `/api/attendance?month=${activeMonth}`, { credentials: "include" }).then((r) => r.json()),
+        queryFn: ({ signal }) => apiJson(tab === "daily"
+            ? `/api/attendance?date=${encodeURIComponent(date)}`
+            : `/api/attendance?month=${encodeURIComponent(activeMonth)}`, { signal }),
+        placeholderData: keepPreviousData,
     });
-    const employees = attData?.employees || [];
-    const records = attData?.records || [];
+    const employees = attData?.employees || EMPTY_ARRAY;
+    const records = attData?.records || EMPTY_ARRAY;
     const isLocked = Boolean(attData?.isLocked);
-    const lockedEmpSet = useMemo(() => new Set((attData?.lockedEmployeeIds || []).map(String)), [attData?.lockedEmployeeIds]);
+    const lockedEmpSet = useMemo(() => new Set((attData?.lockedEmployeeIds || EMPTY_ARRAY).map(String)), [attData?.lockedEmployeeIds]);
     const cannotEditDaily = isLocked || isDateBlockedForHR;
     const recMap = useMemo(() => {
         const m = new Map();
@@ -178,13 +222,16 @@ export default function AttendancePage() {
                     return false;
             }
         }
-        if (empSearch.trim()) {
-            const q = empSearch.trim().toLowerCase();
+        if (debouncedSearch.trim()) {
+            const q = debouncedSearch.trim().toLowerCase();
             if (!`${emp.employeeCode} ${emp.personal?.fullName} ${emp.employment?.department}`.toLowerCase().includes(q))
                 return false;
         }
         return true;
-    }), [employees, deptFilter, tab, statusFilter, recMap, empSearch]);
+    }), [employees, deptFilter, tab, statusFilter, recMap, debouncedSearch, date]);
+    const dailyTotalPages = Math.max(1, Math.ceil(filteredEmployees.length / DAILY_PAGE_SIZE));
+    const safeDailyPage = Math.min(dailyPage, dailyTotalPages);
+    const paginatedDailyEmployees = filteredEmployees.slice((safeDailyPage - 1) * DAILY_PAGE_SIZE, safeDailyPage * DAILY_PAGE_SIZE);
     function exportAttendanceExcel() {
         if (tab === "daily") {
             exportToExcel(`attendance-${date}.xlsx`, `Attendance ${date}`, [
@@ -218,14 +265,24 @@ export default function AttendancePage() {
             ...dayCols,
         ], filteredEmployees);
     }
-    async function markSingle(employeeId, payload) {
+    async function markSingle(employeeId, payload, { autoMarkedPresent = false } = {}) {
+        const empKey = String(employeeId);
+        if (pendingEmpRef.current.has(empKey))
+            return;
+        pendingEmpRef.current.add(empKey);
+        setPendingEmpIds((prev) => {
+            const next = new Set(prev);
+            next.add(empKey);
+            return next;
+        });
         const key = ["attendance", date, "daily"];
-        const prev = qc.getQueryData(key);
+        await qc.cancelQueries({ queryKey: key });
+        let prevTargetRec;
         qc.setQueryData(key, (old) => {
             if (!old)
                 return old;
-            const prevRec = (old.records || []).find((r) => String(r.employeeId) === String(employeeId));
-            const existing = (old.records || []).filter((r) => String(r.employeeId) !== String(employeeId));
+            prevTargetRec = (old.records || []).find((r) => String(r.employeeId) === empKey) || null;
+            const existing = (old.records || []).filter((r) => String(r.employeeId) !== empKey);
             return {
                 ...old,
                 records: [
@@ -234,16 +291,27 @@ export default function AttendancePage() {
                         employeeId,
                         date,
                         status: payload.status,
-                        inTime: payload.inTime !== undefined ? payload.inTime : (prevRec?.inTime || ""),
-                        outTime: payload.outTime !== undefined ? payload.outTime : (prevRec?.outTime || ""),
+                        inTime: payload.inTime !== undefined ? payload.inTime : (prevTargetRec?.inTime || ""),
+                        outTime: payload.outTime !== undefined ? payload.outTime : (prevTargetRec?.outTime || ""),
                         lateMark: Boolean(payload.lateMark),
                         earlyGoing: Boolean(payload.earlyGoing),
-                        wfhCheckIn: prevRec?.wfhCheckIn || null,
-                        wfhCheckOut: prevRec?.wfhCheckOut || null,
+                        wfhCheckIn: prevTargetRec?.wfhCheckIn || null,
+                        wfhCheckOut: prevTargetRec?.wfhCheckOut || null,
                     },
                 ],
             };
         });
+        const rollbackRow = () => {
+            qc.setQueryData(key, (old) => {
+                if (!old)
+                    return old;
+                const withoutTarget = (old.records || []).filter((r) => String(r.employeeId) !== empKey);
+                return {
+                    ...old,
+                    records: prevTargetRec ? [...withoutTarget, prevTargetRec] : withoutTarget,
+                };
+            });
+        };
         try {
             const res = await fetch("/api/attendance", {
                 method: "POST",
@@ -251,105 +319,166 @@ export default function AttendancePage() {
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({ employeeId, date, ...payload }),
             });
-            const d = await res.json();
+            const d = await parseJsonSafe(res);
             if (!res.ok) {
-                if (prev)
-                    qc.setQueryData(key, prev);
+                rollbackRow();
                 toast(d.error || "Failed to update attendance", "error");
                 return;
+            }
+            if (d.record) {
+                qc.setQueryData(key, (old) => {
+                    if (!old)
+                        return old;
+                    const withoutTarget = (old.records || []).filter((r) => String(r.employeeId) !== empKey);
+                    return { ...old, records: [...withoutTarget, d.record] };
+                });
             }
             const flags = [
                 payload.lateMark ? "Late Mark" : "",
                 payload.earlyGoing ? "Early Leaving" : "",
             ].filter(Boolean).join(", ");
-            toast(`Saved: ${STATUS_LABELS[payload.status] || payload.status}${flags ? ` (${flags})` : ""}`, "success");
-            qc.invalidateQueries({ queryKey: ["attendance"] });
+            toast(`${autoMarkedPresent ? "Auto-marked Present" : `Saved: ${STATUS_LABELS[payload.status] || payload.status}`}${flags ? ` (${flags})` : ""}`, autoMarkedPresent ? "info" : "success");
+            scheduleAttendanceInvalidate();
         }
         catch {
-            if (prev)
-                qc.setQueryData(key, prev);
+            rollbackRow();
             toast("Network error updating attendance", "error");
+        }
+        finally {
+            pendingEmpRef.current.delete(empKey);
+            setPendingEmpIds((prev) => {
+                const next = new Set(prev);
+                next.delete(empKey);
+                return next;
+            });
         }
     }
     async function handleBulk(action) {
-        const res = await fetch("/api/attendance/bulk", {
-            method: "POST",
-            credentials: "include",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ action, date }),
-        });
-        const d = await res.json();
-        if (!res.ok) {
-            toast(d.error || "Bulk action failed", "error");
-            return;
-        }
-        toast(d.skippedLocked > 0
-            ? `Updated ${d.count} record(s) (${d.skippedLocked} payroll-locked skipped)`
-            : `Updated ${d.count} records`, "success");
-        qc.invalidateQueries({ queryKey: ["attendance"] });
-    }
-    async function toggleLock(lock) {
-        if (!lock && unlockTargetEmp) {
-            const res = await fetch("/api/attendance/unlock-employee", {
+        if (bulkLockRef.current)
+            return false;
+        bulkLockRef.current = true;
+        setBulking(true);
+        try {
+            const res = await fetch("/api/attendance/bulk", {
                 method: "POST",
                 credentials: "include",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({
-                    employeeId: unlockTargetEmp._id,
-                    month: activeMonth,
-                    reason: unlockReason,
-                }),
+                body: JSON.stringify({ action, date }),
             });
-            const d = await res.json();
+            const d = await parseJsonSafe(res);
             if (!res.ok) {
-                toast(d.error || "Failed to unlock employee", "error");
-                return;
+                toast(d.error || "Bulk action failed", "error");
+                return false;
             }
-            toast(`Unlocked attendance for ${unlockTargetEmp.personal?.fullName || unlockTargetEmp.employeeCode}`, "success");
+            toast(d.skippedLocked > 0
+                ? `Updated ${d.count} record(s) (${d.skippedLocked} payroll-locked skipped)`
+                : `Updated ${d.count} records`, "success");
+            qc.invalidateQueries({ queryKey: ["attendance"] });
+            return true;
+        }
+        catch {
+            toast("Network error during bulk attendance update", "error");
+            return false;
+        }
+        finally {
+            bulkLockRef.current = false;
+            setBulking(false);
+        }
+    }
+    async function toggleLock(lock) {
+        if (lockRef.current)
+            return false;
+        lockRef.current = true;
+        if (lock)
+            setLocking(true);
+        else
+            setUnlocking(true);
+        try {
+            if (!lock && unlockTargetEmp) {
+                const res = await fetch("/api/attendance/unlock-employee", {
+                    method: "POST",
+                    credentials: "include",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                        employeeId: unlockTargetEmp._id,
+                        month: activeMonth,
+                        reason: unlockReason,
+                    }),
+                });
+                const d = await parseJsonSafe(res);
+                if (!res.ok) {
+                    toast(d.error || "Failed to unlock employee", "error");
+                    return false;
+                }
+                toast(`Unlocked attendance for ${unlockTargetEmp.personal?.fullName || unlockTargetEmp.employeeCode}`, "success");
+                setUnlockOpen(false);
+                setUnlockTargetEmp(null);
+                setUnlockReason("");
+                qc.invalidateQueries({ queryKey: ["attendance"] });
+                return true;
+            }
+            const res = await fetch("/api/attendance/lock", {
+                method: "POST",
+                credentials: "include",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ month: activeMonth, lock, reason: lock ? undefined : unlockReason }),
+            });
+            const d = await parseJsonSafe(res);
+            if (!res.ok) {
+                toast(d.error || "Failed", "error");
+                return false;
+            }
+            toast(lock ? `Locked ${activeMonth}` : `Unlocked ${activeMonth}`, "success");
             setUnlockOpen(false);
-            setUnlockTargetEmp(null);
             setUnlockReason("");
             qc.invalidateQueries({ queryKey: ["attendance"] });
-            return;
+            return true;
         }
-        const res = await fetch("/api/attendance/lock", {
-            method: "POST",
-            credentials: "include",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ month: activeMonth, lock, reason: lock ? undefined : unlockReason }),
-        });
-        const d = await res.json();
-        if (!res.ok) {
-            toast(d.error || "Failed", "error");
-            return;
+        catch {
+            toast("Network error while updating attendance lock", "error");
+            return false;
         }
-        toast(lock ? `Locked ${activeMonth}` : `Unlocked ${activeMonth}`, "success");
-        setUnlockOpen(false);
-        setUnlockReason("");
-        qc.invalidateQueries({ queryKey: ["attendance"] });
+        finally {
+            lockRef.current = false;
+            setLocking(false);
+            setUnlocking(false);
+        }
     }
     async function handleCsvImport(e) {
         e.preventDefault();
-        const res = await fetch("/api/attendance/import", {
-            method: "POST",
-            credentials: "include",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ csvText }),
-        });
-        const d = await res.json();
-        if (!res.ok) {
-            toast(d.error || "Import failed", "error");
+        if (importLockRef.current)
             return;
+        importLockRef.current = true;
+        setImporting(true);
+        try {
+            const res = await fetch("/api/attendance/import", {
+                method: "POST",
+                credentials: "include",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ csvText }),
+            });
+            const d = await parseJsonSafe(res);
+            if (!res.ok) {
+                toast(d.error || "Import failed", "error");
+                return;
+            }
+            if (d.errors?.length) {
+                toast(`Imported ${d.imported} rows (${d.errors.length} skipped: ${d.errors[0]})`, "info");
+            }
+            else {
+                toast(`Imported ${d.imported} rows`, "success");
+            }
+            setImportOpen(false);
+            setCsvText("");
+            qc.invalidateQueries({ queryKey: ["attendance"] });
         }
-        if (d.errors?.length) {
-            toast(`Imported ${d.imported} rows (${d.errors.length} skipped: ${d.errors[0]})`, "info");
+        catch {
+            toast("Network error during CSV import", "error");
         }
-        else {
-            toast(`Imported ${d.imported} rows`, "success");
+        finally {
+            importLockRef.current = false;
+            setImporting(false);
         }
-        setImportOpen(false);
-        setCsvText("");
-        qc.invalidateQueries({ queryKey: ["attendance"] });
     }
     const daysCount = getDaysInMonth(activeMonth);
     return (<div className="space-y-6">
@@ -366,7 +495,7 @@ export default function AttendancePage() {
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <Button variant="outline" size="sm" loading={syncingPg} onClick={syncPagarGuru}>
+          <Button variant="outline" size="sm" loading={syncingPg} disabled={syncingPg} onClick={() => tab === "grid" ? setConfirmAction({ type: "SYNC_PG_MONTH" }) : syncPagarGuru()}>
             <RefreshCw className="w-3.5 h-3.5 text-sky-600"/> {syncingPg ? "Syncing..." : "Sync PagarGuru"}
           </Button>
           <Button variant="outline" size="sm" onClick={() => setImportOpen(true)}>
@@ -391,12 +520,19 @@ export default function AttendancePage() {
           </button>))}
       </div>
 
+      {attError && (
+        <div className="rounded-xl border border-rose-200 bg-rose-50 dark:border-rose-800 dark:bg-rose-950/40 px-4 py-3 text-xs flex items-center justify-between gap-2 text-rose-800 dark:text-rose-200">
+          <span>{attErrorObj?.message || "Failed to load attendance data."}</span>
+          <Button type="button" size="sm" variant="outline" onClick={() => refetchAtt()}>Retry</Button>
+        </div>
+      )}
+
       {tab === "daily" && (<div className="space-y-4">
           <Card className="p-4 space-y-3">
             <div className="flex flex-col xl:flex-row xl:items-center gap-3">
               <div className="flex items-center gap-2.5 shrink-0 w-full sm:w-auto">
                 <Label className="mb-0 whitespace-nowrap">Date</Label>
-                <Input type="date" value={date} onChange={(e) => setDate(e.target.value)} className="flex-1 sm:w-44 shrink-0" title="Attendance date"/>
+                <Input type="date" value={date} onChange={(e) => { if (e.target.value) setDate(e.target.value); }} className="flex-1 sm:w-44 shrink-0" title="Attendance date"/>
               </div>
               <div className="relative flex-1 min-w-0">
                 <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3 pointer-events-none"/>
@@ -478,11 +614,16 @@ export default function AttendancePage() {
                       <td colSpan={11}>
                         <BrandedLoader label="Loading attendance sheet..."/>
                       </td>
-                    </tr>) : filteredEmployees.length === 0 ? (<tr>
+                    </tr>) : attError && !attData ? (<tr>
+                      <td colSpan={11} className="px-4 py-10 text-center text-slate-500 space-y-2">
+                        <p>{attErrorObj?.message || "Unable to fetch attendance records."}</p>
+                        <Button type="button" size="sm" variant="outline" onClick={() => refetchAtt()}>Retry</Button>
+                      </td>
+                    </tr>) : paginatedDailyEmployees.length === 0 ? (<tr>
                       <td colSpan={11} className="px-4 py-10 text-center text-slate-500 dark:text-slate-400">
                         No employees match your filters.
                       </td>
-                    </tr>) : filteredEmployees.map((emp) => {
+                    </tr>) : paginatedDailyEmployees.map((emp) => {
                 const rec = recMap.get(emp._id);
                 const status = rec?.status || "";
                 const inTimeVal = rec?.inTime || "";
@@ -490,7 +631,8 @@ export default function AttendancePage() {
                 const totalMins = calcTotalMinutes(inTimeVal, outTimeVal);
                 const totalHoursLabel = formatTotalHours(inTimeVal, outTimeVal);
                 const isEmpLocked = isLocked || lockedEmpSet.has(String(emp._id));
-                const rowDisabled = isEmpLocked || isDateBlockedForHR;
+                const isRowPending = pendingEmpIds.has(String(emp._id));
+                const rowDisabled = isEmpLocked || isDateBlockedForHR || isRowPending;
                 return (<tr key={emp._id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/35 transition-colors">
                         <td className="px-4 py-2.5 font-mono text-xs font-semibold">{emp.employeeCode}</td>
                         <td className="px-4 py-2.5">
@@ -541,22 +683,22 @@ export default function AttendancePage() {
                           )}
                         </td>
                         <td className="px-4 py-2.5">
-                          <label title="Late mark (in-time after 09:45)" className={`inline-flex items-center gap-1.5 select-none ${rowDisabled ? "opacity-50 cursor-not-allowed" : "cursor-pointer"}`}>
+                          <label title={status ? "Late mark (in-time after 09:45)" : "Checking this auto-marks row as Present"} className={`inline-flex items-center gap-1.5 select-none ${rowDisabled ? "opacity-50 cursor-not-allowed" : "cursor-pointer"}`}>
                             <input type="checkbox" aria-label="Late mark" disabled={rowDisabled} checked={Boolean(rec?.lateMark)} onChange={(e) => markSingle(emp._id, {
                         status: status || "PRESENT",
                         lateMark: e.target.checked,
                         earlyGoing: Boolean(rec?.earlyGoing),
-                    })} className="h-4 w-4 rounded border-slate-300 text-sky-600 focus:ring-sky-500 cursor-pointer disabled:cursor-not-allowed"/>
+                    }, { autoMarkedPresent: !status })} className="h-4 w-4 rounded border-slate-300 text-sky-600 focus:ring-sky-500 cursor-pointer disabled:cursor-not-allowed"/>
                             {rec?.lateMark && (<span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300">Late</span>)}
                           </label>
                         </td>
                         <td className="px-4 py-2.5">
-                          <label title="Short hours (<9 hrs worked)" className={`inline-flex items-center gap-1.5 select-none ${rowDisabled ? "opacity-50 cursor-not-allowed" : "cursor-pointer"}`}>
+                          <label title={status ? "Short hours (<9 hrs worked)" : "Checking this auto-marks row as Present"} className={`inline-flex items-center gap-1.5 select-none ${rowDisabled ? "opacity-50 cursor-not-allowed" : "cursor-pointer"}`}>
                             <input type="checkbox" aria-label="Early leaving" disabled={rowDisabled} checked={Boolean(rec?.earlyGoing)} onChange={(e) => markSingle(emp._id, {
                         status: status || "PRESENT",
                         lateMark: Boolean(rec?.lateMark),
                         earlyGoing: e.target.checked,
-                    })} className="h-4 w-4 rounded border-slate-300 text-orange-600 focus:ring-orange-500 cursor-pointer disabled:cursor-not-allowed"/>
+                    }, { autoMarkedPresent: !status })} className="h-4 w-4 rounded border-slate-300 text-orange-600 focus:ring-orange-500 cursor-pointer disabled:cursor-not-allowed"/>
                             {rec?.earlyGoing && (<span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-orange-100 text-orange-800 dark:bg-orange-900/40 dark:text-orange-300">Early Leaving</span>)}
                           </label>
                         </td>
@@ -592,6 +734,7 @@ export default function AttendancePage() {
                 </tbody>
               </table>
             </div>
+            <Pagination page={safeDailyPage} totalItems={filteredEmployees.length} pageSize={DAILY_PAGE_SIZE} onPageChange={setDailyPage}/>
           </Card>
         </div>)}
 
@@ -599,7 +742,7 @@ export default function AttendancePage() {
           <Card className="p-4 flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-3 w-full sm:w-auto">
               <Label className="mb-0">Month</Label>
-              <Input type="month" value={month} onChange={(e) => setMonth(e.target.value)} className="w-full sm:w-48 shrink-0"/>
+              <Input type="month" value={month} onChange={(e) => { if (e.target.value) setMonth(e.target.value); }} className="w-full sm:w-48 shrink-0"/>
               <Input placeholder="Search Emp ID / Name..." value={empSearch} onChange={(e) => setEmpSearch(e.target.value)} className="w-full sm:w-52"/>
               <Select value={deptFilter} onChange={(e) => setDeptFilter(e.target.value)} className="w-full sm:w-44">
                 <option value="ALL">All Departments</option>
@@ -634,7 +777,16 @@ export default function AttendancePage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-                {filteredEmployees.length === 0 ? (<tr>
+                {attLoading ? (<tr>
+                    <td colSpan={daysCount + 1}>
+                      <BrandedLoader label="Loading monthly attendance grid..."/>
+                    </td>
+                  </tr>) : attError && !attData ? (<tr>
+                    <td colSpan={daysCount + 1} className="px-4 py-10 text-center text-slate-500 space-y-2">
+                      <p>{attErrorObj?.message || "Unable to fetch monthly attendance grid."}</p>
+                      <Button type="button" size="sm" variant="outline" onClick={() => refetchAtt()}>Retry</Button>
+                    </td>
+                  </tr>) : filteredEmployees.length === 0 ? (<tr>
                     <td colSpan={daysCount + 1} className="px-4 py-10 text-center text-slate-500 dark:text-slate-400">
                       No active employees found for this filter.
                     </td>
@@ -668,47 +820,68 @@ export default function AttendancePage() {
           </Card>
         </div>)}
 
-      <Modal open={importOpen} onClose={() => setImportOpen(false)} title="Import Attendance CSV">
+      <Modal open={importOpen} onClose={() => { if (!importing) setImportOpen(false); }} disableClose={importing} title="Import Attendance CSV">
         <form onSubmit={handleCsvImport} className="space-y-4">
-          <textarea rows={6} value={csvText} onChange={(e) => setCsvText(e.target.value)} className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 p-3 text-xs font-mono" placeholder={"EmployeeCode,Date,Status\nEMP-0001,2026-12-10,PRESENT"} required/>
+          <textarea rows={6} value={csvText} onChange={(e) => setCsvText(e.target.value)} disabled={importing} className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 p-3 text-xs font-mono disabled:opacity-60" placeholder={"EmployeeCode,Date,Status\nEMP-0001,2026-12-10,PRESENT"} required/>
           <div className="flex justify-end gap-2">
-            <Button type="button" variant="outline" onClick={() => setImportOpen(false)}>Cancel</Button>
-            <Button type="submit">Import</Button>
+            <Button type="button" variant="outline" disabled={importing} onClick={() => setImportOpen(false)}>Cancel</Button>
+            <Button type="submit" loading={importing} disabled={importing}>{importing ? "Importing..." : "Import"}</Button>
           </div>
         </form>
       </Modal>
 
       <Modal open={unlockOpen} onClose={() => {
+            if (unlocking)
+                return;
             setUnlockOpen(false);
             setUnlockTargetEmp(null);
-        }} title={unlockTargetEmp ? `Unlock ${unlockTargetEmp.personal?.fullName} (${activeMonth})` : `Unlock ${activeMonth}`}>
+            setUnlockReason("");
+        }} disableClose={unlocking} title={unlockTargetEmp ? `Unlock ${unlockTargetEmp.personal?.fullName} (${activeMonth})` : `Unlock ${activeMonth}`}>
         <div className="space-y-4">
-          <Input value={unlockReason} onChange={(e) => setUnlockReason(e.target.value)} placeholder="Reason for unlocking"/>
+          <Input value={unlockReason} disabled={unlocking} onChange={(e) => setUnlockReason(e.target.value)} placeholder="Reason for unlocking"/>
           <div className="flex justify-end gap-2">
-            <Button variant="outline" onClick={() => { setUnlockOpen(false); setUnlockTargetEmp(null); setUnlockReason(""); }}>Cancel</Button>
-            <Button variant="danger" disabled={!unlockReason.trim()} onClick={() => toggleLock(false)}>Unlock</Button>
+            <Button type="button" variant="outline" disabled={unlocking} onClick={() => { setUnlockOpen(false); setUnlockTargetEmp(null); setUnlockReason(""); }}>Cancel</Button>
+            <Button type="button" variant="danger" loading={unlocking} disabled={!unlockReason.trim() || unlocking} onClick={() => toggleLock(false)}>
+              {unlocking ? "Unlocking..." : "Unlock"}
+            </Button>
           </div>
         </div>
       </Modal>
 
       <ConfirmModal
         open={Boolean(confirmAction)}
-        onClose={() => setConfirmAction(null)}
-        title={confirmAction?.type === "MARK_ALL_PRESENT" ? "Mark All Employees Present" : `Lock Attendance (${activeMonth})`}
+        onClose={() => {
+            if (bulking || locking || syncingPg)
+                return;
+            setConfirmAction(null);
+        }}
+        title={confirmAction?.type === "MARK_ALL_PRESENT"
+            ? "Mark All Employees Present"
+            : confirmAction?.type === "SYNC_PG_MONTH"
+                ? `Sync Full Month (${activeMonth}) from PagarGuru`
+                : `Lock Attendance (${activeMonth})`}
         message={confirmAction?.type === "MARK_ALL_PRESENT"
             ? `Mark all eligible active employees as Present for ${date}? Locked employees will be skipped.`
-            : `Lock all attendance edits for ${activeMonth}? HR will not be able to modify ${activeMonth} attendance until unlocked by Admin.`}
-        confirmLabel="Confirm"
+            : confirmAction?.type === "SYNC_PG_MONTH"
+                ? `Sync all employee attendance records from PagarGuru for the entire month of ${activeMonth}? This may take a little while and update existing records.`
+                : `Lock all attendance edits for ${activeMonth}? HR will not be able to modify ${activeMonth} attendance until unlocked by Admin.`}
+        confirmLabel={confirmAction?.type === "SYNC_PG_MONTH" ? "Start Full-Month Sync" : "Confirm"}
         variant="primary"
+        loading={bulking || locking || syncingPg}
         onConfirm={async () => {
             const act = confirmAction;
-            setConfirmAction(null);
+            let ok = false;
             if (act?.type === "MARK_ALL_PRESENT") {
-                await handleBulk("MARK_ALL_PRESENT");
+                ok = await handleBulk("MARK_ALL_PRESENT");
             }
             else if (act?.type === "LOCK_MONTH") {
-                await toggleLock(true);
+                ok = await toggleLock(true);
             }
+            else if (act?.type === "SYNC_PG_MONTH") {
+                ok = await syncPagarGuru();
+            }
+            if (ok)
+                setConfirmAction(null);
         }}
       />
       <WfhPunchDetailsModal

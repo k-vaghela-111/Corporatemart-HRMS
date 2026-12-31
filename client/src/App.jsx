@@ -47,7 +47,7 @@ function useAuthMe() {
 }
 
 function ProtectedRoute({ allowedRoles, children }) {
-    const { data, isLoading, isError, refetch } = useAuthMe();
+    const { data, isLoading, isError, isFetching, refetch } = useAuthMe();
     if (isLoading) {
         return <BrandedLoader fullScreen label="Verifying your session..."/>;
     }
@@ -56,8 +56,8 @@ function ProtectedRoute({ allowedRoles, children }) {
           <div className="max-w-sm w-full rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-xl space-y-3">
             <h1 className="text-lg font-bold text-slate-900 dark:text-white">Connection issue</h1>
             <p className="text-sm text-slate-600 dark:text-slate-300">Could not verify your session right now. Your login is still saved.</p>
-            <button type="button" onClick={() => refetch()} className="inline-flex items-center justify-center rounded-xl bg-sky-600 px-4 py-2 text-sm font-semibold text-white hover:bg-sky-700 cursor-pointer">
-              Retry
+            <button type="button" disabled={isFetching} onClick={() => refetch()} className="inline-flex items-center justify-center rounded-xl bg-sky-600 px-4 py-2 text-sm font-semibold text-white hover:bg-sky-700 disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer">
+              {isFetching ? "Retrying..." : "Retry"}
             </button>
           </div>
         </div>);
@@ -72,8 +72,20 @@ function ProtectedRoute({ allowedRoles, children }) {
     return <>{children}</>;
 }
 
+function RoleGate({ allowedRoles, children }) {
+    const { data } = useAuthMe();
+    const user = data?.user;
+    if (!user || !ALL_ROLES.includes(user.role)) {
+        return <Navigate to="/login" replace/>;
+    }
+    if (allowedRoles && !allowedRoles.includes(user.role)) {
+        return <Navigate to={defaultHomeForRole(user.role)} replace/>;
+    }
+    return <>{children}</>;
+}
+
 function RootRedirect() {
-    const { data, isLoading, isError, refetch } = useAuthMe();
+    const { data, isLoading, isError, isFetching, refetch } = useAuthMe();
     if (isLoading)
         return <BrandedLoader fullScreen label="Loading CorporateMart..."/>;
     if (isError && !data) {
@@ -81,8 +93,8 @@ function RootRedirect() {
           <div className="max-w-sm w-full rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-xl space-y-3">
             <h1 className="text-lg font-bold text-slate-900 dark:text-white">Server temporarily unreachable</h1>
             <p className="text-sm text-slate-600 dark:text-slate-300">Your session is still saved. Please retry in a moment.</p>
-            <button type="button" onClick={() => refetch()} className="inline-flex items-center justify-center rounded-xl bg-sky-600 px-4 py-2 text-sm font-semibold text-white hover:bg-sky-700 cursor-pointer">
-              Retry
+            <button type="button" disabled={isFetching} onClick={() => refetch()} className="inline-flex items-center justify-center rounded-xl bg-sky-600 px-4 py-2 text-sm font-semibold text-white hover:bg-sky-700 disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer">
+              {isFetching ? "Retrying..." : "Retry"}
             </button>
           </div>
         </div>);
@@ -100,15 +112,23 @@ class AppErrorBoundary extends Component {
     static getDerivedStateFromError(error) {
         return { hasError: true, message: error?.message || "Unexpected application error" };
     }
+    componentDidCatch(error, errorInfo) {
+        console.error("[AppErrorBoundary]", error, errorInfo);
+    }
     render() {
         if (this.state.hasError) {
             return (<div className="min-h-screen flex items-center justify-center bg-[#F8FAFC] dark:bg-[#0B1120] p-6 text-center">
-              <div className="max-w-md w-full rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-xl space-y-3">
+              <div className="max-w-md w-full rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-xl space-y-4">
                 <h1 className="text-lg font-bold text-slate-900 dark:text-white">Something went wrong</h1>
                 <p className="text-sm text-slate-600 dark:text-slate-300">{this.state.message}</p>
-                <button type="button" onClick={() => window.location.reload()} className="inline-flex items-center justify-center rounded-xl bg-sky-600 px-4 py-2 text-sm font-semibold text-white hover:bg-sky-700 cursor-pointer">
-                  Reload Page
-                </button>
+                <div className="flex items-center justify-center gap-2.5">
+                  <button type="button" onClick={() => window.location.assign("/")} className="inline-flex items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-4 py-2 text-sm font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 cursor-pointer">
+                    Go Home
+                  </button>
+                  <button type="button" onClick={() => window.location.reload()} className="inline-flex items-center justify-center rounded-xl bg-sky-600 px-4 py-2 text-sm font-semibold text-white hover:bg-sky-700 cursor-pointer">
+                    Reload Page
+                  </button>
+                </div>
               </div>
             </div>);
         }
@@ -135,84 +155,76 @@ export default function App() {
             <Route element={<ProtectedRoute>
                   <DashboardShell />
                 </ProtectedRoute>}>
-              <Route path="/dashboard" element={<ProtectedRoute allowedRoles={["ADMIN", "HR", "ACCOUNTS"]}>
+              <Route path="/dashboard" element={<RoleGate allowedRoles={["ADMIN", "HR", "ACCOUNTS"]}>
                     <DashboardPage />
-                  </ProtectedRoute>}/>
-              <Route path="/calls" element={<ProtectedRoute allowedRoles={["ADMIN"]}>
+                  </RoleGate>}/>
+              <Route path="/calls" element={<RoleGate allowedRoles={["ADMIN"]}>
                     <AdminCallsPage />
-                  </ProtectedRoute>}/>
-              <Route path="/interviews" element={<ProtectedRoute allowedRoles={["ADMIN", "HR"]}>
+                  </RoleGate>}/>
+              <Route path="/interviews" element={<RoleGate allowedRoles={["ADMIN", "HR"]}>
                     <InterviewsPage />
-                  </ProtectedRoute>}/>
-              <Route path="/onboarding" element={<ProtectedRoute allowedRoles={["ADMIN", "HR"]}>
+                  </RoleGate>}/>
+              <Route path="/onboarding" element={<RoleGate allowedRoles={["ADMIN", "HR"]}>
                     <OnboardingQueuePage />
-                  </ProtectedRoute>}/>
-              <Route path="/leads" element={<ProtectedRoute allowedRoles={["ADMIN", "HR"]}>
+                  </RoleGate>}/>
+              <Route path="/leads" element={<RoleGate allowedRoles={["ADMIN", "HR"]}>
                     <LeadsPage />
-                  </ProtectedRoute>}/>
-              <Route path="/onboarding/:id" element={<ProtectedRoute allowedRoles={["ADMIN", "HR"]}>
+                  </RoleGate>}/>
+              <Route path="/onboarding/:id" element={<RoleGate allowedRoles={["ADMIN", "HR"]}>
                     <OnboardingDetailPage />
-                  </ProtectedRoute>}/>
-              <Route path="/employees" element={<ProtectedRoute allowedRoles={["ADMIN", "HR"]}>
+                  </RoleGate>}/>
+              <Route path="/employees" element={<RoleGate allowedRoles={["ADMIN", "HR"]}>
                     <EmployeesPage />
-                  </ProtectedRoute>}/>
-              <Route path="/employees/:id" element={<ProtectedRoute allowedRoles={["ADMIN", "HR"]}>
+                  </RoleGate>}/>
+              <Route path="/employees/:id" element={<RoleGate allowedRoles={["ADMIN", "HR"]}>
                     <EmployeeProfilePage />
-                  </ProtectedRoute>}/>
-              <Route path="/attendance" element={<ProtectedRoute allowedRoles={["ADMIN", "HR"]}>
+                  </RoleGate>}/>
+              <Route path="/attendance" element={<RoleGate allowedRoles={["ADMIN", "HR"]}>
                     <AttendancePage />
-                  </ProtectedRoute>}/>
-              <Route path="/leave-requests" element={<ProtectedRoute allowedRoles={["HR"]}>
+                  </RoleGate>}/>
+              <Route path="/leave-requests" element={<RoleGate allowedRoles={["HR"]}>
                     <LeaveRequestsPage />
-                  </ProtectedRoute>}/>
-              <Route path="/holidays" element={<ProtectedRoute allowedRoles={["ADMIN", "HR"]}>
+                  </RoleGate>}/>
+              <Route path="/holidays" element={<RoleGate allowedRoles={["ADMIN", "HR"]}>
                     <HolidaysPage />
-                  </ProtectedRoute>}/>
-              <Route path="/bdm-report" element={<ProtectedRoute allowedRoles={["ADMIN"]}>
+                  </RoleGate>}/>
+              <Route path="/bdm-report" element={<RoleGate allowedRoles={["ADMIN"]}>
                     <BdmAttendanceReportPage />
-                  </ProtectedRoute>}/>
-              <Route path="/employee/dashboard" element={<ProtectedRoute allowedRoles={["EMPLOYEE"]}>
+                  </RoleGate>}/>
+              <Route path="/employee/dashboard" element={<RoleGate allowedRoles={["EMPLOYEE"]}>
                     <EmployeeDashboardPage />
-                  </ProtectedRoute>}/>
-              <Route path="/employee" element={<ProtectedRoute allowedRoles={["EMPLOYEE"]}>
+                  </RoleGate>}/>
+              <Route path="/employee" element={<RoleGate allowedRoles={["EMPLOYEE"]}>
                     <BdmAttendanceReportPage />
-                  </ProtectedRoute>}/>
-              <Route path="/employee/leaves" element={<ProtectedRoute allowedRoles={["EMPLOYEE"]}>
+                  </RoleGate>}/>
+              <Route path="/employee/leaves" element={<RoleGate allowedRoles={["EMPLOYEE"]}>
                     <EmployeeLeavesPage />
-                  </ProtectedRoute>}/>
-              <Route path="/employee/holidays" element={<ProtectedRoute allowedRoles={["EMPLOYEE"]}>
+                  </RoleGate>}/>
+              <Route path="/employee/holidays" element={<RoleGate allowedRoles={["EMPLOYEE"]}>
                     <EmployeeHolidaysPage />
-                  </ProtectedRoute>}/>
-              <Route path="/employee/slips" element={<ProtectedRoute allowedRoles={["EMPLOYEE"]}>
+                  </RoleGate>}/>
+              <Route path="/employee/slips" element={<RoleGate allowedRoles={["EMPLOYEE"]}>
                     <EmployeeSlipsPage />
-                  </ProtectedRoute>}/>
-              <Route path="/payroll" element={<ProtectedRoute allowedRoles={["ADMIN", "HR"]}>
+                  </RoleGate>}/>
+              <Route path="/payroll" element={<RoleGate allowedRoles={["ADMIN", "HR"]}>
                     <PayrollPage />
-                  </ProtectedRoute>}/>
-              <Route path="/accounts" element={<ProtectedRoute allowedRoles={["ADMIN", "ACCOUNTS"]}>
+                  </RoleGate>}/>
+              <Route path="/accounts" element={<RoleGate allowedRoles={["ADMIN", "ACCOUNTS"]}>
                     <AccountsPage />
-                  </ProtectedRoute>}/>
-              <Route path="/reports" element={<ProtectedRoute allowedRoles={["ADMIN", "HR", "ACCOUNTS"]}>
+                  </RoleGate>}/>
+              <Route path="/reports" element={<RoleGate allowedRoles={["ADMIN", "HR", "ACCOUNTS"]}>
                     <ReportsPage />
-                  </ProtectedRoute>}/>
-              <Route path="/audit-logs" element={<ProtectedRoute allowedRoles={["ADMIN"]}>
+                  </RoleGate>}/>
+              <Route path="/audit-logs" element={<RoleGate allowedRoles={["ADMIN"]}>
                     <AuditLogsPage />
-                  </ProtectedRoute>}/>
-              <Route path="/settings" element={<ProtectedRoute allowedRoles={["ADMIN"]}>
+                  </RoleGate>}/>
+              <Route path="/settings" element={<RoleGate allowedRoles={["ADMIN"]}>
                     <SettingsPage />
-                  </ProtectedRoute>}/>
-              <Route path="/announcements" element={<ProtectedRoute allowedRoles={ALL_ROLES}>
-                    <AnnouncementsPage />
-                  </ProtectedRoute>}/>
-              <Route path="/policies" element={<ProtectedRoute allowedRoles={ALL_ROLES}>
-                    <PoliciesPage />
-                  </ProtectedRoute>}/>
-              <Route path="/tickets" element={<ProtectedRoute allowedRoles={ALL_ROLES}>
-                    <TicketsPage />
-                  </ProtectedRoute>}/>
-              <Route path="/profile" element={<ProtectedRoute allowedRoles={ALL_ROLES}>
-                    <ProfilePage />
-                  </ProtectedRoute>}/>
+                  </RoleGate>}/>
+              <Route path="/announcements" element={<AnnouncementsPage />}/>
+              <Route path="/policies" element={<PoliciesPage />}/>
+              <Route path="/tickets" element={<TicketsPage />}/>
+              <Route path="/profile" element={<ProfilePage />}/>
             </Route>
           </Routes>
         </Suspense>

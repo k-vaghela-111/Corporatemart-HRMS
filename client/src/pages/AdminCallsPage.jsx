@@ -1,10 +1,19 @@
-import React, { useDeferredValue, useState } from "react";
+import React, { useMemo, useState } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { CalendarClock, FileSpreadsheet, PhoneCall, PhoneMissed, RotateCcw, Search, ThumbsDown, ThumbsUp, Video } from "lucide-react";
+import { AlertCircle, CalendarClock, FileSpreadsheet, PhoneCall, PhoneMissed, RotateCcw, Search, ThumbsDown, ThumbsUp, Video } from "lucide-react";
 import { BrandedLoader, Button, Card, Input } from "../components/ui/primitives";
 import { Pagination } from "../components/ui/pagination";
-import { getTodayDate } from "../lib/utils";
+import { apiJson } from "../lib/api";
+import { useDebounce } from "../lib/use-debounce";
+import { EMPTY_ARRAY, getTodayDate } from "../lib/utils";
 import { exportToExcel } from "../lib/export-excel";
+
+function formatDateTimeSafe(iso) {
+    if (!iso)
+        return "-";
+    const d = new Date(iso);
+    return Number.isNaN(d.getTime()) ? "-" : d.toLocaleString();
+}
 
 const CALL_BADGE = {
     INTERESTED: "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300",
@@ -23,20 +32,20 @@ const CALL_BADGE = {
 export default function AdminCallsPage() {
     const [date, setDate] = useState(getTodayDate());
     const [search, setSearch] = useState("");
-    const deferredSearch = useDeferredValue(search);
+    const debouncedSearch = useDebounce(search, 280);
     const [widgetFilter, setWidgetFilter] = useState("ALL");
     const [page, setPage] = useState(1);
     const PAGE_SIZE = 15;
 
-    const { data, isLoading } = useQuery({
-        queryKey: ["admin-calls", date, deferredSearch],
-        queryFn: () => fetch(`/api/leads/calls-overview?date=${encodeURIComponent(date)}&search=${encodeURIComponent(deferredSearch)}`, { credentials: "include" }).then((r) => r.json()),
+    const { data, isLoading, isError, error, refetch } = useQuery({
+        queryKey: ["admin-calls", date, debouncedSearch],
+        queryFn: ({ signal }) => apiJson(`/api/leads/calls-overview?date=${encodeURIComponent(date)}&search=${encodeURIComponent(debouncedSearch)}`, { signal }),
         placeholderData: keepPreviousData,
     });
 
     const summary = data?.summary || {};
-    const allCalls = data?.calls || [];
-    const calls = allCalls.filter((c) => {
+    const allCalls = data?.calls || EMPTY_ARRAY;
+    const calls = useMemo(() => allCalls.filter((c) => {
         const st = c.currentCallStatus || c.status || "PENDING";
         if (widgetFilter === "INTERESTED")
             return st === "INTERESTED" || st === "HOT" || st === "WARM";
@@ -49,7 +58,7 @@ export default function AdminCallsPage() {
         if (widgetFilter === "INTERVIEW_SCHEDULED")
             return st === "INTERVIEW_SCHEDULED" || st === "INTERVIEW_RESCHEDULED" || Boolean(c.interviewDate);
         return true;
-    });
+    }), [allCalls, widgetFilter]);
     const totalPages = Math.max(1, Math.ceil(calls.length / PAGE_SIZE));
     const safePage = Math.min(page, totalPages);
     const paginated = calls.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
@@ -60,14 +69,14 @@ export default function AdminCallsPage() {
 
     function handleExportExcel() {
         exportToExcel(`hr-calls-${date}.xlsx`, "HR Calls", [
-            { header: "Date & Time", value: (c) => (c.calledAt ? new Date(c.calledAt).toLocaleString() : "-") },
+            { header: "Date & Time", value: (c) => formatDateTimeSafe(c.calledAt) },
             { header: "Candidate Name", key: "name" },
             { header: "Phone", value: (c) => c.phone || "" },
             { header: "Email", value: (c) => c.email || "" },
             { header: "Role", value: (c) => c.interestedRole || "" },
             { header: "Call Status", value: (c) => String(c.status || "PENDING").replace(/_/g, " ") },
             { header: "Calls Count", value: (c) => c.callCount ?? 1 },
-            { header: "Screening Status", value: (c) => (c.screeningStatus && c.screeningStatus !== "NOT_SENT" ? c.screeningStatus.replace(/_/g, " ") : "Not Sent") },
+            { header: "Screening Status", value: (c) => (c.screeningStatus && c.screeningStatus !== "NOT_SENT" ? String(c.screeningStatus).replace(/_/g, " ") : "Not Sent") },
             { header: "Interview Date", value: (c) => c.interviewDate || "" },
             { header: "Interview Time", value: (c) => c.interviewTime || "" },
             { header: "Called By", value: (c) => c.calledByName || "" },
@@ -183,32 +192,47 @@ export default function AdminCallsPage() {
               <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
                 {isLoading ? (
                   <tr><td colSpan={7}><BrandedLoader label="Loading calls..."/></td></tr>
+                ) : isError ? (
+                  <tr>
+                    <td colSpan={7} className="px-4 py-10 text-center">
+                      <div className="flex flex-col items-center gap-3">
+                        <AlertCircle className="w-6 h-6 text-rose-500"/>
+                        <p className="text-sm text-rose-600 dark:text-rose-400 font-medium">
+                          {error?.message || "Failed to load HR call records."}
+                        </p>
+                        <Button type="button" size="sm" variant="outline" onClick={() => refetch()}>
+                          Retry
+                        </Button>
+                      </div>
+                    </td>
+                  </tr>
                 ) : paginated.length === 0 ? (
                   <tr><td colSpan={7} className="px-4 py-10 text-center text-slate-500">No call records found.</td></tr>
                 ) : (
                   paginated.map((c) => {
+                      const statusKey = c.status || "PENDING";
                       const linkSent = c.screeningStatus && c.screeningStatus !== "NOT_SENT";
                       return (
                         <tr key={c._id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
                           <td className="px-4 py-3 text-xs font-mono whitespace-nowrap">
-                            {new Date(c.calledAt).toLocaleString()}
+                            {formatDateTimeSafe(c.calledAt)}
                           </td>
                           <td className="px-4 py-3">
-                            <div className="font-semibold">{c.name}</div>
-                            <div className="text-xs text-slate-500">{c.phone} {c.email ? `· ${c.email}` : ""}</div>
+                            <div className="font-semibold">{c.name || "—"}</div>
+                            <div className="text-xs text-slate-500">{c.phone || ""} {c.email ? `· ${c.email}` : ""}</div>
                           </td>
                           <td className="px-4 py-3 text-xs font-semibold">{c.interestedRole || "-"}</td>
                           <td className="px-4 py-3">
-                            <span className={`inline-flex px-2.5 py-0.5 rounded-full text-xs font-bold ${CALL_BADGE[c.status] || CALL_BADGE.PENDING}`}>
-                              {c.status.replace(/_/g, " ")}
+                            <span className={`inline-flex px-2.5 py-0.5 rounded-full text-xs font-bold ${CALL_BADGE[statusKey] || CALL_BADGE.PENDING}`}>
+                              {String(statusKey).replace(/_/g, " ")}
                             </span>
                           </td>
-                          <td className="px-4 py-3 font-mono text-xs font-bold">{c.callCount}x</td>
+                          <td className="px-4 py-3 font-mono text-xs font-bold">{c.callCount ?? 0}x</td>
                           <td className="px-4 py-3">
                             <span className={`inline-flex px-2.5 py-0.5 rounded-full text-xs font-bold ${linkSent
                                 ? "bg-indigo-100 text-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-300"
                                 : "bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400"}`}>
-                              {linkSent ? c.screeningStatus.replace(/_/g, " ") : "Not Sent"}
+                              {linkSent ? String(c.screeningStatus).replace(/_/g, " ") : "Not Sent"}
                             </span>
                           </td>
                           <td className="px-4 py-3 text-xs">

@@ -12,6 +12,7 @@ import {
     ShieldCheck,
 } from "lucide-react";
 import { Button, Modal, StatusBadge } from "./ui/primitives";
+import { parseJsonSafe } from "../lib/api";
 
 function formatISTNow() {
     return new Intl.DateTimeFormat("en-IN", {
@@ -21,6 +22,16 @@ function formatISTNow() {
         second: "2-digit",
         hour12: true,
     }).format(new Date());
+}
+
+function IstClock() {
+    const [istClock, setIstClock] = useState(formatISTNow);
+    useEffect(() => {
+        setIstClock(formatISTNow());
+        const clockTimer = setInterval(() => setIstClock(formatISTNow()), 1000);
+        return () => clearInterval(clockTimer);
+    }, []);
+    return <span className="font-mono tabular-nums">{istClock} IST</span>;
 }
 
 function formatISTTimestamp(iso) {
@@ -106,10 +117,16 @@ export function WfhFacePunchModal({ open, type = "IN", onClose, onSuccess }) {
     const streamRef = useRef(null);
     const detectorRef = useRef(null);
     const faceTimerRef = useRef(null);
+    const metaTimerRef = useRef(null);
+    const detectBusyRef = useRef(false);
+    const geoReqIdRef = useRef(0);
+    const capturingRef = useRef(false);
+    const submittingRef = useRef(false);
+    const submitAbortRef = useRef(null);
+    const submitTimerRef = useRef(null);
     const previewUrlRef = useRef("");
     const mountedOpenRef = useRef(false);
 
-    const [istClock, setIstClock] = useState(formatISTNow);
     const [cameraState, setCameraState] = useState("idle"); // idle | loading | ready | error
     const [cameraError, setCameraError] = useState("");
     const [hasFaceDetector, setHasFaceDetector] = useState(false);
@@ -122,14 +139,20 @@ export function WfhFacePunchModal({ open, type = "IN", onClose, onSuccess }) {
     const [capturedBlob, setCapturedBlob] = useState(null);
     const [previewUrl, setPreviewUrl] = useState("");
     const [captureError, setCaptureError] = useState("");
+    const [capturing, setCapturing] = useState(false);
     const [submitting, setSubmitting] = useState(false);
     const [submitError, setSubmitError] = useState("");
 
     const stopCamera = useCallback(() => {
+        if (metaTimerRef.current) {
+            clearTimeout(metaTimerRef.current);
+            metaTimerRef.current = null;
+        }
         if (faceTimerRef.current) {
             clearInterval(faceTimerRef.current);
             faceTimerRef.current = null;
         }
+        detectBusyRef.current = false;
         if (streamRef.current) {
             streamRef.current.getTracks().forEach((t) => {
                 try { t.stop(); } catch {}
@@ -137,7 +160,10 @@ export function WfhFacePunchModal({ open, type = "IN", onClose, onSuccess }) {
             streamRef.current = null;
         }
         if (videoRef.current) {
-            try { videoRef.current.srcObject = null; } catch {}
+            try {
+                videoRef.current.onloadedmetadata = null;
+                videoRef.current.srcObject = null;
+            } catch {}
         }
     }, []);
 
@@ -152,6 +178,7 @@ export function WfhFacePunchModal({ open, type = "IN", onClose, onSuccess }) {
     }, []);
 
     const fetchLocation = useCallback(() => {
+        const reqId = ++geoReqIdRef.current;
         if (typeof navigator === "undefined" || !navigator.geolocation) {
             setGeoState("error");
             setGeoError("Geolocation is not supported on this device/browser.");
@@ -166,6 +193,8 @@ export function WfhFacePunchModal({ open, type = "IN", onClose, onSuccess }) {
         setGeoError("");
         navigator.geolocation.getCurrentPosition(
             (pos) => {
+                if (reqId !== geoReqIdRef.current || !mountedOpenRef.current)
+                    return;
                 const lat = Number(pos.coords?.latitude);
                 const lng = Number(pos.coords?.longitude);
                 const accuracy = Number(pos.coords?.accuracy || 0);
@@ -178,6 +207,8 @@ export function WfhFacePunchModal({ open, type = "IN", onClose, onSuccess }) {
                 setGeoState("ready");
             },
             (err) => {
+                if (reqId !== geoReqIdRef.current || !mountedOpenRef.current)
+                    return;
                 setGeoState("error");
                 setGeoError(getGeoErrorMessage(err));
             },
@@ -219,8 +250,19 @@ export function WfhFacePunchModal({ open, type = "IN", onClose, onSuccess }) {
             video.srcObject = stream;
             await new Promise((resolve) => {
                 if (video.readyState >= 1) return resolve();
-                video.onloadedmetadata = () => resolve();
-                setTimeout(resolve, 1500);
+                let done = false;
+                const finish = () => {
+                    if (done) return;
+                    done = true;
+                    if (metaTimerRef.current) {
+                        clearTimeout(metaTimerRef.current);
+                        metaTimerRef.current = null;
+                    }
+                    video.onloadedmetadata = null;
+                    resolve();
+                };
+                video.onloadedmetadata = finish;
+                metaTimerRef.current = setTimeout(finish, 1500);
             });
             await video.play().catch(() => null);
             if (!mountedOpenRef.current) {
@@ -237,13 +279,20 @@ export function WfhFacePunchModal({ open, type = "IN", onClose, onSuccess }) {
                     setHasFaceDetector(true);
                     faceTimerRef.current = setInterval(async () => {
                         const v = videoRef.current;
-                        if (!v || v.readyState < 2 || !detectorRef.current) return;
+                        if (!mountedOpenRef.current || detectBusyRef.current || !v || v.readyState < 2 || !detectorRef.current)
+                            return;
+                        detectBusyRef.current = true;
                         try {
                             const faces = await detectorRef.current.detect(v);
-                            setFaceCount(Array.isArray(faces) ? faces.length : 0);
+                            if (mountedOpenRef.current) {
+                                setFaceCount(Array.isArray(faces) ? faces.length : 0);
+                            }
                         }
                         catch {
                             // Ignore transient detector errors
+                        }
+                        finally {
+                            detectBusyRef.current = false;
                         }
                     }, 550);
                 }
@@ -266,6 +315,17 @@ export function WfhFacePunchModal({ open, type = "IN", onClose, onSuccess }) {
     useEffect(() => {
         if (!open) {
             mountedOpenRef.current = false;
+            geoReqIdRef.current++;
+            if (submitTimerRef.current) {
+                clearTimeout(submitTimerRef.current);
+                submitTimerRef.current = null;
+            }
+            if (submitAbortRef.current) {
+                submitAbortRef.current.abort();
+                submitAbortRef.current = null;
+            }
+            capturingRef.current = false;
+            setCapturing(false);
             stopCamera();
             clearPreview();
             setSubmitError("");
@@ -280,19 +340,27 @@ export function WfhFacePunchModal({ open, type = "IN", onClose, onSuccess }) {
         mountedOpenRef.current = true;
         setSubmitError("");
         setCaptureError("");
-        setIstClock(formatISTNow());
-        const clockTimer = setInterval(() => setIstClock(formatISTNow()), 1000);
         startCamera();
         fetchLocation();
         return () => {
             mountedOpenRef.current = false;
-            clearInterval(clockTimer);
+            geoReqIdRef.current++;
+            if (submitTimerRef.current) {
+                clearTimeout(submitTimerRef.current);
+                submitTimerRef.current = null;
+            }
+            if (submitAbortRef.current) {
+                submitAbortRef.current.abort();
+                submitAbortRef.current = null;
+            }
             stopCamera();
             clearPreview();
         };
     }, [open, startCamera, fetchLocation, stopCamera, clearPreview]);
 
     async function handleCapture() {
+        if (capturingRef.current || submittingRef.current)
+            return;
         setCaptureError("");
         setSubmitError("");
         const video = videoRef.current;
@@ -308,75 +376,111 @@ export function WfhFacePunchModal({ open, type = "IN", onClose, onSuccess }) {
             setCaptureError("Multiple faces detected. Only the employee should be in frame.");
             return;
         }
-        const maxSide = 480;
-        const vw = video.videoWidth;
-        const vh = video.videoHeight;
-        const scale = Math.min(1, maxSide / Math.max(vw, vh));
-        const cw = Math.max(160, Math.round(vw * scale));
-        const ch = Math.max(120, Math.round(vh * scale));
-        const canvas = canvasRef.current || document.createElement("canvas");
-        canvas.width = cw;
-        canvas.height = ch;
-        const ctx = canvas.getContext("2d");
-        if (!ctx) {
-            setCaptureError("Could not capture image frame. Please retry.");
-            return;
-        }
-        // Mirror horizontally to match the live selfie preview
-        ctx.save();
-        ctx.translate(cw, 0);
-        ctx.scale(-1, 1);
-        ctx.drawImage(video, 0, 0, cw, ch);
-        ctx.restore();
+        capturingRef.current = true;
+        setCapturing(true);
+        try {
+            const maxSide = 480;
+            const vw = video.videoWidth;
+            const vh = video.videoHeight;
+            const scale = Math.min(1, maxSide / Math.max(vw, vh));
+            const cw = Math.max(160, Math.round(vw * scale));
+            const ch = Math.max(120, Math.round(vh * scale));
+            const canvas = canvasRef.current || document.createElement("canvas");
+            canvas.width = cw;
+            canvas.height = ch;
+            const ctx = canvas.getContext("2d");
+            if (!ctx) {
+                setCaptureError("Could not capture image frame. Please retry.");
+                return;
+            }
+            // Mirror horizontally to match the live selfie preview
+            ctx.save();
+            ctx.translate(cw, 0);
+            ctx.scale(-1, 1);
+            ctx.drawImage(video, 0, 0, cw, ch);
+            ctx.restore();
 
-        const quality = checkImageBrightnessAndVariance(ctx, cw, ch);
-        if (!quality.ok) {
-            setCaptureError(quality.reason);
-            return;
-        }
+            const quality = checkImageBrightnessAndVariance(ctx, cw, ch);
+            if (!quality.ok) {
+                setCaptureError(quality.reason);
+                return;
+            }
 
-        if (hasFaceDetector && detectorRef.current) {
-            try {
-                const faces = await detectorRef.current.detect(canvas);
-                if (!faces || faces.length === 0) {
-                    setCaptureError("Face not clearly visible in snapshot. Center your face inside the oval and retry.");
-                    return;
+            if (hasFaceDetector && detectorRef.current) {
+                try {
+                    const faces = await detectorRef.current.detect(canvas);
+                    if (!mountedOpenRef.current)
+                        return;
+                    if (!faces || faces.length === 0) {
+                        setCaptureError("Face not clearly visible in snapshot. Center your face inside the oval and retry.");
+                        return;
+                    }
+                    if (faces.length > 1) {
+                        setCaptureError("Multiple faces detected in snapshot. Keep only your face in frame.");
+                        return;
+                    }
                 }
-                if (faces.length > 1) {
-                    setCaptureError("Multiple faces detected in snapshot. Keep only your face in frame.");
-                    return;
+                catch {
+                    // Keep snapshot if FaceDetector throws on canvas element
                 }
             }
-            catch {
-                // Keep snapshot if FaceDetector throws on canvas element
-            }
-        }
 
-        canvas.toBlob(
-            (blob) => {
-                if (!blob || blob.size < 512) {
-                    setCaptureError("Captured photo was invalid or too small. Please retry.");
-                    return;
-                }
-                if (blob.size > 2 * 1024 * 1024) {
-                    setCaptureError("Captured photo exceeded 2 MB limit. Please retry.");
-                    return;
-                }
-                clearPreview();
-                const url = URL.createObjectURL(blob);
-                previewUrlRef.current = url;
-                setPreviewUrl(url);
-                setCapturedBlob(blob);
-            },
-            "image/jpeg",
-            0.78
-        );
+            if (!mountedOpenRef.current)
+                return;
+
+            await new Promise((resolve) => {
+                canvas.toBlob(
+                    (blob) => {
+                        try {
+                            if (!blob || blob.size < 512) {
+                                if (mountedOpenRef.current)
+                                    setCaptureError("Captured photo was invalid or too small. Please retry.");
+                                return;
+                            }
+                            if (blob.size > 2 * 1024 * 1024) {
+                                if (mountedOpenRef.current)
+                                    setCaptureError("Captured photo exceeded 2 MB limit. Please retry.");
+                                return;
+                            }
+                            if (!mountedOpenRef.current) {
+                                return;
+                            }
+                            clearPreview();
+                            const url = URL.createObjectURL(blob);
+                            if (!mountedOpenRef.current) {
+                                URL.revokeObjectURL(url);
+                                return;
+                            }
+                            previewUrlRef.current = url;
+                            setPreviewUrl(url);
+                            setCapturedBlob(blob);
+                        }
+                        finally {
+                            resolve();
+                        }
+                    },
+                    "image/jpeg",
+                    0.78
+                );
+            });
+        }
+        finally {
+            capturingRef.current = false;
+            if (mountedOpenRef.current)
+                setCapturing(false);
+        }
     }
 
     async function handleSubmit() {
-        if (submitting || !capturedBlob || !coords) return;
+        if (submittingRef.current || submitting || !capturedBlob || !coords) return;
+        submittingRef.current = true;
         setSubmitting(true);
         setSubmitError("");
+        const controller = new AbortController();
+        submitAbortRef.current = controller;
+        submitTimerRef.current = setTimeout(() => {
+            controller.abort();
+        }, 30_000);
         try {
             const fd = new FormData();
             fd.append("type", type);
@@ -388,33 +492,51 @@ export function WfhFacePunchModal({ open, type = "IN", onClose, onSuccess }) {
                 method: "POST",
                 credentials: "include",
                 body: fd,
+                signal: controller.signal,
             });
-            const data = await res.json().catch(() => ({}));
+            const data = await parseJsonSafe(res);
             if (!res.ok) {
-                setSubmitError(data.error || `Failed to record WFH ${type === "IN" ? "check-in" : "check-out"}.`);
+                if (mountedOpenRef.current)
+                    setSubmitError(data.error || `Failed to record WFH ${type === "IN" ? "check-in" : "check-out"}.`);
                 return;
             }
             stopCamera();
             clearPreview();
             onSuccess?.(data);
         }
-        catch {
-            setSubmitError("Network error while submitting attendance. Please check connection and retry.");
+        catch (err) {
+            if (mountedOpenRef.current) {
+                setSubmitError(
+                    err?.name === "AbortError"
+                        ? "Request timed out after 30 seconds. Please check connection and retry."
+                        : "Network error while submitting attendance. Please check connection and retry."
+                );
+            }
         }
         finally {
-            setSubmitting(false);
+            if (submitTimerRef.current) {
+                clearTimeout(submitTimerRef.current);
+                submitTimerRef.current = null;
+            }
+            if (submitAbortRef.current === controller) {
+                submitAbortRef.current = null;
+            }
+            submittingRef.current = false;
+            if (mountedOpenRef.current)
+                setSubmitting(false);
         }
     }
 
-    const canCapture = cameraState === "ready" && (!hasFaceDetector || faceCount === null || faceCount === 1);
+    const canCapture = cameraState === "ready" && !capturing && (!hasFaceDetector || faceCount === null || faceCount === 1);
     const canSubmit = Boolean(capturedBlob && coords && geoState === "ready" && !submitting);
     const isOut = type === "OUT";
 
     return (
       <Modal
         open={open}
+        disableClose={submitting}
         onClose={() => {
-            if (!submitting) {
+            if (!submitting && !submittingRef.current) {
                 stopCamera();
                 clearPreview();
                 onClose?.();
@@ -427,7 +549,7 @@ export function WfhFacePunchModal({ open, type = "IN", onClose, onSuccess }) {
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-sky-50 dark:bg-sky-950/40 border border-sky-200 dark:border-sky-800 px-3.5 py-2.5 text-xs">
             <div className="flex items-center gap-2 font-semibold text-sky-900 dark:text-sky-200">
               <Clock className="w-4 h-4 text-sky-600 shrink-0"/>
-              <span className="font-mono tabular-nums">{istClock} IST</span>
+              <IstClock />
             </div>
             <span className="text-sky-700 dark:text-sky-300 font-medium">
               Shift 09:30–18:30 · Grace 09:45 · 9 hrs
@@ -554,8 +676,8 @@ export function WfhFacePunchModal({ open, type = "IN", onClose, onSuccess }) {
               Cancel
             </Button>
             {!previewUrl ? (
-              <Button type="button" disabled={!canCapture} onClick={handleCapture}>
-                <Camera className="w-4 h-4"/> Capture Face
+              <Button type="button" disabled={!canCapture} loading={capturing} onClick={handleCapture}>
+                {!capturing && <Camera className="w-4 h-4"/>} {capturing ? "Capturing..." : "Capture Face"}
               </Button>
             ) : (
               <>

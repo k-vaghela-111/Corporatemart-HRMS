@@ -1,20 +1,26 @@
-import { useDeferredValue, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Search, Eye, AlertCircle, FileSpreadsheet, RotateCcw } from "lucide-react";
-import { BrandedLoader, Button, Card, Input, Select, StatusBadge, } from "../components/ui/primitives";
+import { BrandedLoader, Button, Card, ConfirmModal, Input, Select, StatusBadge, } from "../components/ui/primitives";
 import { Pagination } from "../components/ui/pagination";
 import { WorkModeToggle } from "../components/work-mode-toggle";
 import { useToast } from "../components/providers";
-import { DEPARTMENTS, DEPARTMENT_ROLES, formatINR } from "../lib/utils";
+import { apiJson, parseJsonSafe } from "../lib/api";
+import { useDebounce } from "../lib/use-debounce";
+import { DEPARTMENTS, DEPARTMENT_ROLES, EMPTY_ARRAY, formatINR } from "../lib/utils";
 import { exportToExcel } from "../lib/export-excel";
 import { AUTH_ME_QUERY_OPTIONS } from "../lib/auth-query";
 export default function EmployeesPage() {
     const qc = useQueryClient();
     const { toast } = useToast();
     const [togglingModeId, setTogglingModeId] = useState("");
+    const [workModeConfirm, setWorkModeConfirm] = useState(null);
+    const [exporting, setExporting] = useState(false);
+    const toggleLockRef = useRef(false);
+    const exportLockRef = useRef(false);
     const [search, setSearch] = useState("");
-    const deferredSearch = useDeferredValue(search);
+    const debouncedSearch = useDebounce(search, 280);
     const [department, setDepartment] = useState("ALL");
     const [roleFilter, setRoleFilter] = useState("ALL");
     const [status, setStatus] = useState("ACTIVE");
@@ -25,15 +31,15 @@ export default function EmployeesPage() {
     const PAGE_SIZE = 10;
     useEffect(() => {
         setPage(1);
-    }, [deferredSearch, department, roleFilter, status, empTypeFilter, workModeFilter, docsFilter]);
+    }, [debouncedSearch, department, roleFilter, status, empTypeFilter, workModeFilter, docsFilter]);
     const { data: meData } = useQuery(AUTH_ME_QUERY_OPTIONS);
     const isAdmin = meData?.user?.role === "ADMIN";
-    const { data, isLoading } = useQuery({
-        queryKey: ["employees", deferredSearch, department, status],
-        queryFn: () => fetch(`/api/employees?search=${encodeURIComponent(deferredSearch)}&department=${encodeURIComponent(department)}&status=${encodeURIComponent(status)}`, { credentials: "include" }).then((r) => r.json()),
+    const { data, isLoading, isError, error, refetch } = useQuery({
+        queryKey: ["employees", debouncedSearch, department, status],
+        queryFn: ({ signal }) => apiJson(`/api/employees?search=${encodeURIComponent(debouncedSearch)}&department=${encodeURIComponent(department)}&status=${encodeURIComponent(status)}`, { signal }),
         placeholderData: keepPreviousData,
     });
-    const rawEmployees = data?.employees || [];
+    const rawEmployees = data?.employees || EMPTY_ARRAY;
     const departmentOptions = useMemo(() => {
         const legacy = rawEmployees.map((e) => e.employment?.department).filter((d) => d && !DEPARTMENTS.includes(d));
         return [...DEPARTMENTS, ...Array.from(new Set(legacy)).sort()];
@@ -78,9 +84,10 @@ export default function EmployeesPage() {
         setDocsFilter("ALL");
     }
     async function toggleWorkMode(emp, nextIsWfh) {
-        if (!isAdmin || togglingModeId)
+        if (!isAdmin || toggleLockRef.current || !emp)
             return;
         const nextMode = nextIsWfh ? "WFH" : "OFFICE";
+        toggleLockRef.current = true;
         setTogglingModeId(emp._id);
         try {
             const res = await fetch(`/api/employees/${emp._id}`, {
@@ -89,43 +96,56 @@ export default function EmployeesPage() {
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({ employment: { workMode: nextMode } }),
             });
-            const d = await res.json().catch(() => ({}));
+            const d = await parseJsonSafe(res);
             if (!res.ok) {
                 toast(d.error || "Failed to update Work Mode", "error");
                 return;
             }
             toast(`${emp.personal?.fullName || emp.employeeCode} set to ${nextMode === "WFH" ? "Work From Home (WFH)" : "Office"}`, "success");
+            setWorkModeConfirm(null);
             qc.invalidateQueries({ queryKey: ["employees"] });
             qc.invalidateQueries({ queryKey: ["employee-detail", emp._id] });
             qc.invalidateQueries({ queryKey: ["attendance"] });
-            qc.invalidateQueries({ queryKey: ["bdm-report"] });
             qc.invalidateQueries({ queryKey: ["wfh-today"] });
-            qc.invalidateQueries({ queryKey: ["employee-me"] });
         }
         catch {
             toast("Network error while updating Work Mode", "error");
         }
         finally {
+            toggleLockRef.current = false;
             setTogglingModeId("");
         }
     }
-    function handleExportExcel() {
-        exportToExcel("employees-directory.xlsx", "Employees", [
-            { header: "Emp ID", key: "employeeCode" },
-            { header: "Branch", value: (e) => e.branch === "CHENNAI" ? "Chennai" : "Ahmedabad" },
-            { header: "Full Name", value: (e) => e.personal?.fullName || "" },
-            { header: "Email", value: (e) => e.personal?.email || "" },
-            { header: "Phone", value: (e) => e.personal?.phone || "" },
-            { header: "Department", value: (e) => e.employment?.department || "" },
-            { header: "Designation", value: (e) => e.employment?.designation || "" },
-            { header: "Work Mode", value: (e) => e.employment?.workMode === "WFH" ? "WFH" : "Office" },
-            { header: "Date of Joining", value: (e) => e.employment?.dateOfJoining || "" },
-            { header: "Monthly Gross (INR)", value: (e) => e.salaryStructure ? Number((e.salaryStructure.monthlyGrossPaise / 100).toFixed(2)) : 0 },
-            { header: "Bank Name", value: (e) => e.bank?.bankName || "" },
-            { header: "IFSC", value: (e) => e.bank?.ifsc || "" },
-            { header: "Missing Docs", value: (e) => e.missingDocs?.length ? e.missingDocs.join(", ") : "Complete" },
-            { header: "Status", key: "status" },
-        ], employees);
+    async function handleExportExcel() {
+        if (exportLockRef.current || !employees.length)
+            return;
+        exportLockRef.current = true;
+        setExporting(true);
+        try {
+            await Promise.resolve(exportToExcel("employees-directory.xlsx", "Employees", [
+                { header: "Emp ID", key: "employeeCode" },
+                { header: "Branch", value: (e) => e.branch === "CHENNAI" ? "Chennai" : "Ahmedabad" },
+                { header: "Full Name", value: (e) => e.personal?.fullName || "" },
+                { header: "Email", value: (e) => e.personal?.email || "" },
+                { header: "Phone", value: (e) => e.personal?.phone || "" },
+                { header: "Department", value: (e) => e.employment?.department || "" },
+                { header: "Designation", value: (e) => e.employment?.designation || "" },
+                { header: "Work Mode", value: (e) => e.employment?.workMode === "WFH" ? "WFH" : "Office" },
+                { header: "Date of Joining", value: (e) => e.employment?.dateOfJoining || "" },
+                { header: "Monthly Gross (INR)", value: (e) => e.salaryStructure ? Number((e.salaryStructure.monthlyGrossPaise / 100).toFixed(2)) : 0 },
+                { header: "Bank Name", value: (e) => e.bank?.bankName || "" },
+                { header: "IFSC", value: (e) => e.bank?.ifsc || "" },
+                { header: "Missing Docs", value: (e) => e.missingDocs?.length ? e.missingDocs.join(", ") : "Complete" },
+                { header: "Status", key: "status" },
+            ], employees));
+        }
+        catch {
+            toast("Failed to export employees Excel file", "error");
+        }
+        finally {
+            exportLockRef.current = false;
+            setExporting(false);
+        }
     }
     return (<div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -136,7 +156,7 @@ export default function EmployeesPage() {
           </p>
         </div>
         {isAdmin && (
-          <Button variant="outline" onClick={handleExportExcel} disabled={!employees.length}>
+          <Button variant="outline" onClick={handleExportExcel} loading={exporting} disabled={!employees.length || exporting}>
             <FileSpreadsheet className="w-4 h-4 text-emerald-600"/> Export Excel
           </Button>
         )}
@@ -191,6 +211,13 @@ export default function EmployeesPage() {
           </p>)}
       </Card>
 
+      {isError && (
+        <div className="rounded-xl border border-rose-200 bg-rose-50 dark:border-rose-800 dark:bg-rose-950/40 px-4 py-3 text-xs flex items-center justify-between gap-2 text-rose-800 dark:text-rose-200">
+          <span>{error?.message || "Failed to load employees."}</span>
+          <Button type="button" size="sm" variant="outline" onClick={() => refetch()}>Retry</Button>
+        </div>
+      )}
+
       <Card className="overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-sm text-left">
@@ -210,6 +237,11 @@ export default function EmployeesPage() {
               {isLoading ? (<tr>
                   <td colSpan={8}>
                     <BrandedLoader label="Loading employee directory..."/>
+                  </td>
+                </tr>) : isError && !data ? (<tr>
+                  <td colSpan={8} className="px-4 py-10 text-center text-slate-500 space-y-2">
+                    <p>{error?.message || "Unable to fetch employee directory."}</p>
+                    <Button type="button" size="sm" variant="outline" onClick={() => refetch()}>Retry</Button>
                   </td>
                 </tr>) : paginatedEmployees.length === 0 ? (<tr>
                   <td colSpan={8} className="px-4 py-10 text-center text-slate-500">
@@ -251,7 +283,8 @@ export default function EmployeesPage() {
                             compact
                             checked={e.employment?.workMode === "WFH"}
                             loading={togglingModeId === e._id}
-                            onToggle={(nextIsWfh) => toggleWorkMode(e, nextIsWfh)}
+                            disabled={Boolean(togglingModeId)}
+                            onToggle={(nextIsWfh) => setWorkModeConfirm({ emp: e, nextIsWfh })}
                           />
                         ) : (
                           <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold ${e.employment?.workMode === "WFH"
@@ -277,5 +310,17 @@ export default function EmployeesPage() {
         </div>
         <Pagination page={safePage} totalItems={employees.length} pageSize={PAGE_SIZE} onPageChange={setPage}/>
       </Card>
+
+      <ConfirmModal
+        open={Boolean(workModeConfirm)}
+        onClose={() => { if (!togglingModeId) setWorkModeConfirm(null); }}
+        title="Change Work Mode"
+        message={workModeConfirm
+            ? `Switch ${workModeConfirm.emp.personal?.fullName || workModeConfirm.emp.employeeCode} to ${workModeConfirm.nextIsWfh ? "Work From Home (WFH — Face Scan + GPS)" : "Office (Biometric / PagarGuru)"}?`
+            : ""}
+        confirmLabel={workModeConfirm?.nextIsWfh ? "Switch to WFH" : "Switch to Office"}
+        loading={Boolean(togglingModeId)}
+        onConfirm={() => workModeConfirm ? toggleWorkMode(workModeConfirm.emp, workModeConfirm.nextIsWfh) : undefined}
+      />
     </div>);
 }

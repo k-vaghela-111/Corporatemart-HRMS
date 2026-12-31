@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useState } from "react";
 import { useParams } from "react-router-dom";
 import { Camera, CheckCircle2, RefreshCw, Square, Upload, Video } from "lucide-react";
-import { BrandedLoader, Button, Card } from "../components/ui/primitives";
+import { BrandedLoader, Button, Card, ConfirmModal } from "../components/ui/primitives";
+import { parseJsonSafe } from "../lib/api";
 
 export default function IntroVideoPage() {
     const { token } = useParams();
@@ -18,18 +19,23 @@ export default function IntroVideoPage() {
     const [selectedFile, setSelectedFile] = useState(null);
     const [uploading, setUploading] = useState(false);
     const [submitted, setSubmitted] = useState(false);
+    const [confirmRetakeOpen, setConfirmRetakeOpen] = useState(false);
 
     const liveVideoRef = useRef(null);
     const streamRef = useRef(null);
     const recorderRef = useRef(null);
     const chunksRef = useRef([]);
     const timerRef = useRef(null);
+    const mountedRef = useRef(true);
+    const startingCameraRef = useRef(false);
+    const submittingRef = useRef(false);
 
     useEffect(() => {
+        mountedRef.current = true;
         let active = true;
         fetch(`/api/leads/intro/${encodeURIComponent(token || "")}`)
             .then(async (r) => {
-                const d = await r.json().catch(() => ({}));
+                const d = await parseJsonSafe(r);
                 if (!r.ok)
                     throw new Error(d.error || "Invalid link");
                 if (active) {
@@ -49,6 +55,7 @@ export default function IntroVideoPage() {
             });
         return () => {
             active = false;
+            mountedRef.current = false;
             stopCamera();
         };
     }, [token]);
@@ -65,16 +72,32 @@ export default function IntroVideoPage() {
             clearInterval(timerRef.current);
             timerRef.current = null;
         }
+        if (recorderRef.current && recorderRef.current.state !== "inactive") {
+            try {
+                recorderRef.current.onstop = null;
+                recorderRef.current.stop();
+            }
+            catch {
+                // Ignore recorder stop errors during cleanup
+            }
+            recorderRef.current = null;
+        }
         if (streamRef.current) {
             for (const track of streamRef.current.getTracks()) {
                 track.stop();
             }
             streamRef.current = null;
         }
-        setCameraReady(false);
+        if (mountedRef.current) {
+            setRecording(false);
+            setCameraReady(false);
+        }
     }
 
     async function startCamera() {
+        if (startingCameraRef.current || streamRef.current)
+            return;
+        startingCameraRef.current = true;
         setError("");
         try {
             if (!navigator.mediaDevices?.getUserMedia) {
@@ -84,6 +107,12 @@ export default function IntroVideoPage() {
                 video: { facingMode: "user", width: { ideal: 640 }, height: { ideal: 480 } },
                 audio: true,
             });
+            if (!mountedRef.current) {
+                for (const track of stream.getTracks()) {
+                    track.stop();
+                }
+                return;
+            }
             streamRef.current = stream;
             if (liveVideoRef.current) {
                 liveVideoRef.current.srcObject = stream;
@@ -91,13 +120,20 @@ export default function IntroVideoPage() {
             setCameraReady(true);
         }
         catch (err) {
-            setError(err instanceof Error ? err.message : "Unable to access camera & microphone. You can upload a video file instead.");
-            setMode("upload");
+            if (mountedRef.current) {
+                setError(err instanceof Error ? err.message : "Unable to access camera & microphone. You can upload a video file instead.");
+                setMode("upload");
+            }
+        }
+        finally {
+            startingCameraRef.current = false;
         }
     }
 
     function startRecording() {
         if (!streamRef.current)
+            return;
+        if (recorderRef.current && recorderRef.current.state === "recording")
             return;
         setError("");
         chunksRef.current = [];
@@ -123,6 +159,8 @@ export default function IntroVideoPage() {
                 chunksRef.current.push(ev.data);
         };
         rec.onstop = () => {
+            if (!mountedRef.current)
+                return;
             const rawType = rec.mimeType || chosenMime || "video/webm";
             const cleanType = rawType.split(";")[0].trim() || "video/webm";
             const blob = new Blob(chunksRef.current, { type: cleanType });
@@ -133,14 +171,20 @@ export default function IntroVideoPage() {
         rec.start(500);
         setRecording(true);
         setElapsed(0);
+        let seconds = 0;
+        if (timerRef.current) {
+            clearInterval(timerRef.current);
+        }
         timerRef.current = setInterval(() => {
-            setElapsed((prev) => {
-                if (prev + 1 >= 60) {
-                    stopRecording();
-                    return 60;
-                }
-                return prev + 1;
-            });
+            seconds += 1;
+            if (seconds >= 60) {
+                if (mountedRef.current)
+                    setElapsed(60);
+                stopRecording();
+                return;
+            }
+            if (mountedRef.current)
+                setElapsed(seconds);
         }, 1000);
     }
 
@@ -156,6 +200,8 @@ export default function IntroVideoPage() {
     }
 
     function handleRetake() {
+        setConfirmRetakeOpen(false);
+        setError("");
         setRecordedBlob(null);
         setSelectedFile(null);
         if (previewUrl) {
@@ -165,7 +211,25 @@ export default function IntroVideoPage() {
         startCamera();
     }
 
+    function getVideoExtension(fileOrBlob) {
+        const mime = String(fileOrBlob?.type || "").toLowerCase();
+        if (mime.includes("quicktime"))
+            return "mov";
+        if (mime.includes("mp4"))
+            return "mp4";
+        if (mime.includes("webm"))
+            return "webm";
+        const name = String(fileOrBlob?.name || "").toLowerCase();
+        if (name.endsWith(".mov"))
+            return "mov";
+        if (name.endsWith(".mp4"))
+            return "mp4";
+        return "webm";
+    }
+
     async function handleSubmitVideo() {
+        if (submittingRef.current || uploading)
+            return;
         const videoToUpload = mode === "record" ? recordedBlob : selectedFile;
         if (!videoToUpload) {
             setError("Please record or choose a video first.");
@@ -175,28 +239,33 @@ export default function IntroVideoPage() {
             setError("Video exceeds 12 MB limit. Please record a shorter clip (under 60 seconds).");
             return;
         }
+        submittingRef.current = true;
         setError("");
         setUploading(true);
         try {
             const fd = new FormData();
-            const ext = videoToUpload.type?.includes("mp4") ? "mp4" : "webm";
+            const ext = getVideoExtension(videoToUpload);
             fd.append("video", videoToUpload, `intro.${ext}`);
             const res = await fetch(`/api/leads/intro/${encodeURIComponent(token || "")}/upload`, {
                 method: "POST",
                 body: fd,
             });
-            const d = await res.json().catch(() => ({}));
+            const d = await parseJsonSafe(res);
             if (!res.ok) {
                 throw new Error(d.error || "Failed to upload video");
             }
-            setSubmitted(true);
+            if (mountedRef.current)
+                setSubmitted(true);
             stopCamera();
         }
         catch (err) {
-            setError(err instanceof Error ? err.message : "Upload failed");
+            if (mountedRef.current)
+                setError(err instanceof Error ? err.message : "Upload failed");
         }
         finally {
-            setUploading(false);
+            submittingRef.current = false;
+            if (mountedRef.current)
+                setUploading(false);
         }
     }
 
@@ -244,6 +313,7 @@ export default function IntroVideoPage() {
                   <Button
                     type="button"
                     variant={mode === "record" ? "primary" : "outline"}
+                    disabled={uploading || recording}
                     onClick={() => { setMode("record"); setError(""); }}
                   >
                     <Camera className="w-4 h-4"/> Record Camera
@@ -251,6 +321,7 @@ export default function IntroVideoPage() {
                   <Button
                     type="button"
                     variant={mode === "upload" ? "primary" : "outline"}
+                    disabled={uploading || recording}
                     onClick={() => { stopCamera(); setMode("upload"); setError(""); }}
                   >
                     <Upload className="w-4 h-4"/> Upload Video
@@ -293,10 +364,10 @@ export default function IntroVideoPage() {
                       )}
                       {previewUrl && (
                         <>
-                          <Button type="button" variant="outline" onClick={handleRetake}>
+                          <Button type="button" variant="outline" disabled={uploading} onClick={() => setConfirmRetakeOpen(true)}>
                             <RefreshCw className="w-4 h-4"/> Retake
                           </Button>
-                          <Button type="button" onClick={handleSubmitVideo} disabled={uploading}>
+                          <Button type="button" onClick={handleSubmitVideo} loading={uploading}>
                             {uploading ? "Sending..." : "Send Intro Video to HR"}
                           </Button>
                         </>
@@ -305,7 +376,7 @@ export default function IntroVideoPage() {
                   </div>
                 ) : (
                   <div className="space-y-4">
-                    <label className="block rounded-xl border-2 border-dashed border-slate-300 dark:border-slate-700 p-6 text-center cursor-pointer hover:border-sky-500 transition-colors">
+                    <label className={`block rounded-xl border-2 border-dashed border-slate-300 dark:border-slate-700 p-6 text-center transition-colors ${uploading ? "opacity-60 cursor-not-allowed" : "cursor-pointer hover:border-sky-500"}`}>
                       <Upload className="w-8 h-8 text-slate-400 mx-auto mb-2"/>
                       <p className="text-sm font-semibold">
                         {selectedFile ? selectedFile.name : "Choose video file (MP4, WebM, MOV · max 12 MB)"}
@@ -314,14 +385,25 @@ export default function IntroVideoPage() {
                         type="file"
                         accept="video/mp4,video/webm,video/quicktime"
                         className="hidden"
+                        disabled={uploading}
                         onChange={(e) => {
                             const f = e.target.files?.[0] || null;
+                            e.target.value = "";
+                            if (!f) {
+                                setSelectedFile(null);
+                                return;
+                            }
+                            if (f.size > 12 * 1024 * 1024) {
+                                setSelectedFile(null);
+                                setError("Video exceeds 12 MB limit. Please choose a smaller file.");
+                                return;
+                            }
                             setSelectedFile(f);
                             setError("");
                         }}
                       />
                     </label>
-                    <Button type="button" className="w-full" onClick={handleSubmitVideo} disabled={!selectedFile || uploading}>
+                    <Button type="button" className="w-full" onClick={handleSubmitVideo} disabled={!selectedFile} loading={uploading}>
                       {uploading ? "Uploading Video..." : "Send Intro Video to HR"}
                     </Button>
                   </div>
@@ -332,6 +414,15 @@ export default function IntroVideoPage() {
             )}
           </Card>
         </div>
+        <ConfirmModal
+          open={confirmRetakeOpen}
+          onClose={() => setConfirmRetakeOpen(false)}
+          onConfirm={handleRetake}
+          title="Discard Recorded Video?"
+          message="Retaking will permanently discard your current recorded video clip and reopen the camera."
+          confirmLabel="Discard & Retake"
+          variant="danger"
+        />
       </div>
     );
 }

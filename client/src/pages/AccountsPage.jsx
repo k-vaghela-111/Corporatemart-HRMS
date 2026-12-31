@@ -1,10 +1,15 @@
-import React, { useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import React, { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle, Download, ExternalLink, FileText, RotateCcw, Send, FileSpreadsheet, Eye, Search, } from "lucide-react";
 import { BrandedLoader, Button, Card, ConfirmModal, Input, Label, Modal, Select, StatusBadge, Textarea, } from "../components/ui/primitives";
+import { Pagination } from "../components/ui/pagination";
 import { useToast } from "../components/providers";
-import { DEPARTMENTS, formatINR, getTodayDate } from "../lib/utils";
+import { apiJson, parseJsonSafe } from "../lib/api";
+import { DEPARTMENTS, EMPTY_ARRAY, formatINR, getTodayDate } from "../lib/utils";
 import { exportToExcel } from "../lib/export-excel";
+
+const PAGE_SIZE = 15;
+
 export default function AccountsPage() {
     const qc = useQueryClient();
     const { toast } = useToast();
@@ -18,37 +23,56 @@ export default function AccountsPage() {
     const [paymentMode, setPaymentMode] = useState("BANK_TRANSFER");
     const [utrReference, setUtrReference] = useState("");
     const [paying, setPaying] = useState(false);
+    const [verifying, setVerifying] = useState(false);
+    const [returning, setReturning] = useState(false);
     const [returnOpen, setReturnOpen] = useState(false);
     const [returnRemarks, setReturnRemarks] = useState("");
     const [batchSending, setBatchSending] = useState(false);
     const [confirmAction, setConfirmAction] = useState(null);
     const [search, setSearch] = useState("");
+    const deferredSearch = useDeferredValue(search);
     const [department, setDepartment] = useState("ALL");
     const [payFilter, setPayFilter] = useState("ALL");
     const [returnFilter, setReturnFilter] = useState("ALL");
-    const { data: runsData, isLoading: runsLoading } = useQuery({
+    const [page, setPage] = useState(1);
+    const revealLockRef = useRef(new Set());
+    const openSlipLockRef = useRef(new Set());
+    const openProofLockRef = useRef(new Set());
+    const verifyLockRef = useRef(false);
+    const payLockRef = useRef(false);
+    const returnLockRef = useRef(false);
+    const sendHrLockRef = useRef(false);
+
+    const { data: runsData, isLoading: runsLoading, isError: runsError, error: runsErrorObj, refetch: refetchRuns } = useQuery({
         queryKey: ["payroll-runs"],
-        queryFn: () => fetch("/api/payroll", { credentials: "include" }).then((r) => r.json()),
+        queryFn: ({ signal }) => apiJson("/api/payroll", { signal }),
+        placeholderData: keepPreviousData,
     });
-    const receivedRuns = (runsData?.runs || []).filter((r) => r.status !== "HR_DRAFT");
-    const pendingRuns = receivedRuns.filter((r) => r.status !== "FULLY_PAID" || !r.paidDetailsSentToHrAt || (r.unsentPaidCount || 0) > 0);
-    const completedRuns = receivedRuns.filter((r) => r.status === "FULLY_PAID" && Boolean(r.paidDetailsSentToHrAt) && (r.unsentPaidCount || 0) === 0);
+    const allRuns = runsData?.runs || EMPTY_ARRAY;
+    const receivedRuns = useMemo(() => allRuns.filter((r) => r.status !== "HR_DRAFT"), [allRuns]);
+    const pendingRuns = useMemo(() => receivedRuns.filter((r) => r.status !== "FULLY_PAID" || !r.paidDetailsSentToHrAt || (r.unsentPaidCount || 0) > 0), [receivedRuns]);
+    const completedRuns = useMemo(() => receivedRuns.filter((r) => r.status === "FULLY_PAID" && Boolean(r.paidDetailsSentToHrAt) && (r.unsentPaidCount || 0) === 0), [receivedRuns]);
     const visibleRuns = showHistory ? receivedRuns : pendingRuns;
     const activeRunId = visibleRuns.some((r) => r._id === selectedRunId)
         ? selectedRunId
         : (visibleRuns[0]?._id || "");
-    const { data: runDetail, isLoading: detailLoading, refetch } = useQuery({
+    const { data: runDetail, isLoading: detailLoading, isError: detailError, error: detailErrorObj, refetch } = useQuery({
         queryKey: ["payroll-run", activeRunId],
-        queryFn: () => fetch(`/api/payroll/${activeRunId}`, { credentials: "include" }).then((r) => r.json()),
+        queryFn: ({ signal }) => apiJson(`/api/payroll/${encodeURIComponent(activeRunId)}`, { signal }),
         enabled: Boolean(activeRunId),
+        placeholderData: keepPreviousData,
     });
     const run = runDetail?.run;
-    const items = runDetail?.items || [];
-    const hasPaidItems = items.some((i) => i.paymentStatus === "PAID");
-    const unsentPaidItems = items.filter((i) => i.paymentStatus === "PAID" && !i.sentBackToHr);
-    const unpaidItems = items.filter((i) => i.paymentStatus === "UNPAID");
-    const departments = Array.from(new Set([...DEPARTMENTS, ...items.map((i) => i.department).filter(Boolean)])).sort();
-    const filteredItems = items.filter((item) => {
+    const items = runDetail?.items || EMPTY_ARRAY;
+    const paidItemsCount = useMemo(() => items.filter((i) => i.paymentStatus === "PAID").length, [items]);
+    const returnedItemsCount = useMemo(() => items.filter((i) => i.sentBackToHr).length, [items]);
+    const hasPaidItems = paidItemsCount > 0;
+    const unsentPaidItems = useMemo(() => items.filter((i) => i.paymentStatus === "PAID" && !i.sentBackToHr), [items]);
+    const unpaidItems = useMemo(() => items.filter((i) => i.paymentStatus === "UNPAID"), [items]);
+    const unpaidIdSet = useMemo(() => new Set(unpaidItems.map((u) => u._id)), [unpaidItems]);
+    const selectedUnpaidIds = useMemo(() => selectedIds.filter((id) => unpaidIdSet.has(id)), [selectedIds, unpaidIdSet]);
+    const departments = useMemo(() => Array.from(new Set([...DEPARTMENTS, ...items.map((i) => i.department).filter(Boolean)])).sort(), [items]);
+    const filteredItems = useMemo(() => items.filter((item) => {
         if (department !== "ALL" && item.department !== department)
             return false;
         if (payFilter !== "ALL" && item.paymentStatus !== payFilter)
@@ -57,13 +81,29 @@ export default function AccountsPage() {
             return false;
         if (returnFilter === "NOT_RETURNED" && item.sentBackToHr)
             return false;
-        if (search.trim()) {
-            const q = search.trim().toLowerCase();
+        if (deferredSearch.trim()) {
+            const q = deferredSearch.trim().toLowerCase();
             if (!`${item.employeeCode} ${item.employeeName} ${item.department || ""} ${item.utrReference || ""} ${item.bank?.bankName || ""}`.toLowerCase().includes(q))
                 return false;
         }
         return true;
-    });
+    }), [items, department, payFilter, returnFilter, deferredSearch]);
+    const selectableFilteredIds = useMemo(() => filteredItems.filter((i) => i.paymentStatus === "UNPAID").map((i) => i._id), [filteredItems]);
+    const payTargetItems = useMemo(() => {
+        const set = new Set(payTargetIds);
+        return items.filter((i) => set.has(i._id));
+    }, [items, payTargetIds]);
+    const payTargetTotalPaise = useMemo(() => payTargetItems.reduce((sum, i) => sum + (Number(i.netPayPaise) || 0), 0), [payTargetItems]);
+    const totalPages = Math.max(1, Math.ceil(filteredItems.length / PAGE_SIZE));
+    const safePage = Math.min(page, totalPages);
+    const paginatedItems = filteredItems.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
+    useEffect(() => {
+        setPage(1);
+    }, [activeRunId, showHistory, deferredSearch, department, payFilter, returnFilter]);
+    useEffect(() => {
+        setRevealedAccts({});
+        setSelectedIds([]);
+    }, [activeRunId]);
     const hasActiveFilters = Boolean(search.trim()) || department !== "ALL" || payFilter !== "ALL" || returnFilter !== "ALL";
     function clearFilters() {
         setSearch("");
@@ -91,12 +131,16 @@ export default function AccountsPage() {
         ], filteredItems);
     }
     async function openSlipFile(item, download = false) {
+        const slipId = String(item._id);
+        if (openSlipLockRef.current.has(slipId))
+            return;
+        openSlipLockRef.current.add(slipId);
         try {
-            const res = await fetch(`/api/slips/${item._id}/download${download ? "" : "?view=1"}`, {
+            const res = await fetch(`/api/slips/${slipId}/download${download ? "" : "?view=1"}`, {
                 credentials: "include",
             });
             if (!res.ok) {
-                const err = await res.json().catch(() => ({}));
+                const err = await parseJsonSafe(res);
                 toast(err.error || "Failed to load salary slip", "error");
                 return;
             }
@@ -118,6 +162,9 @@ export default function AccountsPage() {
         catch {
             toast("Unable to open salary slip PDF", "error");
         }
+        finally {
+            openSlipLockRef.current.delete(slipId);
+        }
     }
     async function openBankProof(bank) {
         const chequeUrl = bank?.chequeUrl || "";
@@ -126,14 +173,15 @@ export default function AccountsPage() {
             window.open(chequeUrl, "_blank", "noopener,noreferrer");
             return;
         }
-        if (!chequeKey)
+        if (!chequeKey || openProofLockRef.current.has(chequeKey))
             return;
+        openProofLockRef.current.add(chequeKey);
         try {
             const res = await fetch(`/api/files/${encodeURIComponent(chequeKey)}`, {
                 credentials: "include",
             });
             if (!res.ok) {
-                const err = await res.json().catch(() => ({}));
+                const err = await parseJsonSafe(res);
                 toast(err.error || "Bank account proof document not found", "error");
                 return;
             }
@@ -145,46 +193,74 @@ export default function AccountsPage() {
         catch {
             toast("Unable to open bank account PDF", "error");
         }
+        finally {
+            openProofLockRef.current.delete(chequeKey);
+        }
     }
     async function revealAccount(empId) {
-        const res = await fetch(`/api/employees/${empId}/reveal`, {
-            method: "POST",
-            credentials: "include",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ field: "account" }),
-        });
-        const d = await res.json().catch(() => ({}));
-        if (res.ok) {
-            setRevealedAccts((p) => ({ ...p, [empId]: d.value }));
-            toast("Bank account revealed (logged in audit log)", "info");
+        const key = String(empId);
+        if (revealLockRef.current.has(key))
+            return;
+        revealLockRef.current.add(key);
+        try {
+            const res = await fetch(`/api/employees/${empId}/reveal`, {
+                method: "POST",
+                credentials: "include",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ field: "account" }),
+            });
+            const d = await parseJsonSafe(res);
+            if (res.ok) {
+                setRevealedAccts((p) => ({ ...p, [empId]: d.value }));
+                toast("Bank account revealed (logged in audit log)", "info");
+            }
+            else {
+                toast(d.error || "Failed to reveal bank account", "error");
+            }
         }
-        else {
-            toast(d.error || "Failed to reveal bank account", "error");
+        catch {
+            toast("Network error while revealing bank account", "error");
+        }
+        finally {
+            revealLockRef.current.delete(key);
         }
     }
     async function verifySelected() {
-        if (!selectedIds.length || !activeRunId)
-            return;
-        const res = await fetch(`/api/accounts/${activeRunId}/verify`, {
-            method: "POST",
-            credentials: "include",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ itemIds: selectedIds }),
-        });
-        if (res.ok) {
-            toast("Selected rows verified", "success");
-            setSelectedIds([]);
-            refetch();
-        }
-        else {
-            const d = await res.json().catch(() => ({}));
+        if (!selectedUnpaidIds.length || !activeRunId || verifyLockRef.current)
+            return false;
+        verifyLockRef.current = true;
+        setVerifying(true);
+        try {
+            const res = await fetch(`/api/accounts/${activeRunId}/verify`, {
+                method: "POST",
+                credentials: "include",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ itemIds: selectedUnpaidIds }),
+            });
+            if (res.ok) {
+                toast("Selected rows verified", "success");
+                setSelectedIds([]);
+                refetch();
+                return true;
+            }
+            const d = await parseJsonSafe(res);
             toast(d.error || "Failed to verify selected rows", "error");
+            return false;
+        }
+        catch {
+            toast("Network error while verifying selected rows", "error");
+            return false;
+        }
+        finally {
+            verifyLockRef.current = false;
+            setVerifying(false);
         }
     }
     async function handleMarkPaid(e) {
         e.preventDefault();
-        if (!activeRunId || !payTargetIds.length)
+        if (!activeRunId || !payTargetIds.length || payLockRef.current)
             return;
+        payLockRef.current = true;
         setPaying(true);
         try {
             const res = await fetch(`/api/accounts/${activeRunId}/mark-paid`, {
@@ -193,7 +269,7 @@ export default function AccountsPage() {
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({ itemIds: payTargetIds, paymentDate, paymentMode, utrReference }),
             });
-            const d = await res.json();
+            const d = await parseJsonSafe(res);
             if (!res.ok) {
                 toast(d.error || "Payment failed", "error");
                 return;
@@ -205,13 +281,20 @@ export default function AccountsPage() {
             qc.invalidateQueries({ queryKey: ["payroll-runs"] });
             refetch();
         }
+        catch {
+            toast("Network error while recording payment", "error");
+        }
         finally {
+            payLockRef.current = false;
             setPaying(false);
         }
     }
     async function handleReturnToHr(e) {
         e.preventDefault();
-        setBatchSending(true);
+        if (!activeRunId || returnLockRef.current)
+            return;
+        returnLockRef.current = true;
+        setReturning(true);
         try {
             const res = await fetch(`/api/payroll/${activeRunId}/return-to-hr`, {
                 method: "POST",
@@ -219,7 +302,7 @@ export default function AccountsPage() {
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({ remarks: returnRemarks }),
             });
-            const d = await res.json();
+            const d = await parseJsonSafe(res);
             if (!res.ok) {
                 toast(d.error || "Failed to return", "error");
                 return;
@@ -227,32 +310,47 @@ export default function AccountsPage() {
             toast("Payroll returned to HR", "info");
             setReturnOpen(false);
             setReturnRemarks("");
+            setRevealedAccts({});
+            setSelectedIds([]);
             qc.invalidateQueries({ queryKey: ["payroll-runs"] });
         }
+        catch {
+            toast("Network error while returning payroll to HR", "error");
+        }
         finally {
-            setBatchSending(false);
+            returnLockRef.current = false;
+            setReturning(false);
         }
     }
     async function sendPaidDetailsToHr() {
-        if (!activeRunId)
-            return;
+        if (!activeRunId || sendHrLockRef.current)
+            return false;
+        sendHrLockRef.current = true;
         setBatchSending(true);
         try {
             const res = await fetch(`/api/accounts/${activeRunId}/send-to-hr`, {
                 method: "POST",
                 credentials: "include",
             });
-            const d = await res.json();
+            const d = await parseJsonSafe(res);
             if (!res.ok) {
                 toast(d.error || "Failed to send details to HR", "error");
-                return;
+                return false;
             }
             toast(`Sent ${d.paidCount} paid employee details back to HR for salary slip dispatch!`, "success");
+            setSelectedIds([]);
+            setRevealedAccts({});
             setSelectedRunId("");
             qc.invalidateQueries({ queryKey: ["payroll-runs"] });
             refetch();
+            return true;
+        }
+        catch {
+            toast("Network error while sending paid details to HR", "error");
+            return false;
         }
         finally {
+            sendHrLockRef.current = false;
             setBatchSending(false);
         }
     }
@@ -266,12 +364,13 @@ export default function AccountsPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {completedRuns.length > 0 && (<Button size="sm" variant="outline" onClick={() => setShowHistory((p) => !p)}>
+          {completedRuns.length > 0 && (<Button size="sm" variant="outline" onClick={() => { setShowHistory((p) => !p); setSelectedIds([]); setRevealedAccts({}); }}>
               {showHistory ? `Hide Returned History` : `Returned History (${completedRuns.length})`}
             </Button>)}
           {visibleRuns.length > 0 && (<Select value={activeRunId} onChange={(e) => {
                     setSelectedRunId(e.target.value);
                     setSelectedIds([]);
+                    setRevealedAccts({});
                     clearFilters();
                 }} className="sm:w-56">
               {visibleRuns.map((r) => (<option key={r._id} value={r._id}>
@@ -281,7 +380,17 @@ export default function AccountsPage() {
         </div>
       </div>
 
-      {runsLoading || (activeRunId && detailLoading) ? (<BrandedLoader label="Loading payout queue..."/>) : !run ? (<Card className="p-10 text-center space-y-2">
+      {(runsError || detailError) && (
+        <div className="rounded-xl border border-rose-200 bg-rose-50 dark:border-rose-800 dark:bg-rose-950/40 px-4 py-3 text-xs flex items-center justify-between gap-2 text-rose-800 dark:text-rose-200">
+          <span>{runsErrorObj?.message || detailErrorObj?.message || "Failed to load payout data."}</span>
+          <Button type="button" size="sm" variant="outline" onClick={() => { refetchRuns(); if (activeRunId) refetch(); }}>Retry</Button>
+        </div>
+      )}
+
+      {runsLoading || (activeRunId && detailLoading) ? (<BrandedLoader label="Loading payout queue..."/>) : (runsError && !runsData) ? (<Card className="p-10 text-center space-y-3">
+          <p className="text-sm font-medium text-slate-700 dark:text-slate-200">Unable to load payout runs.</p>
+          <Button type="button" size="sm" variant="outline" onClick={() => refetchRuns()}>Retry</Button>
+        </Card>) : !run ? (<Card className="p-10 text-center space-y-2">
           <CheckCircle className="w-8 h-8 text-emerald-500 mx-auto"/>
           <p className="text-sm font-medium text-slate-700 dark:text-slate-200">
             {completedRuns.length > 0
@@ -301,25 +410,24 @@ export default function AccountsPage() {
             <Card className="p-5">
               <p className="text-xs font-medium text-slate-500">Paid / Total</p>
               <p className="text-2xl font-bold tracking-tight tabular-nums mt-1">
-                {items.filter((i) => i.paymentStatus === "PAID").length} / {items.length}
+                {paidItemsCount} / {items.length}
               </p>
             </Card>
             <Card className="p-5">
               <p className="text-xs font-medium text-slate-500">Returned to HR</p>
               <p className="text-2xl font-bold tracking-tight tabular-nums text-sky-600 mt-1">
-                {items.filter((i) => i.sentBackToHr).length} /{" "}
-                {items.filter((i) => i.paymentStatus === "PAID").length}
+                {returnedItemsCount} / {paidItemsCount}
               </p>
             </Card>
           </div>
 
           <Card className="p-4 flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap gap-2">
-              <Button size="sm" variant="outline" disabled={selectedIds.length === 0} onClick={() => setConfirmAction({ type: "VERIFY" })}>
-                <CheckCircle className="w-3.5 h-3.5"/> Verify Selected ({selectedIds.length})
+              <Button size="sm" variant="outline" disabled={selectedUnpaidIds.length === 0 || verifying} onClick={() => setConfirmAction({ type: "VERIFY" })}>
+                <CheckCircle className="w-3.5 h-3.5"/> Verify Selected ({selectedUnpaidIds.length})
               </Button>
-              <Button size="sm" disabled={selectedIds.filter((id) => unpaidItems.some((u) => u._id === id)).length === 0} onClick={() => {
-                setPayTargetIds(selectedIds.filter((id) => unpaidItems.some((u) => u._id === id)));
+              <Button size="sm" disabled={selectedUnpaidIds.length === 0} onClick={() => {
+                setPayTargetIds(selectedUnpaidIds);
                 setPayModalOpen(true);
             }}>
                 Mark Selected Paid
@@ -383,7 +491,7 @@ export default function AccountsPage() {
                 <thead className="bg-slate-50 dark:bg-slate-800/60 text-xs uppercase text-slate-500 border-b border-slate-200 dark:border-slate-800">
                   <tr>
                     <th className="px-4 py-3">
-                      <input type="checkbox" checked={filteredItems.length > 0 && filteredItems.every((i) => selectedIds.includes(i._id))} onChange={(e) => setSelectedIds(e.target.checked ? filteredItems.map((i) => i._id) : [])}/>
+                      <input type="checkbox" aria-label="Select all unpaid employees in view" disabled={selectableFilteredIds.length === 0} checked={selectableFilteredIds.length > 0 && selectableFilteredIds.every((id) => selectedUnpaidIds.includes(id))} onChange={(e) => setSelectedIds(e.target.checked ? selectableFilteredIds : [])} className="cursor-pointer disabled:cursor-not-allowed"/>
                     </th>
                     <th className="px-4 py-3">Employee</th>
                     <th className="px-4 py-3">Bank Details</th>
@@ -394,13 +502,13 @@ export default function AccountsPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-                  {filteredItems.length === 0 ? (<tr>
+                  {paginatedItems.length === 0 ? (<tr>
                       <td colSpan={7} className="px-4 py-10 text-center text-slate-500">
                         No employees match your filter.
                       </td>
-                    </tr>) : filteredItems.map((item) => (<tr key={item._id} className="hover:bg-slate-50/80 dark:hover:bg-slate-800/35 transition-colors">
+                    </tr>) : paginatedItems.map((item) => (<tr key={item._id} className="hover:bg-slate-50/80 dark:hover:bg-slate-800/35 transition-colors">
                       <td className="px-4 py-3">
-                        <input type="checkbox" checked={selectedIds.includes(item._id)} onChange={(e) => setSelectedIds((prev) => e.target.checked ? [...prev, item._id] : prev.filter((x) => x !== item._id))}/>
+                        <input type="checkbox" aria-label={`Select ${item.employeeName}`} disabled={item.paymentStatus === "PAID"} title={item.paymentStatus === "PAID" ? "Already paid" : `Select ${item.employeeName}`} checked={item.paymentStatus !== "PAID" && selectedUnpaidIds.includes(item._id)} onChange={(e) => setSelectedIds((prev) => e.target.checked ? [...prev, item._id] : prev.filter((x) => x !== item._id))} className="cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"/>
                       </td>
                       <td className="px-4 py-3">
                         <div className="font-medium">{item.employeeName}</div>
@@ -451,11 +559,37 @@ export default function AccountsPage() {
                 </tbody>
               </table>
             </div>
+            <Pagination page={safePage} totalItems={filteredItems.length} pageSize={PAGE_SIZE} onPageChange={setPage}/>
           </Card>
         </>)}
 
-      <Modal open={payModalOpen} onClose={() => setPayModalOpen(false)} title={`Mark ${payTargetIds.length} Employee(s) as Paid`}>
+      <Modal open={payModalOpen} onClose={() => { if (!paying) setPayModalOpen(false); }} disableClose={paying} title={`Mark ${payTargetItems.length} Employee(s) as Paid`}>
         <form onSubmit={handleMarkPaid} className="space-y-4">
+          <div className="rounded-xl border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/70 dark:bg-emerald-950/30 p-3.5 space-y-2 text-xs">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-semibold text-slate-700 dark:text-slate-200">
+                {payTargetItems.length} employee(s) selected
+              </span>
+              <span className="text-sm font-bold tabular-nums text-emerald-700 dark:text-emerald-300">
+                Total Payout: {formatINR(payTargetTotalPaise)}
+              </span>
+            </div>
+            {payTargetItems.length > 0 && (
+              <ul className="space-y-1 max-h-28 overflow-y-auto pt-1 border-t border-emerald-200/70 dark:border-emerald-800/50 text-slate-600 dark:text-slate-300">
+                {payTargetItems.slice(0, 5).map((item) => (
+                  <li key={item._id} className="flex items-center justify-between gap-2">
+                    <span className="truncate">{item.employeeCode} · {item.employeeName}</span>
+                    <span className="font-mono font-semibold tabular-nums shrink-0">{formatINR(item.netPayPaise)}</span>
+                  </li>
+                ))}
+                {payTargetItems.length > 5 && (
+                  <li className="text-[11px] text-slate-500 italic">
+                    +{payTargetItems.length - 5} more employee(s)
+                  </li>
+                )}
+              </ul>
+            )}
+          </div>
           <div><Label required>Payment Date</Label><Input type="date" value={paymentDate} onChange={(e) => setPaymentDate(e.target.value)} required/></div>
           <div>
             <Label required>Payment Mode</Label>
@@ -468,39 +602,45 @@ export default function AccountsPage() {
           <div><Label required>UTR / Transaction Reference</Label><Input value={utrReference} onChange={(e) => setUtrReference(e.target.value)} required minLength={3}/></div>
           <div className="flex justify-end gap-2">
             <Button type="button" variant="outline" disabled={paying} onClick={() => setPayModalOpen(false)}>Cancel</Button>
-            <Button type="submit" loading={paying}>{paying ? "Processing..." : "Confirm Payment"}</Button>
+            <Button type="submit" loading={paying} disabled={paying || payTargetItems.length === 0}>{paying ? "Processing..." : "Confirm Payment"}</Button>
           </div>
         </form>
       </Modal>
 
-      <Modal open={returnOpen} onClose={() => setReturnOpen(false)} title="Return Payroll to HR">
+      <Modal open={returnOpen} onClose={() => { if (!returning) setReturnOpen(false); }} disableClose={returning} title="Return Payroll to HR">
         <form onSubmit={handleReturnToHr} className="space-y-4">
           <div><Label required>Reason / Remarks for HR</Label><Textarea rows={3} value={returnRemarks} onChange={(e) => setReturnRemarks(e.target.value)} required/></div>
           <div className="flex justify-end gap-2">
-            <Button type="button" variant="outline" disabled={batchSending} onClick={() => setReturnOpen(false)}>Cancel</Button>
-            <Button type="submit" variant="danger" loading={batchSending}>{batchSending ? "Returning..." : "Return to HR"}</Button>
+            <Button type="button" variant="outline" disabled={returning} onClick={() => setReturnOpen(false)}>Cancel</Button>
+            <Button type="submit" variant="danger" loading={returning} disabled={returning}>{returning ? "Returning..." : "Return to HR"}</Button>
           </div>
         </form>
       </Modal>
 
       <ConfirmModal
         open={Boolean(confirmAction)}
-        onClose={() => setConfirmAction(null)}
+        onClose={() => {
+            if (verifying || batchSending)
+                return;
+            setConfirmAction(null);
+        }}
         title={confirmAction?.type === "SEND_TO_HR" ? "Send Paid Details Back to HR" : "Verify Selected Employees"}
         message={confirmAction?.type === "SEND_TO_HR"
             ? `Send ${unsentPaidItems.length} paid employee record(s) back to HR so they can generate & email salary slips?`
-            : `Mark ${selectedIds.length} selected employee(s) as verified by Accounts?`}
+            : `Mark ${selectedUnpaidIds.length} selected employee(s) as verified by Accounts?`}
         confirmLabel={confirmAction?.type === "SEND_TO_HR" ? "Send Back to HR" : "Confirm Verify"}
-        loading={batchSending}
+        loading={verifying || batchSending}
         onConfirm={async () => {
             const type = confirmAction?.type;
-            setConfirmAction(null);
+            let ok = false;
             if (type === "VERIFY") {
-                await verifySelected();
+                ok = await verifySelected();
             }
             else if (type === "SEND_TO_HR") {
-                await sendPaidDetailsToHr();
+                ok = await sendPaidDetailsToHr();
             }
+            if (ok)
+                setConfirmAction(null);
         }}
       />
     </div>);

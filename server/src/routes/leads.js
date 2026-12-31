@@ -346,6 +346,7 @@ router.get("/", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req, res) => {
                 { source: { $regex: safeSearch, $options: "i" } },
                 { department: { $regex: safeSearch, $options: "i" } },
                 { candidateOutcome: { $regex: safeSearch, $options: "i" } },
+                { remarks: { $regex: safeSearch, $options: "i" } },
             ],
         });
     }

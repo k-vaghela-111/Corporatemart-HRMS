@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import { Link, useLocation, useParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Camera, Download, Edit3, ExternalLink, Eye, KeyRound, Loader2, Upload, UserX } from "lucide-react";
@@ -6,7 +6,8 @@ import { BrandedLoader, Button, Card, ConfirmModal, Input, Label, Modal, Select,
 import { FileUpload } from "../components/ui/file-upload";
 import { WorkModeToggle } from "../components/work-mode-toggle";
 import { useToast } from "../components/providers";
-import { DEPARTMENTS, DEPARTMENT_ROLES, formatINR, getTodayDate } from "../lib/utils";
+import { apiJson, parseJsonSafe } from "../lib/api";
+import { DEPARTMENTS, DEPARTMENT_ROLES, EMPTY_ARRAY, formatINR, getTodayDate } from "../lib/utils";
 import { AUTH_ME_QUERY_OPTIONS } from "../lib/auth-query";
 export default function EmployeeProfilePage() {
     const { id } = useParams();
@@ -20,6 +21,8 @@ export default function EmployeeProfilePage() {
     const [issuedCreds, setIssuedCreds] = useState(() => location.state?.issuedPortalCreds || null);
     const [issuingLogin, setIssuingLogin] = useState(false);
     const [exitOpen, setExitOpen] = useState(false);
+    const [exitStep, setExitStep] = useState("form");
+    const [exiting, setExiting] = useState(false);
     const [resignationDate, setResignationDate] = useState(getTodayDate());
     const [lastWorkingDay, setLastWorkingDay] = useState(getTodayDate());
     const [settlementAmount, setSettlementAmount] = useState(0);
@@ -39,9 +42,11 @@ export default function EmployeeProfilePage() {
     const [docsOpen, setDocsOpen] = useState(false);
     const [docEdits, setDocEdits] = useState({});
     const [savingDocs, setSavingDocs] = useState(false);
-    const [uploadingDocField, setUploadingDocField] = useState("");
+    const [docsUploadBusyCount, setDocsUploadBusyCount] = useState(0);
+    const [uploadingFields, setUploadingFields] = useState(() => new Set());
     const [personalOpen, setPersonalOpen] = useState(false);
     const [personalForm, setPersonalForm] = useState({});
+    const [personalPhotoBusy, setPersonalPhotoBusy] = useState(false);
     const [savingPersonal, setSavingPersonal] = useState(false);
     const [workOpen, setWorkOpen] = useState(false);
     const [workForm, setWorkForm] = useState({});
@@ -50,57 +55,116 @@ export default function EmployeeProfilePage() {
     const [idBankOpen, setIdBankOpen] = useState(false);
     const [idBankForm, setIdBankForm] = useState({});
     const [savingIdBank, setSavingIdBank] = useState(false);
-    const { data, isLoading } = useQuery({
+    const revealLockRef = useRef(new Set());
+    const openDocLockRef = useRef(new Set());
+    const openSlipLockRef = useRef(new Set());
+    const uploadLockRef = useRef(new Set());
+    const exitLockRef = useRef(false);
+    const personalLockRef = useRef(false);
+    const workLockRef = useRef(false);
+    const workModeLockRef = useRef(false);
+    const idBankLockRef = useRef(false);
+    const docsLockRef = useRef(false);
+    const salLockRef = useRef(false);
+    const loginLockRef = useRef(false);
+    const { data, isLoading, isError, error, refetch } = useQuery({
         queryKey: ["employee-detail", id],
-        queryFn: () => fetch(`/api/employees/${id}`, { credentials: "include" }).then((r) => r.json()),
+        queryFn: ({ signal }) => apiJson(`/api/employees/${encodeURIComponent(id)}`, { signal }),
     });
     async function reveal(field) {
-        const res = await fetch(`/api/employees/${id}/reveal`, {
-            method: "POST",
-            credentials: "include",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ field }),
-        });
-        const d = await res.json().catch(() => ({}));
-        if (res.ok) {
-            setRevealed((p) => ({ ...p, [field]: d.value }));
-            toast(`Revealed ${field} (audit logged)`, "info");
+        if (revealLockRef.current.has(field))
+            return;
+        revealLockRef.current.add(field);
+        try {
+            const res = await fetch(`/api/employees/${id}/reveal`, {
+                method: "POST",
+                credentials: "include",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ field }),
+            });
+            const d = await parseJsonSafe(res);
+            if (res.ok) {
+                setRevealed((p) => ({ ...p, [field]: d.value }));
+                toast(`Revealed ${field} (audit logged)`, "info");
+            }
+            else {
+                toast(d.error || `Failed to reveal ${field}`, "error");
+            }
         }
-        else {
-            toast(d.error || `Failed to reveal ${field}`, "error");
+        catch {
+            toast(`Network error while revealing ${field}`, "error");
+        }
+        finally {
+            revealLockRef.current.delete(field);
         }
     }
-    async function handleExit(e) {
+    function handleExitReview(e) {
         e.preventDefault();
-        const res = await fetch(`/api/employees/${id}/exit`, {
-            method: "POST",
-            credentials: "include",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-                resignationDate,
-                lastWorkingDay,
-                settlementAmountRupees: Number(settlementAmount),
-                exitRemarks,
-            }),
-        });
-        const d = await res.json();
-        if (!res.ok) {
-            toast(d.error || "Exit failed", "error");
+        if (!resignationDate || !lastWorkingDay) {
+            toast("Resignation date and last working day are required", "error");
             return;
         }
-        toast("Employee marked EXITED", "success");
-        setExitOpen(false);
-        qc.invalidateQueries({ queryKey: ["employee-detail", id] });
-        qc.invalidateQueries({ queryKey: ["employees"] });
-        qc.invalidateQueries({ queryKey: ["dashboard"] });
+        if (lastWorkingDay < resignationDate) {
+            toast("Last working day cannot be earlier than resignation date", "error");
+            return;
+        }
+        const amt = Number(settlementAmount);
+        if (!Number.isFinite(amt) || amt < 0) {
+            toast("Enter a valid F&F settlement amount (0 or higher)", "error");
+            return;
+        }
+        setExitStep("confirm");
+    }
+    async function executeExit() {
+        if (exitLockRef.current)
+            return;
+        exitLockRef.current = true;
+        setExiting(true);
+        try {
+            const res = await fetch(`/api/employees/${id}/exit`, {
+                method: "POST",
+                credentials: "include",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    resignationDate,
+                    lastWorkingDay,
+                    settlementAmountRupees: Number(settlementAmount),
+                    exitRemarks,
+                }),
+            });
+            const d = await parseJsonSafe(res);
+            if (!res.ok) {
+                toast(d.error || "Exit failed", "error");
+                return;
+            }
+            toast("Employee marked EXITED", "success");
+            setExitOpen(false);
+            setExitStep("form");
+            qc.invalidateQueries({ queryKey: ["employee-detail", id] });
+            qc.invalidateQueries({ queryKey: ["employees"] });
+            qc.invalidateQueries({ queryKey: ["dashboard"] });
+            qc.invalidateQueries({ queryKey: ["attendance"] });
+            qc.invalidateQueries({ queryKey: ["payroll-runs"] });
+        }
+        catch {
+            toast("Network error while processing exit", "error");
+        }
+        finally {
+            exitLockRef.current = false;
+            setExiting(false);
+        }
     }
     async function openSlipFile(item, download = false) {
+        const slipId = String(item._id);
+        if (openSlipLockRef.current.has(slipId))
+            return;
+        openSlipLockRef.current.add(slipId);
         try {
-            const res = await fetch(`/api/slips/${item._id}/download${download ? "" : "?view=1"}`, {
+            const res = await fetch(`/api/slips/${slipId}/download${download ? "" : "?view=1"}`, {
                 credentials: "include",
             });
             if (!res.ok) {
-                const err = await res.json().catch(() => ({}));
+                const err = await parseJsonSafe(res);
                 toast(err.error || "Failed to load salary slip", "error");
                 return;
             }
@@ -122,6 +186,9 @@ export default function EmployeeProfilePage() {
         catch {
             toast("Unable to open salary slip PDF", "error");
         }
+        finally {
+            openSlipLockRef.current.delete(slipId);
+        }
     }
     async function openDocFile(key, fallbackUrl, label) {
         const target = key ? `/api/files/${encodeURIComponent(key)}` : fallbackUrl;
@@ -129,10 +196,13 @@ export default function EmployeeProfilePage() {
             toast(`${label} is not uploaded`, "error");
             return;
         }
+        if (openDocLockRef.current.has(target))
+            return;
+        openDocLockRef.current.add(target);
         try {
             const res = await fetch(target, { credentials: "include" });
             if (!res.ok) {
-                const err = await res.json().catch(() => ({}));
+                const err = await parseJsonSafe(res);
                 toast(err.error || `${label} file not found in storage`, "error");
                 return;
             }
@@ -144,12 +214,29 @@ export default function EmployeeProfilePage() {
         catch {
             toast(`Unable to open ${label}`, "error");
         }
+        finally {
+            openDocLockRef.current.delete(target);
+        }
     }
     if (isLoading)
         return <BrandedLoader label="Loading employee profile..."/>;
+    if (isError && error?.status !== 404) {
+        return (
+          <Card className="p-8 text-center space-y-3 max-w-lg mx-auto my-8">
+            <p className="text-base font-bold text-slate-900 dark:text-white">Failed to load employee profile</p>
+            <p className="text-sm text-slate-500 dark:text-slate-400">
+              {error?.message || "Unable to fetch employee details. Please try again."}
+            </p>
+            <div className="flex justify-center gap-2 pt-1">
+              <Link to="/employees"><Button type="button" variant="outline">Back to Directory</Button></Link>
+              <Button type="button" onClick={() => refetch()}>Retry</Button>
+            </div>
+          </Card>
+        );
+    }
     const emp = data?.employee;
     const sal = data?.salaryStructure;
-    const slips = data?.payrollHistory || [];
+    const slips = data?.payrollHistory || EMPTY_ARRAY;
     const urls = data?.docUrls || {};
     const keys = data?.docKeys || {};
     function openEditSalary() {
@@ -198,6 +285,9 @@ export default function EmployeeProfilePage() {
     }
     async function savePersonalDetails(e) {
         e.preventDefault();
+        if (personalLockRef.current || personalPhotoBusy)
+            return;
+        personalLockRef.current = true;
         setSavingPersonal(true);
         try {
             const res = await fetch(`/api/employees/${id}`, {
@@ -206,7 +296,7 @@ export default function EmployeeProfilePage() {
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({ personal: personalForm }),
             });
-            const d = await res.json().catch(() => ({}));
+            const d = await parseJsonSafe(res);
             if (!res.ok) {
                 toast(d.error || "Failed to update personal details", "error");
                 return;
@@ -216,14 +306,19 @@ export default function EmployeeProfilePage() {
             qc.invalidateQueries({ queryKey: ["employee-detail", id] });
             qc.invalidateQueries({ queryKey: ["employees"] });
         }
+        catch {
+            toast("Network error while updating personal details", "error");
+        }
         finally {
+            personalLockRef.current = false;
             setSavingPersonal(false);
         }
     }
     async function handleToggleWorkMode(nextIsWfh) {
-        if (!isAdmin || togglingWorkMode || !emp)
+        if (!isAdmin || workModeLockRef.current || !emp)
             return;
         const nextMode = nextIsWfh ? "WFH" : "OFFICE";
+        workModeLockRef.current = true;
         setTogglingWorkMode(true);
         try {
             const res = await fetch(`/api/employees/${id}`, {
@@ -232,12 +327,13 @@ export default function EmployeeProfilePage() {
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({ employment: { workMode: nextMode } }),
             });
-            const d = await res.json().catch(() => ({}));
+            const d = await parseJsonSafe(res);
             if (!res.ok) {
                 toast(d.error || "Failed to update Work Mode", "error");
                 return;
             }
             toast(`Work Mode switched to ${nextMode === "WFH" ? "Work From Home (WFH)" : "Office"}`, "success");
+            setConfirmAction(null);
             qc.invalidateQueries({ queryKey: ["employee-detail", id] });
             qc.invalidateQueries({ queryKey: ["employees"] });
             qc.invalidateQueries({ queryKey: ["attendance"] });
@@ -249,6 +345,7 @@ export default function EmployeeProfilePage() {
             toast("Network error while updating Work Mode", "error");
         }
         finally {
+            workModeLockRef.current = false;
             setTogglingWorkMode(false);
         }
     }
@@ -278,6 +375,9 @@ export default function EmployeeProfilePage() {
     }
     async function saveWorkDetails(e) {
         e.preventDefault();
+        if (workLockRef.current)
+            return;
+        workLockRef.current = true;
         setSavingWork(true);
         try {
             const payload = {
@@ -318,7 +418,7 @@ export default function EmployeeProfilePage() {
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify(payload),
             });
-            const d = await res.json().catch(() => ({}));
+            const d = await parseJsonSafe(res);
             if (!res.ok) {
                 toast(d.error || "Failed to update employment, family & education details", "error");
                 return;
@@ -331,7 +431,11 @@ export default function EmployeeProfilePage() {
             qc.invalidateQueries({ queryKey: ["wfh-today"] });
             qc.invalidateQueries({ queryKey: ["employee-me"] });
         }
+        catch {
+            toast("Network error while updating employment details", "error");
+        }
         finally {
+            workLockRef.current = false;
             setSavingWork(false);
         }
     }
@@ -349,6 +453,9 @@ export default function EmployeeProfilePage() {
     }
     async function saveIdBankDetails(e) {
         e.preventDefault();
+        if (idBankLockRef.current)
+            return;
+        idBankLockRef.current = true;
         setSavingIdBank(true);
         try {
             const payload = {
@@ -370,7 +477,7 @@ export default function EmployeeProfilePage() {
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify(payload),
             });
-            const d = await res.json().catch(() => ({}));
+            const d = await parseJsonSafe(res);
             if (!res.ok) {
                 toast(d.error || "Failed to update identity & bank details", "error");
                 return;
@@ -381,12 +488,16 @@ export default function EmployeeProfilePage() {
             qc.invalidateQueries({ queryKey: ["employee-detail", id] });
             qc.invalidateQueries({ queryKey: ["employees"] });
         }
+        catch {
+            toast("Network error while updating identity & bank details", "error");
+        }
         finally {
+            idBankLockRef.current = false;
             setSavingIdBank(false);
         }
     }
     async function uploadSingleDoc(docField, file, label, { folder = "onboarding", acceptPdfOnly = false } = {}) {
-        if (!file)
+        if (!file || uploadLockRef.current.has(docField))
             return;
         if (file.size > 5 * 1024 * 1024) {
             toast(`${label} exceeds 5 MB limit`, "error");
@@ -405,7 +516,12 @@ export default function EmployeeProfilePage() {
                     : "Only PDF, JPG, and PNG files are allowed", "error");
             return;
         }
-        setUploadingDocField(docField);
+        uploadLockRef.current.add(docField);
+        setUploadingFields((prev) => {
+            const next = new Set(prev);
+            next.add(docField);
+            return next;
+        });
         try {
             const fd = new FormData();
             fd.append("folder", folder);
@@ -415,7 +531,7 @@ export default function EmployeeProfilePage() {
                 credentials: "include",
                 body: fd,
             });
-            const upData = await upRes.json().catch(() => ({}));
+            const upData = await parseJsonSafe(upRes);
             if (!upRes.ok || !upData.key) {
                 toast(upData.error || `Failed to upload ${label}`, "error");
                 return;
@@ -426,7 +542,7 @@ export default function EmployeeProfilePage() {
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({ docKeys: { [docField]: upData.key } }),
             });
-            const patchData = await patchRes.json().catch(() => ({}));
+            const patchData = await parseJsonSafe(patchRes);
             if (!patchRes.ok) {
                 toast(patchData.error || `Failed to save ${label}`, "error");
                 return;
@@ -435,15 +551,30 @@ export default function EmployeeProfilePage() {
             qc.invalidateQueries({ queryKey: ["employee-detail", id] });
             qc.invalidateQueries({ queryKey: ["employees"] });
         }
+        catch {
+            toast(`Network error while uploading ${label}`, "error");
+        }
         finally {
-            setUploadingDocField("");
+            uploadLockRef.current.delete(docField);
+            setUploadingFields((prev) => {
+                const next = new Set(prev);
+                next.delete(docField);
+                return next;
+            });
         }
     }
     function handleSaveDocs(e) {
         e.preventDefault();
+        if (docsUploadBusyCount > 0) {
+            toast("Please wait for document uploads to finish", "info");
+            return;
+        }
         setConfirmAction({ type: "SAVE_DOCS" });
     }
     async function executeSaveDocs() {
+        if (docsLockRef.current)
+            return;
+        docsLockRef.current = true;
         setSavingDocs(true);
         try {
             const res = await fetch(`/api/employees/${id}`, {
@@ -452,7 +583,7 @@ export default function EmployeeProfilePage() {
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({ docKeys: docEdits }),
             });
-            const d = await res.json();
+            const d = await parseJsonSafe(res);
             if (!res.ok) {
                 toast(d.error || "Failed to update documents", "error");
                 return;
@@ -463,21 +594,38 @@ export default function EmployeeProfilePage() {
             qc.invalidateQueries({ queryKey: ["employee-detail", id] });
             qc.invalidateQueries({ queryKey: ["employees"] });
         }
+        catch {
+            toast("Network error while updating documents", "error");
+        }
         finally {
+            docsLockRef.current = false;
             setSavingDocs(false);
         }
     }
     function handleSaveSalary(e) {
         e.preventDefault();
         const gross = Number(sBasic) + Number(sHra) + Number(sDa) + Number(sAllowances) + Number(sIncentive);
-        if (gross <= 0 && Number(sWeeklyIncentive) <= 0) {
+        const weekly = Number(sWeeklyIncentive);
+        if (!Number.isFinite(gross) || !Number.isFinite(weekly) || gross < 0 || weekly < 0) {
+            toast("Salary values must be valid non-negative numbers", "error");
+            return;
+        }
+        if (gross <= 0 && weekly <= 0) {
             toast("Total gross salary must be greater than ₹0", "error");
             return;
         }
         setConfirmAction({ type: "SAVE_SALARY", gross });
     }
     async function executeSaveSalary() {
+        if (salLockRef.current)
+            return;
         const gross = Number(sBasic) + Number(sHra) + Number(sDa) + Number(sAllowances) + Number(sIncentive);
+        const weekly = Number(sWeeklyIncentive);
+        if (!Number.isFinite(gross) || !Number.isFinite(weekly) || (gross <= 0 && weekly <= 0)) {
+            toast("Invalid salary amounts", "error");
+            return;
+        }
+        salLockRef.current = true;
         setSavingSal(true);
         try {
             const res = await fetch(`/api/employees/${id}`, {
@@ -492,7 +640,7 @@ export default function EmployeeProfilePage() {
                         daRupees: Number(sDa),
                         allowancesRupees: Number(sAllowances),
                         incentiveRupees: Number(sIncentive),
-                        weeklyIncentiveRupees: Number(sWeeklyIncentive),
+                        weeklyIncentiveRupees: weekly,
                         pfRupees: Number(sPf),
                         esiRupees: Number(sEsi),
                         ptRupees: Number(sPt),
@@ -500,7 +648,7 @@ export default function EmployeeProfilePage() {
                     },
                 }),
             });
-            const d = await res.json();
+            const d = await parseJsonSafe(res);
             if (!res.ok) {
                 toast(d.error || "Failed to update salary structure", "error");
                 return;
@@ -511,20 +659,27 @@ export default function EmployeeProfilePage() {
             qc.invalidateQueries({ queryKey: ["employee-detail", id] });
             qc.invalidateQueries({ queryKey: ["employees"] });
         }
+        catch {
+            toast("Network error while saving salary structure", "error");
+        }
         finally {
+            salLockRef.current = false;
             setSavingSal(false);
         }
     }
     const computedSalGross = Number(sBasic) + Number(sHra) + Number(sDa) + Number(sAllowances) + Number(sIncentive);
     const computedSalDed = Number(sPf) + Number(sEsi) + Number(sPt) + Number(sTds);
     async function executeIssueLogin() {
+        if (loginLockRef.current)
+            return;
+        loginLockRef.current = true;
         setIssuingLogin(true);
         try {
             const res = await fetch(`/api/employees/${id}/portal-login`, {
                 method: "POST",
                 credentials: "include",
             });
-            const d = await res.json().catch(() => ({}));
+            const d = await parseJsonSafe(res);
             if (!res.ok) {
                 toast(d.error || "Failed to issue portal login", "error");
                 return;
@@ -535,7 +690,11 @@ export default function EmployeeProfilePage() {
             qc.invalidateQueries({ queryKey: ["employee-detail", id] });
             qc.invalidateQueries({ queryKey: ["dev-emails"] });
         }
+        catch {
+            toast("Network error while issuing portal login", "error");
+        }
         finally {
+            loginLockRef.current = false;
             setIssuingLogin(false);
         }
     }
@@ -553,7 +712,7 @@ export default function EmployeeProfilePage() {
             <Button variant="outline" size="sm" onClick={() => setConfirmAction({ type: "ISSUE_LOGIN" })}>
               <KeyRound className="w-4 h-4 text-sky-600"/> {data?.portalUser ? "Reset Portal Login" : "Create Portal Login"}
             </Button>
-            <Button variant="danger" size="sm" onClick={() => setExitOpen(true)}>
+            <Button variant="danger" size="sm" onClick={() => { setExitStep("form"); setExitOpen(true); }}>
               <UserX className="w-4 h-4"/> Process Exit / F&amp;F
             </Button>
           </div>)}
@@ -575,7 +734,7 @@ export default function EmployeeProfilePage() {
               </div>
             )}
             <label className="absolute inset-x-0 bottom-0 bg-slate-900/70 hover:bg-slate-900/85 text-white text-[10px] font-semibold py-1.5 flex items-center justify-center gap-1 cursor-pointer transition-colors">
-              {uploadingDocField === "profilePhoto" ? (
+              {uploadingFields.has("profilePhoto") ? (
                 <Loader2 className="w-3 h-3 animate-spin"/>
               ) : (
                 <Camera className="w-3 h-3"/>
@@ -584,7 +743,7 @@ export default function EmployeeProfilePage() {
               <input
                 type="file"
                 accept="image/jpeg,image/png"
-                disabled={uploadingDocField === "profilePhoto"}
+                disabled={uploadingFields.has("profilePhoto")}
                 className="hidden"
                 onChange={(e) => {
                     const f = e.target.files?.[0];
@@ -605,7 +764,8 @@ export default function EmployeeProfilePage() {
                 <WorkModeToggle
                   checked={emp.employment?.workMode === "WFH"}
                   loading={togglingWorkMode}
-                  onToggle={handleToggleWorkMode}
+                  disabled={togglingWorkMode}
+                  onToggle={(nextIsWfh) => setConfirmAction({ type: "WORK_MODE", nextIsWfh })}
                 />
               ) : (
                 <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${emp.employment?.workMode === "WFH"
@@ -640,9 +800,16 @@ export default function EmployeeProfilePage() {
           <div>
             <strong>Employee Portal Credentials:</strong> Email <code className="font-mono font-bold">{issuedCreds.email}</code> · Temporary Password <code className="font-mono font-bold">{issuedCreds.tempPassword}</code>
           </div>
-          <Button type="button" size="sm" variant="outline" onClick={() => {
-            navigator.clipboard.writeText(`Portal: ${window.location.origin}/login\nEmail: ${issuedCreds.email}\nPassword: ${issuedCreds.tempPassword}`);
-            toast("Login credentials copied!", "success");
+          <Button type="button" size="sm" variant="outline" onClick={async () => {
+            try {
+                if (!navigator.clipboard?.writeText)
+                    throw new Error("Clipboard unavailable");
+                await navigator.clipboard.writeText(`Portal: ${window.location.origin}/login\nEmail: ${issuedCreds.email}\nPassword: ${issuedCreds.tempPassword}`);
+                toast("Login credentials copied!", "success");
+            }
+            catch {
+                toast("Could not copy credentials automatically. Please copy them manually.", "error");
+            }
         }}>
             Copy Credentials
           </Button>
@@ -691,7 +858,7 @@ export default function EmployeeProfilePage() {
                   <p className="text-xs text-slate-500">{emp.personal.emergencyContactPhone}</p>
                 )}
               </div>
-              <div className="col-span-2 sm:col-span-3 grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
+              <div className="col-span-1 sm:col-span-2 md:col-span-3 grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
                 <div>
                   <p className="text-xs text-slate-400">Current Address</p>
                   <p className="font-medium">{emp.personal.currentAddress || "-"}</p>
@@ -729,7 +896,8 @@ export default function EmployeeProfilePage() {
                     compact
                     checked={emp.employment?.workMode === "WFH"}
                     loading={togglingWorkMode}
-                    onToggle={handleToggleWorkMode}
+                    disabled={togglingWorkMode}
+                    onToggle={(nextIsWfh) => setConfirmAction({ type: "WORK_MODE", nextIsWfh })}
                   />
                 ) : (
                   <p className="font-medium">
@@ -854,7 +1022,7 @@ export default function EmployeeProfilePage() {
             { field: "experienceLetter", label: "Experience / Relieving Letter", key: keys.experienceLetter || emp.documents?.experienceLetterKey, url: urls.experienceLetter, folder: "onboarding", accept: "application/pdf,image/jpeg,image/png" },
         ].map((doc) => {
                 const hasDoc = Boolean(doc.key || doc.url);
-                const busy = uploadingDocField === doc.field;
+                const busy = uploadingFields.has(doc.field);
                 return (<div key={doc.field} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 text-xs bg-white dark:bg-slate-900">
                     <div className="flex items-center gap-2 min-w-0">
                       <span className="font-medium text-slate-700 dark:text-slate-200">{doc.label}</span>
@@ -965,7 +1133,11 @@ export default function EmployeeProfilePage() {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-              {slips.map((s) => (<tr key={s._id}>
+              {slips.length === 0 ? (<tr>
+                  <td colSpan={6} className="py-8 text-center text-sm text-slate-500">
+                    No salary slips generated yet.
+                  </td>
+                </tr>) : slips.map((s) => (<tr key={s._id}>
                     <td className="py-2.5 font-mono font-semibold">{s.month}</td>
                     <td className="py-2.5">
                       {s.payableDays} / {s.workingDaysBasis || s.totalDaysInMonth}
@@ -991,7 +1163,7 @@ export default function EmployeeProfilePage() {
         </div>
       </Card>
 
-      <Modal open={salOpen} onClose={() => setSalOpen(false)} title={`Personal Salary Structure · ${emp.personal.fullName}`} maxWidth="max-w-xl">
+      <Modal open={salOpen} onClose={() => { if (!savingSal) setSalOpen(false); }} disableClose={savingSal} title={`Personal Salary Structure · ${emp.personal.fullName}`} maxWidth="max-w-xl">
         <form onSubmit={handleSaveSalary} className="space-y-4">
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
             <div><Label required>Basic (₹)</Label><Input type="number" min={0} value={sBasic} onChange={(e) => setSBasic(Number(e.target.value))} required/></div>
@@ -1018,15 +1190,15 @@ export default function EmployeeProfilePage() {
             <span className="text-emerald-600">Est. Net: ₹{Math.max(0, computedSalGross - computedSalDed).toLocaleString("en-IN")}</span>
           </div>
           <div className="flex justify-end gap-2">
-            <Button type="button" variant="outline" onClick={() => setSalOpen(false)}>Cancel</Button>
-            <Button type="submit" disabled={savingSal}>{savingSal ? "Saving..." : "Save Salary Structure"}</Button>
+            <Button type="button" variant="outline" disabled={savingSal} onClick={() => setSalOpen(false)}>Cancel</Button>
+            <Button type="submit" loading={savingSal} disabled={savingSal}>{savingSal ? "Saving..." : "Save Salary Structure"}</Button>
           </div>
         </form>
       </Modal>
 
-      <Modal open={personalOpen} onClose={() => setPersonalOpen(false)} title={`Edit Personal & Contact Details · ${emp.personal.fullName}`} maxWidth="max-w-2xl">
+      <Modal open={personalOpen} onClose={() => { if (!savingPersonal && !personalPhotoBusy) setPersonalOpen(false); }} disableClose={savingPersonal || personalPhotoBusy} title={`Edit Personal & Contact Details · ${emp.personal.fullName}`} maxWidth="max-w-2xl">
         <form onSubmit={savePersonalDetails} className="space-y-4 max-h-[75vh] overflow-y-auto pr-1">
-          <FileUpload label="Profile Photo (JPG / PNG)" folder="avatars" accept="image/jpeg,image/png" value={personalForm.profilePhotoKey || ""} onChange={(k) => setPersonalForm((p) => ({ ...p, profilePhotoKey: k }))}/>
+          <FileUpload label="Profile Photo (JPG / PNG)" folder="avatars" accept="image/jpeg,image/png" value={personalForm.profilePhotoKey || ""} onBusyChange={setPersonalPhotoBusy} onChange={(k) => setPersonalForm((p) => ({ ...p, profilePhotoKey: k }))}/>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div><Label required>Full Name</Label><Input value={personalForm.fullName || ""} onChange={(e) => setPersonalForm((p) => ({ ...p, fullName: e.target.value }))} required/></div>
             <div><Label required>Email</Label><Input type="email" value={personalForm.email || ""} onChange={(e) => setPersonalForm((p) => ({ ...p, email: e.target.value }))} required/></div>
@@ -1049,13 +1221,13 @@ export default function EmployeeProfilePage() {
             <div><Label>Permanent Address</Label><Textarea rows={2} value={personalForm.permanentAddress || ""} onChange={(e) => setPersonalForm((p) => ({ ...p, permanentAddress: e.target.value }))}/></div>
           </div>
           <div className="flex justify-end gap-2 pt-2">
-            <Button type="button" variant="outline" onClick={() => setPersonalOpen(false)}>Cancel</Button>
-            <Button type="submit" disabled={savingPersonal}>{savingPersonal ? "Saving..." : "Save Personal Details"}</Button>
+            <Button type="button" variant="outline" disabled={savingPersonal || personalPhotoBusy} onClick={() => setPersonalOpen(false)}>Cancel</Button>
+            <Button type="submit" loading={savingPersonal} disabled={savingPersonal || personalPhotoBusy}>{savingPersonal ? "Saving..." : personalPhotoBusy ? "Uploading Photo..." : "Save Personal Details"}</Button>
           </div>
         </form>
       </Modal>
 
-      <Modal open={workOpen} onClose={() => setWorkOpen(false)} title={`Edit Employment, Family & Education · ${emp.personal.fullName}`} maxWidth="max-w-2xl">
+      <Modal open={workOpen} onClose={() => { if (!savingWork) setWorkOpen(false); }} disableClose={savingWork} title={`Edit Employment, Family & Education · ${emp.personal.fullName}`} maxWidth="max-w-2xl">
         <form onSubmit={saveWorkDetails} className="space-y-4 max-h-[75vh] overflow-y-auto pr-1">
           <p className="text-xs font-bold uppercase text-slate-400">Employment Details</p>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1151,13 +1323,13 @@ export default function EmployeeProfilePage() {
           </div>
 
           <div className="flex justify-end gap-2 pt-2">
-            <Button type="button" variant="outline" onClick={() => setWorkOpen(false)}>Cancel</Button>
-            <Button type="submit" disabled={savingWork}>{savingWork ? "Saving..." : "Save Details"}</Button>
+            <Button type="button" variant="outline" disabled={savingWork} onClick={() => setWorkOpen(false)}>Cancel</Button>
+            <Button type="submit" loading={savingWork} disabled={savingWork}>{savingWork ? "Saving..." : "Save Details"}</Button>
           </div>
         </form>
       </Modal>
 
-      <Modal open={idBankOpen} onClose={() => setIdBankOpen(false)} title={`Edit Identity & Bank Details · ${emp.personal.fullName}`} maxWidth="max-w-xl">
+      <Modal open={idBankOpen} onClose={() => { if (!savingIdBank) setIdBankOpen(false); }} disableClose={savingIdBank} title={`Edit Identity & Bank Details · ${emp.personal.fullName}`} maxWidth="max-w-xl">
         <form onSubmit={saveIdBankDetails} className="space-y-4">
           <p className="text-xs text-slate-500">Leave Aadhaar, PAN, or Bank Account Number blank to keep the existing saved encrypted value.</p>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1172,74 +1344,115 @@ export default function EmployeeProfilePage() {
             <div className="sm:col-span-2"><Label>Branch</Label><Input value={idBankForm.branch || ""} onChange={(e) => setIdBankForm((p) => ({ ...p, branch: e.target.value }))}/></div>
           </div>
           <div className="flex justify-end gap-2 pt-2">
-            <Button type="button" variant="outline" onClick={() => setIdBankOpen(false)}>Cancel</Button>
-            <Button type="submit" disabled={savingIdBank}>{savingIdBank ? "Saving..." : "Save Identity & Bank"}</Button>
+            <Button type="button" variant="outline" disabled={savingIdBank} onClick={() => setIdBankOpen(false)}>Cancel</Button>
+            <Button type="submit" loading={savingIdBank} disabled={savingIdBank}>{savingIdBank ? "Saving..." : "Save Identity & Bank"}</Button>
           </div>
         </form>
       </Modal>
 
-      <Modal open={docsOpen} onClose={() => setDocsOpen(false)} title={`Update Documents · ${emp.personal.fullName}`} maxWidth="max-w-lg">
+      <Modal open={docsOpen} onClose={() => { if (!savingDocs && docsUploadBusyCount === 0) setDocsOpen(false); }} disableClose={savingDocs || docsUploadBusyCount > 0} title={`Update Documents · ${emp.personal.fullName}`} maxWidth="max-w-lg">
         <form onSubmit={handleSaveDocs} className="space-y-4 max-h-[75vh] overflow-y-auto pr-1">
-          <FileUpload label="Profile Photo (JPG / PNG)" folder="avatars" accept="image/jpeg,image/png" value={docEdits.profilePhoto || ""} onChange={(k) => setDocEdits((p) => ({ ...p, profilePhoto: k }))}/>
-          <FileUpload label="Aadhaar Front" value={docEdits.aadhaar || ""} onChange={(k) => setDocEdits((p) => ({ ...p, aadhaar: k }))}/>
-          <FileUpload label="Aadhaar Back" value={docEdits.aadhaarBack || ""} onChange={(k) => setDocEdits((p) => ({ ...p, aadhaarBack: k }))}/>
-          <FileUpload label="PAN Document" value={docEdits.panDoc || ""} onChange={(k) => setDocEdits((p) => ({ ...p, panDoc: k }))}/>
-          <FileUpload label="Bank Account Proof PDF" accept="application/pdf" value={docEdits.cheque || ""} onChange={(k) => setDocEdits((p) => ({ ...p, cheque: k }))}/>
-          <FileUpload label="Qualification Certificate (Optional)" value={docEdits.certificate || ""} onChange={(k) => setDocEdits((p) => ({ ...p, certificate: k }))}/>
-          <FileUpload label="Last Salary Slip (Optional)" value={docEdits.lastSlip || ""} onChange={(k) => setDocEdits((p) => ({ ...p, lastSlip: k }))}/>
-          <FileUpload label="Joining Letter (Last Company, Optional)" value={docEdits.joiningLetter || ""} onChange={(k) => setDocEdits((p) => ({ ...p, joiningLetter: k }))}/>
-          <FileUpload label="Experience / Relieving Letter (Optional)" value={docEdits.experienceLetter || ""} onChange={(k) => setDocEdits((p) => ({ ...p, experienceLetter: k }))}/>
+          <FileUpload label="Profile Photo (JPG / PNG)" folder="avatars" accept="image/jpeg,image/png" value={docEdits.profilePhoto || ""} onBusyChange={(b) => setDocsUploadBusyCount((c) => Math.max(0, c + (b ? 1 : -1)))} onChange={(k) => setDocEdits((p) => ({ ...p, profilePhoto: k }))}/>
+          <FileUpload label="Aadhaar Front" value={docEdits.aadhaar || ""} onBusyChange={(b) => setDocsUploadBusyCount((c) => Math.max(0, c + (b ? 1 : -1)))} onChange={(k) => setDocEdits((p) => ({ ...p, aadhaar: k }))}/>
+          <FileUpload label="Aadhaar Back" value={docEdits.aadhaarBack || ""} onBusyChange={(b) => setDocsUploadBusyCount((c) => Math.max(0, c + (b ? 1 : -1)))} onChange={(k) => setDocEdits((p) => ({ ...p, aadhaarBack: k }))}/>
+          <FileUpload label="PAN Document" value={docEdits.panDoc || ""} onBusyChange={(b) => setDocsUploadBusyCount((c) => Math.max(0, c + (b ? 1 : -1)))} onChange={(k) => setDocEdits((p) => ({ ...p, panDoc: k }))}/>
+          <FileUpload label="Bank Account Proof PDF" accept="application/pdf" value={docEdits.cheque || ""} onBusyChange={(b) => setDocsUploadBusyCount((c) => Math.max(0, c + (b ? 1 : -1)))} onChange={(k) => setDocEdits((p) => ({ ...p, cheque: k }))}/>
+          <FileUpload label="Qualification Certificate (Optional)" value={docEdits.certificate || ""} onBusyChange={(b) => setDocsUploadBusyCount((c) => Math.max(0, c + (b ? 1 : -1)))} onChange={(k) => setDocEdits((p) => ({ ...p, certificate: k }))}/>
+          <FileUpload label="Last Salary Slip (Optional)" value={docEdits.lastSlip || ""} onBusyChange={(b) => setDocsUploadBusyCount((c) => Math.max(0, c + (b ? 1 : -1)))} onChange={(k) => setDocEdits((p) => ({ ...p, lastSlip: k }))}/>
+          <FileUpload label="Joining Letter (Last Company, Optional)" value={docEdits.joiningLetter || ""} onBusyChange={(b) => setDocsUploadBusyCount((c) => Math.max(0, c + (b ? 1 : -1)))} onChange={(k) => setDocEdits((p) => ({ ...p, joiningLetter: k }))}/>
+          <FileUpload label="Experience / Relieving Letter (Optional)" value={docEdits.experienceLetter || ""} onBusyChange={(b) => setDocsUploadBusyCount((c) => Math.max(0, c + (b ? 1 : -1)))} onChange={(k) => setDocEdits((p) => ({ ...p, experienceLetter: k }))}/>
           <div className="flex justify-end gap-2 pt-2">
-            <Button type="button" variant="outline" onClick={() => setDocsOpen(false)}>Cancel</Button>
-            <Button type="submit" disabled={savingDocs}>{savingDocs ? "Saving..." : "Save Documents"}</Button>
+            <Button type="button" variant="outline" disabled={savingDocs || docsUploadBusyCount > 0} onClick={() => setDocsOpen(false)}>Cancel</Button>
+            <Button type="submit" loading={savingDocs} disabled={savingDocs || docsUploadBusyCount > 0}>
+              {savingDocs ? "Saving..." : docsUploadBusyCount > 0 ? "Uploading Files..." : "Save Documents"}
+            </Button>
           </div>
         </form>
       </Modal>
 
-      <Modal open={exitOpen} onClose={() => setExitOpen(false)} title="Process Employee Exit & F&F Settlement">
-        <form onSubmit={handleExit} className="space-y-4">
-          <div>
-            <Label required>Resignation Date</Label>
-            <Input type="date" value={resignationDate} onChange={(e) => setResignationDate(e.target.value)} required/>
+      <Modal open={exitOpen} onClose={() => { if (!exiting) { setExitOpen(false); setExitStep("form"); } }} disableClose={exiting} title={exitStep === "confirm" ? "Confirm Employee Exit Summary" : "Process Employee Exit & F&F Settlement"}>
+        {exitStep === "form" ? (
+          <form onSubmit={handleExitReview} className="space-y-4">
+            <div>
+              <Label required>Resignation Date</Label>
+              <Input type="date" value={resignationDate} onChange={(e) => setResignationDate(e.target.value)} required/>
+            </div>
+            <div>
+              <Label required>Last Working Day</Label>
+              <Input type="date" value={lastWorkingDay} min={resignationDate} onChange={(e) => setLastWorkingDay(e.target.value)} required/>
+            </div>
+            <div>
+              <Label required>Full & Final Settlement Amount (₹)</Label>
+              <Input type="number" value={settlementAmount} onChange={(e) => setSettlementAmount(Number(e.target.value))} min={0} required/>
+            </div>
+            <div>
+              <Label>Exit Remarks</Label>
+              <Textarea rows={2} value={exitRemarks} onChange={(e) => setExitRemarks(e.target.value)}/>
+            </div>
+            <div className="flex justify-end gap-2">
+              <Button type="button" variant="outline" onClick={() => { setExitOpen(false); setExitStep("form"); }}>
+                Cancel
+              </Button>
+              <Button type="submit" variant="danger">
+                Review Exit Summary
+              </Button>
+            </div>
+          </form>
+        ) : (
+          <div className="space-y-4">
+            <div className="rounded-xl border border-rose-200 dark:border-rose-800/70 bg-rose-50/70 dark:bg-rose-950/30 p-4 space-y-2 text-sm">
+              <p className="font-bold text-rose-800 dark:text-rose-200">
+                Mark {emp.personal.fullName} ({emp.employeeCode}) as EXITED?
+              </p>
+              <div className="grid grid-cols-2 gap-2 text-xs pt-1">
+                <div><span className="text-slate-500">Resignation Date:</span> <strong className="font-mono">{resignationDate}</strong></div>
+                <div><span className="text-slate-500">Last Working Day:</span> <strong className="font-mono">{lastWorkingDay}</strong></div>
+                <div className="col-span-2"><span className="text-slate-500">F&amp;F Settlement:</span> <strong className="tabular-nums">{formatINR((Number(settlementAmount) || 0) * 100)}</strong></div>
+                {exitRemarks && <div className="col-span-2"><span className="text-slate-500">Remarks:</span> {exitRemarks}</div>}
+              </div>
+              <p className="text-xs text-rose-700 dark:text-rose-300 pt-1">
+                This will disable portal access and exclude the employee from future attendance and payroll runs.
+              </p>
+            </div>
+            <div className="flex justify-end gap-2">
+              <Button type="button" variant="outline" disabled={exiting} onClick={() => setExitStep("form")}>
+                Back
+              </Button>
+              <Button type="button" variant="danger" loading={exiting} disabled={exiting} onClick={executeExit}>
+                {exiting ? "Processing Exit..." : "Confirm Exit"}
+              </Button>
+            </div>
           </div>
-          <div>
-            <Label required>Last Working Day</Label>
-            <Input type="date" value={lastWorkingDay} onChange={(e) => setLastWorkingDay(e.target.value)} required/>
-          </div>
-          <div>
-            <Label required>Full & Final Settlement Amount (₹)</Label>
-            <Input type="number" value={settlementAmount} onChange={(e) => setSettlementAmount(Number(e.target.value))} min={0} required/>
-          </div>
-          <div>
-            <Label>Exit Remarks</Label>
-            <Textarea rows={2} value={exitRemarks} onChange={(e) => setExitRemarks(e.target.value)}/>
-          </div>
-          <div className="flex justify-end gap-2">
-            <Button type="button" variant="outline" onClick={() => setExitOpen(false)}>
-              Cancel
-            </Button>
-            <Button type="submit" variant="danger">
-              Confirm Exit
-            </Button>
-          </div>
-        </form>
+        )}
       </Modal>
 
       <ConfirmModal
         open={Boolean(confirmAction)}
-        onClose={() => setConfirmAction(null)}
+        onClose={() => {
+            if (savingDocs || savingSal || issuingLogin || togglingWorkMode)
+                return;
+            setConfirmAction(null);
+        }}
         title={confirmAction?.type === "SAVE_DOCS"
             ? "Confirm Document Update"
             : confirmAction?.type === "ISSUE_LOGIN"
                 ? (data?.portalUser ? "Reset Employee Portal Login" : "Create Employee Portal Login")
-                : "Confirm Salary Structure Update"}
+                : confirmAction?.type === "WORK_MODE"
+                    ? "Change Work Mode"
+                    : "Confirm Salary Structure Update"}
         message={confirmAction?.type === "SAVE_DOCS"
             ? `Save the updated documents for ${emp.personal.fullName} (${emp.employeeCode})?`
             : confirmAction?.type === "ISSUE_LOGIN"
                 ? `Generate a new temporary portal password for ${emp.personal.fullName} and email it to ${emp.personal.email}?`
-                : `Save the updated monthly salary structure (Gross: ${formatINR((confirmAction?.gross || 0) * 100)}) for ${emp.personal.fullName}?`}
-        confirmLabel={confirmAction?.type === "ISSUE_LOGIN" ? "Generate & Email Login" : "Confirm & Save"}
-        loading={savingDocs || savingSal || issuingLogin}
+                : confirmAction?.type === "WORK_MODE"
+                    ? `Switch ${emp.personal.fullName} (${emp.employeeCode}) to ${confirmAction.nextIsWfh ? "Work From Home (WFH — Face Scan + GPS)" : "Office (Biometric / PagarGuru)"}?`
+                    : `Save the updated monthly salary structure (Gross: ${formatINR((confirmAction?.gross || 0) * 100)}) for ${emp.personal.fullName}?`}
+        confirmLabel={confirmAction?.type === "ISSUE_LOGIN"
+            ? "Generate & Email Login"
+            : confirmAction?.type === "WORK_MODE"
+                ? (confirmAction.nextIsWfh ? "Switch to WFH" : "Switch to Office")
+                : "Confirm & Save"}
+        loading={savingDocs || savingSal || issuingLogin || togglingWorkMode}
         onConfirm={async () => {
             if (confirmAction?.type === "SAVE_DOCS") {
                 await executeSaveDocs();
@@ -1249,6 +1462,9 @@ export default function EmployeeProfilePage() {
             }
             else if (confirmAction?.type === "ISSUE_LOGIN") {
                 await executeIssueLogin();
+            }
+            else if (confirmAction?.type === "WORK_MODE") {
+                await handleToggleWorkMode(confirmAction.nextIsWfh);
             }
         }}
       />
