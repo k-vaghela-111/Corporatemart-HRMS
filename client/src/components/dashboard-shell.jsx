@@ -33,6 +33,41 @@ const NAV_ITEMS = [
     { label: "Salary Slips", href: "/employee/slips", icon: FileText, roles: ["EMPLOYEE"] },
     { label: "My Profile", href: "/profile", icon: UserCircle, roles: ["ADMIN", "HR", "ACCOUNTS", "EMPLOYEE"] },
 ];
+const ROUTE_PREFETCHERS = {
+    "/dashboard": () => import("../pages/DashboardPage"),
+    "/employee/dashboard": () => import("../pages/EmployeeDashboardPage"),
+    "/calls": () => import("../pages/AdminCallsPage"),
+    "/leads": () => import("../pages/LeadsPage"),
+    "/interviews": () => import("../pages/InterviewsPage"),
+    "/onboarding": () => import("../pages/OnboardingQueuePage"),
+    "/employees": () => import("../pages/EmployeesPage"),
+    "/attendance": () => import("../pages/AttendancePage"),
+    "/leave-requests": () => import("../pages/LeaveRequestsPage"),
+    "/holidays": () => import("../pages/HolidaysPage"),
+    "/payroll": () => import("../pages/PayrollPage"),
+    "/accounts": () => import("../pages/AccountsPage"),
+    "/reports": () => import("../pages/ReportsPage"),
+    "/announcements": () => import("../pages/AnnouncementsPage"),
+    "/policies": () => import("../pages/PoliciesPage"),
+    "/tickets": () => import("../pages/TicketsPage"),
+    "/audit-logs": () => import("../pages/AuditLogsPage"),
+    "/settings": () => import("../pages/SettingsPage"),
+    "/employee": () => import("../pages/BdmAttendanceReportPage"),
+    "/employee/leaves": () => import("../pages/EmployeeLeavesPage"),
+    "/employee/holidays": () => import("../pages/EmployeeHolidaysPage"),
+    "/employee/slips": () => import("../pages/EmployeeSlipsPage"),
+    "/profile": () => import("../pages/ProfilePage"),
+};
+const prefetchedRoutes = new Set();
+function prefetchRoute(href) {
+    const loader = ROUTE_PREFETCHERS[href];
+    if (!loader || prefetchedRoutes.has(href))
+        return;
+    prefetchedRoutes.add(href);
+    loader().catch(() => {
+        prefetchedRoutes.delete(href);
+    });
+}
 export function DashboardShell() {
     const { pathname } = useLocation();
     const navigate = useNavigate();
@@ -83,6 +118,22 @@ export function DashboardShell() {
     }
     const { data: meData } = useQuery(AUTH_ME_QUERY_OPTIONS);
     const user = meData?.user;
+    useEffect(() => {
+        if (!user?.role || typeof window === "undefined")
+            return;
+        const targets = user.role === "EMPLOYEE"
+            ? ["/employee/dashboard", "/employee", "/employee/leaves", "/employee/slips"]
+            : user.role === "ACCOUNTS"
+                ? ["/dashboard", "/accounts", "/reports"]
+                : ["/dashboard", "/leads", "/employees", "/attendance"];
+        const run = () => targets.forEach(prefetchRoute);
+        if (typeof window.requestIdleCallback === "function") {
+            const id = window.requestIdleCallback(run, { timeout: 2000 });
+            return () => window.cancelIdleCallback?.(id);
+        }
+        const timer = setTimeout(run, 1200);
+        return () => clearTimeout(timer);
+    }, [user?.role]);
     const showBranchSwitcher = Boolean(user && ["ADMIN", "HR", "ACCOUNTS"].includes(user.role));
     const isBirthdayToday = Boolean(user?.isBirthdayToday);
     useEffect(() => {
@@ -314,7 +365,7 @@ export function DashboardShell() {
           {visibleNav.map((item) => {
             const Icon = item.icon;
             const active = pathname === item.href || (item.href !== "/employee" && pathname.startsWith(item.href + "/"));
-            return (<Link key={item.href} to={item.href} onClick={() => setSidebarOpen(false)} className={`flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-all ${active
+            return (<Link key={item.href} to={item.href} onMouseEnter={() => prefetchRoute(item.href)} onFocus={() => prefetchRoute(item.href)} onClick={() => setSidebarOpen(false)} className={`flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-all ${active
                     ? (isBirthdayToday ? "birthday-nav-active shadow-xs" : "bg-sky-500/15 text-sky-300 ring-1 ring-inset ring-sky-400/30 shadow-xs")
                     : "text-slate-400 hover:bg-slate-800/70 hover:text-slate-100"}`}>
                 <Icon className={`w-4 h-4 shrink-0 ${active ? "text-sky-400" : ""}`}/>
@@ -324,7 +375,7 @@ export function DashboardShell() {
         </nav>
 
         {user && (<div className="p-4 border-t border-slate-800">
-            <Link to="/profile" onClick={() => setSidebarOpen(false)} className="flex items-center gap-3 mb-3 p-1.5 -mx-1.5 rounded-xl hover:bg-slate-800/70 transition-colors">
+            <Link to="/profile" onMouseEnter={() => prefetchRoute("/profile")} onFocus={() => prefetchRoute("/profile")} onClick={() => setSidebarOpen(false)} className="flex items-center gap-3 mb-3 p-1.5 -mx-1.5 rounded-xl hover:bg-slate-800/70 transition-colors">
               {user.profilePhotoUrl ? (
                 <img
                   src={user.profilePhotoUrl}

@@ -49,7 +49,7 @@ if (!process.env.VERCEL) {
             if (raw.length < 1024) {
                 return origJson(body);
             }
-            zlib_1.default.gzip(raw, (err, zipped) => {
+            zlib_1.default.gzip(raw, { level: 1 }, (err, zipped) => {
                 if (err || res.headersSent) {
                     res.setHeader("Content-Type", "application/json; charset=utf-8");
                     res.send(raw);

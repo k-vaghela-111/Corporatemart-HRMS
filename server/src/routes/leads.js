@@ -382,7 +382,7 @@ router.get("/", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req, res) => {
 
     const [leads, tabCounts, facetResult] = await Promise.all([
         HiringLead_1.HiringLead.find(scopedFilter)
-            .select("-callLogs")
+            .select("name branch phone email city experience source leadType department selectionDate offerSalaryFix offerVariable candidateOutcome callStatus callCount lastCalledAt screeningStatus pipelineStage interestedRole interviewDate interviewTime finalStatus dateOfJoining offerStatus offerSentAt offerError remarks createdAt updatedAt")
             .sort({ createdAt: -1, _id: -1 })
             .skip(skip)
             .limit(limit)

@@ -57,6 +57,7 @@ export const DEPARTMENTS = [
 ];
 export const DEPARTMENT_ROLES = {
     HR: [
+        "HR Recruiter",
         "Ops Executive",
         "Relationship Manager",
     ],
@@ -111,4 +112,5 @@ export const JOB_ROLES = [
     "Video Editor",
     "Relationship Manager",
     "Operation Manager",
+    "HR Recruiter",
 ].map((r) => ({ value: r, label: r }));

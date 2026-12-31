@@ -778,7 +778,7 @@ const QUESTION_BY_ID = new Map(ALL_POOL_QUESTIONS.map((q) => [q.id, q]));
 function getDepartmentBank(roleOrDept) {
     const r = String(roleOrDept || "").trim().toLowerCase();
     let specialist = SALES_BD_QUESTIONS;
-    if (["ops executive", "operation", "operations", "cs"].includes(r)) {
+    if (["ops executive", "operation", "operations", "cs", "hr recruiter", "hr"].includes(r)) {
         specialist = OPS_CS_QUESTIONS;
     }
     else if (["financial analyst", "research", "analyst", "finance"].includes(r)) {
