@@ -582,6 +582,16 @@ router.get("/dashboard/drilldown", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0,
             .limit(200)
             .select("name phone interestedRole callStatus callLogs")
             .lean();
+        const istDateFmt = new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Kolkata", day: "2-digit", month: "2-digit", year: "numeric" });
+        const fmtCallDate = (calledAt, fallback) => {
+            if (calledAt) {
+                const dt = new Date(calledAt);
+                if (!Number.isNaN(dt.getTime()))
+                    return istDateFmt.format(dt);
+            }
+            const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(fallback || ""));
+            return m ? `${m[3]}/${m[2]}/${m[1]}` : (fallback || "-");
+        };
         const rows = [];
         for (const l of docs) {
             const matched = (l.callLogs || []).filter((lg) => lg.date === today);
@@ -593,7 +603,7 @@ router.get("/dashboard/drilldown", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0,
                     role: l.interestedRole || "-",
                     status: lg.status || l.callStatus || "PENDING",
                     caller: lg.calledByName || "HR",
-                    date: lg.calledAt ? new Date(lg.calledAt).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit" }) : today,
+                    date: fmtCallDate(lg.calledAt, lg.date || today),
                     note: lg.note || "",
                 });
             }

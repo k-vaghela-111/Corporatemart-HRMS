@@ -7,7 +7,7 @@ import { Pagination } from "../components/ui/pagination";
 import { useToast } from "../components/providers";
 import { apiJson, parseJsonSafe } from "../lib/api";
 import { useDebounce } from "../lib/use-debounce";
-import { EMPTY_ARRAY } from "../lib/utils";
+import { EMPTY_ARRAY, formatDateOnly } from "../lib/utils";
 import { exportToExcel } from "../lib/export-excel";
 import { AUTH_ME_QUERY_OPTIONS } from "../lib/auth-query";
 
@@ -602,7 +602,7 @@ export default function InterviewsPage() {
             <div className="space-y-4">
               <video src={videoLead.introVideoUrl} controls className="w-full rounded-xl bg-black max-h-[60vh]"/>
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
-                <span>Submitted: {videoLead.introSubmittedAt ? new Date(videoLead.introSubmittedAt).toLocaleString() : "-"}</span>
+                <span>Submitted: {formatDateOnly(videoLead.introSubmittedAt)}</span>
                 {!isAdmin && activeRoundForLead(videoLead) === "SCREENING" && (
                   <div className="flex gap-2">
                     <Button type="button" size="sm" variant="danger" onClick={() => { const l = videoLead; setVideoLead(null); openDecisionModal(l, "SCREENING", "REJECTED"); }}>

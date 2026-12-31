@@ -292,6 +292,7 @@ router.get("/", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req, res) => {
     const fromDate = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.fromDate || "")) ? String(req.query.fromDate) : "";
     const toDate = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.toDate || "")) ? String(req.query.toDate) : "";
     const exactDate = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.date || "")) ? String(req.query.date) : "";
+    const interviewDateFilter = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.interviewDate || "")) ? String(req.query.interviewDate) : "";
     const search = String(req.query.search || "").trim();
     const pageRaw = Number.parseInt(String(req.query.page || "1"), 10);
     const limitRaw = Number.parseInt(String(req.query.limit || "20"), 10);
@@ -355,6 +356,8 @@ router.get("/", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req, res) => {
         filterConditions.push({ finalStatus });
     if (scheduledOnly)
         filterConditions.push(scheduledMatch);
+    if (interviewDateFilter)
+        filterConditions.push({ interviewDate: interviewDateFilter });
     const filter = filterConditions.length === 1 ? filterConditions[0] : { $and: filterConditions };
 
     const skip = (page - 1) * limit;
@@ -367,6 +370,8 @@ router.get("/", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req, res) => {
         extraFacetConditions.push({ finalStatus });
     if (scheduledOnly)
         extraFacetConditions.push(scheduledMatch);
+    if (interviewDateFilter)
+        extraFacetConditions.push({ interviewDate: interviewDateFilter });
     const totalFacetStages = extraFacetConditions.length
         ? [{ $match: extraFacetConditions.length === 1 ? extraFacetConditions[0] : { $and: extraFacetConditions } }, { $count: "n" }]
         : [{ $count: "n" }];
@@ -607,6 +612,34 @@ router.get("/calls-overview", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, rout
             interviewScheduled,
         },
         calls,
+    });
+}));
+
+router.get("/interviews-by-date", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route_utils_1.asyncHandler)(async (req, res) => {
+    const rawDate = String(req.query.date || "").trim();
+    const targetDate = /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : (0, utils_1.getISTDateTime)().dateStr;
+    await (0, db_1.connectDB)();
+    const branch = (0, branch_1.getRequestBranch)(req);
+    const docs = await HiringLead_1.HiringLead.find(
+        (0, branch_1.mergeBranchFilter)({ deletedAt: null, interviewDate: targetDate }, branch)
+    )
+        .select("name phone email city experience interestedRole callStatus pipelineStage screeningStatus interviewDate interviewTime finalStatus remarks branch")
+        .lean();
+    docs.sort((a, b) => {
+        const ta = String(a.interviewTime || "").trim();
+        const tb = String(b.interviewTime || "").trim();
+        if (ta && tb && ta !== tb)
+            return ta.localeCompare(tb);
+        if (ta && !tb)
+            return -1;
+        if (!ta && tb)
+            return 1;
+        return String(a.name || "").localeCompare(String(b.name || ""));
+    });
+    res.json({
+        date: targetDate,
+        count: docs.length,
+        interviews: docs,
     });
 }));
 

@@ -34,6 +34,7 @@ import {
 import { FileUpload } from "../components/ui/file-upload";
 import { useToast } from "../components/providers";
 import { apiJson, parseJsonSafe } from "../lib/api";
+import { formatDateOnly } from "../lib/utils";
 
 const EMPLOYEE_DOC_DEFS = [
     { field: "profilePhoto", label: "Profile Photo (JPG/PNG)", folder: "avatars", accept: "image/jpeg,image/png" },
@@ -609,7 +610,7 @@ export default function ProfilePage() {
               <StatusBadge status={profile.isActive ? "ACTIVE" : "INACTIVE"}/>
               {profile.lastLoginAt && (
                 <span>
-                  Last login: <strong className="text-slate-700 dark:text-slate-200">{new Date(profile.lastLoginAt).toLocaleString()}</strong>
+                  Last login: <strong className="text-slate-700 dark:text-slate-200">{formatDateOnly(profile.lastLoginAt)}</strong>
                 </span>
               )}
             </div>

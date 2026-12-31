@@ -29,16 +29,13 @@ import { FileUpload } from "../components/ui/file-upload";
 import { useToast } from "../components/providers";
 import { apiJson, parseJsonSafe } from "../lib/api";
 import { AUTH_ME_QUERY_OPTIONS } from "../lib/auth-query";
-import { EMPTY_ARRAY } from "../lib/utils";
+import { EMPTY_ARRAY, formatDateOnly } from "../lib/utils";
 import { exportToExcel } from "../lib/export-excel";
 
 const PAGE_SIZE = 15;
 
 function formatDateTimeSafe(iso) {
-    if (!iso)
-        return "—";
-    const d = new Date(iso);
-    return Number.isNaN(d.getTime()) ? "—" : d.toLocaleString();
+    return formatDateOnly(iso);
 }
 
 const CATEGORIES = [

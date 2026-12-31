@@ -5,7 +5,7 @@ import { BrandedLoader, Button, Card, Input, Select, StatusBadge } from "../comp
 import { Pagination } from "../components/ui/pagination";
 import { apiJson } from "../lib/api";
 import { useDebounce } from "../lib/use-debounce";
-import { EMPTY_ARRAY } from "../lib/utils";
+import { EMPTY_ARRAY, formatDateOnly } from "../lib/utils";
 import { exportToExcel } from "../lib/export-excel";
 
 const IST_DATE_FMT = new Intl.DateTimeFormat("en-CA", {
@@ -15,17 +15,6 @@ const IST_DATE_FMT = new Intl.DateTimeFormat("en-CA", {
     day: "2-digit",
 });
 
-const IST_DATETIME_FMT = new Intl.DateTimeFormat("en-IN", {
-    timeZone: "Asia/Kolkata",
-    day: "2-digit",
-    month: "short",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    hour12: true,
-});
-
 function toISTDateStr(iso) {
     if (!iso)
         return "";
@@ -33,15 +22,6 @@ function toISTDateStr(iso) {
     if (Number.isNaN(d.getTime()))
         return "";
     return IST_DATE_FMT.format(d);
-}
-
-function formatISTDateTime(iso) {
-    if (!iso)
-        return "—";
-    const d = new Date(iso);
-    if (Number.isNaN(d.getTime()))
-        return String(iso);
-    return IST_DATETIME_FMT.format(d);
 }
 
 const PAGE_SIZE = 20;
@@ -103,7 +83,7 @@ export default function AuditLogsPage() {
         if (!logs.length)
             return;
         exportToExcel("audit-logs.xlsx", "Audit Logs", [
-            { header: "Timestamp (IST)", value: (l) => formatISTDateTime(l.createdAt) },
+            { header: "Date (IST)", value: (l) => formatDateOnly(l.createdAt) },
             { header: "Actor", key: "actorName" },
             { header: "Role", key: "actorRole" },
             { header: "Action", key: "action" },
@@ -175,7 +155,7 @@ export default function AuditLogsPage() {
             <table className="w-full text-sm text-left">
               <thead className="bg-slate-50 dark:bg-slate-800/60 text-xs uppercase text-slate-500 border-b border-slate-200 dark:border-slate-800">
                 <tr>
-                  <th className="px-4 py-3">Timestamp (IST)</th>
+                  <th className="px-4 py-3">Date (IST)</th>
                   <th className="px-4 py-3">Actor</th>
                   <th className="px-4 py-3">Action</th>
                   <th className="px-4 py-3">Entity</th>
@@ -210,7 +190,7 @@ export default function AuditLogsPage() {
                     return (
                       <tr key={l._id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/35 transition-colors">
                         <td className="px-4 py-3 text-xs font-mono text-slate-500 whitespace-nowrap tabular-nums">
-                          {formatISTDateTime(l.createdAt)}
+                          {formatDateOnly(l.createdAt)}
                         </td>
                         <td className="px-4 py-3">
                           <span className="font-medium">{l.actorName}</span>{" "}

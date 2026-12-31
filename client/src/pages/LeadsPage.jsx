@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { useLocation } from "react-router-dom";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertCircle, CalendarClock, Check, Download, FileSpreadsheet, FileText, Mail, PhoneCall, Plus, RotateCcw, Search, Send, Trash2, Upload, UserCheck, Video } from "lucide-react";
 import { BrandedLoader, Button, Card, ConfirmModal, Input, Label, Modal, Select, StatusBadge, Textarea } from "../components/ui/primitives";
@@ -167,6 +168,7 @@ function formatLeadDate(lead) {
 const PAGE_SIZE = 20;
 
 export default function LeadsPage() {
+    const location = useLocation();
     const qc = useQueryClient();
     const { toast } = useToast();
     const { branch } = useBranch();
@@ -183,6 +185,21 @@ export default function LeadsPage() {
     const [finalFilter, setFinalFilter] = useState("ALL");
     const [scheduledOnly, setScheduledOnly] = useState(false);
     const [selectedDate, setSelectedDate] = useState("");
+    const [interviewDateFilter, setInterviewDateFilter] = useState(() => {
+        const val = new URLSearchParams(location.search).get("interviewDate") || "";
+        return /^\d{4}-\d{2}-\d{2}$/.test(val) ? val : "";
+    });
+    const lastLocationKeyRef = useRef(location.key);
+    useEffect(() => {
+        if (lastLocationKeyRef.current === location.key)
+            return;
+        lastLocationKeyRef.current = location.key;
+        const val = new URLSearchParams(location.search).get("interviewDate") || "";
+        if (/^\d{4}-\d{2}-\d{2}$/.test(val)) {
+            setInterviewDateFilter(val);
+            setPage(1);
+        }
+    }, [location.key, location.search]);
     const [page, setPage] = useState(1);
 
     const [addOpen, setAddOpen] = useState(false);
@@ -262,8 +279,8 @@ export default function LeadsPage() {
     }, []);
 
     const { data, isLoading, isError, error, refetch } = useQuery({
-        queryKey: ["hiring-leads", branch, leadTypeFilter, callFilter, roleFilter, finalFilter, scheduledOnly, selectedDate, debouncedSearch, page],
-        queryFn: ({ signal }) => apiJson(`/api/leads?leadType=${encodeURIComponent(leadTypeFilter)}&callStatus=${encodeURIComponent(callFilter)}&interestedRole=${encodeURIComponent(roleFilter)}&finalStatus=${encodeURIComponent(finalFilter)}&scheduledOnly=${scheduledOnly ? "1" : "0"}&date=${encodeURIComponent(selectedDate)}&search=${encodeURIComponent(debouncedSearch)}&page=${page}&limit=${PAGE_SIZE}`, { signal }),
+        queryKey: ["hiring-leads", branch, leadTypeFilter, callFilter, roleFilter, finalFilter, scheduledOnly, selectedDate, interviewDateFilter, debouncedSearch, page],
+        queryFn: ({ signal }) => apiJson(`/api/leads?leadType=${encodeURIComponent(leadTypeFilter)}&callStatus=${encodeURIComponent(callFilter)}&interestedRole=${encodeURIComponent(roleFilter)}&finalStatus=${encodeURIComponent(finalFilter)}&scheduledOnly=${scheduledOnly ? "1" : "0"}&date=${encodeURIComponent(selectedDate)}&interviewDate=${encodeURIComponent(interviewDateFilter)}&search=${encodeURIComponent(debouncedSearch)}&page=${page}&limit=${PAGE_SIZE}`, { signal }),
         placeholderData: keepPreviousData,
     });
 
@@ -700,7 +717,7 @@ export default function LeadsPage() {
         exportingRef.current = true;
         setExporting(true);
         try {
-            const url = `/api/leads?export=1&leadType=${encodeURIComponent(leadTypeFilter)}&callStatus=${encodeURIComponent(callFilter)}&interestedRole=${encodeURIComponent(roleFilter)}&finalStatus=${encodeURIComponent(finalFilter)}&scheduledOnly=${scheduledOnly ? "1" : "0"}&date=${encodeURIComponent(selectedDate)}&search=${encodeURIComponent(debouncedSearch)}`;
+            const url = `/api/leads?export=1&leadType=${encodeURIComponent(leadTypeFilter)}&callStatus=${encodeURIComponent(callFilter)}&interestedRole=${encodeURIComponent(roleFilter)}&finalStatus=${encodeURIComponent(finalFilter)}&scheduledOnly=${scheduledOnly ? "1" : "0"}&date=${encodeURIComponent(selectedDate)}&interviewDate=${encodeURIComponent(interviewDateFilter)}&search=${encodeURIComponent(debouncedSearch)}`;
             const res = await fetch(url, { credentials: "include" });
             const payload = await parseJsonSafe(res);
             if (!res.ok) {
@@ -862,25 +879,40 @@ export default function LeadsPage() {
                 {FINAL_STATUS_OPTIONS.filter((o) => o.value).map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
               </Select>
             </div>
-            {(search.trim() || leadTypeFilter !== "ALL" || callFilter !== "ALL" || roleFilter !== "ALL" || finalFilter !== "ALL" || scheduledOnly || selectedDate) && (
-              <Button type="button" size="sm" variant="outline" onClick={() => { setSearch(""); setLeadTypeFilter("ALL"); setCallFilter("ALL"); setRoleFilter("ALL"); setFinalFilter("ALL"); setScheduledOnly(false); setSelectedDate(""); setPage(1); }} className="h-10 shrink-0">
+            {(search.trim() || leadTypeFilter !== "ALL" || callFilter !== "ALL" || roleFilter !== "ALL" || finalFilter !== "ALL" || scheduledOnly || selectedDate || interviewDateFilter) && (
+              <Button type="button" size="sm" variant="outline" onClick={() => { setSearch(""); setLeadTypeFilter("ALL"); setCallFilter("ALL"); setRoleFilter("ALL"); setFinalFilter("ALL"); setScheduledOnly(false); setSelectedDate(""); setInterviewDateFilter(""); setPage(1); }} className="h-10 shrink-0">
                 <RotateCcw className="w-3.5 h-3.5"/> Clear
               </Button>
             )}
           </div>
-          <div className="flex flex-wrap items-center gap-2.5 mt-3 pt-3 border-t border-slate-100 dark:border-slate-800">
-            <Label className="mb-0 text-xs font-semibold text-slate-500 dark:text-slate-400">Date:</Label>
-            <Input type="date" value={selectedDate} onChange={(e) => { setSelectedDate(e.target.value); setPage(1); }} className="h-9 w-44 text-xs"/>
-            <Button type="button" size="sm" variant="outline" onClick={() => { setSelectedDate(getTodayDate()); setPage(1); }} className="h-9 text-xs">
-              Today
-            </Button>
-            {selectedDate ? (
-              <Button type="button" size="sm" variant="ghost" onClick={() => { setSelectedDate(""); setPage(1); }} className="h-9 text-xs text-slate-500">
-                Show All Dates
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2.5 mt-3 pt-3 border-t border-slate-100 dark:border-slate-800">
+            <div className="flex flex-wrap items-center gap-2">
+              <Label className="mb-0 text-xs font-semibold text-slate-500 dark:text-slate-400">Lead Date:</Label>
+              <Input type="date" aria-label="Filter by lead date" value={selectedDate} onChange={(e) => { setSelectedDate(e.target.value); setPage(1); }} className="h-9 w-40 text-xs"/>
+              <Button type="button" size="sm" variant="outline" onClick={() => { setSelectedDate(getTodayDate()); setPage(1); }} className="h-9 text-xs">
+                Today
               </Button>
-            ) : (
-              <span className="text-xs text-slate-400">Showing all dates</span>
-            )}
+              {selectedDate && (
+                <Button type="button" size="sm" variant="ghost" onClick={() => { setSelectedDate(""); setPage(1); }} className="h-9 text-xs text-slate-500">
+                  All
+                </Button>
+              )}
+            </div>
+            <span className="hidden sm:block h-5 w-px bg-slate-200 dark:bg-slate-700" aria-hidden="true"/>
+            <div className="flex flex-wrap items-center gap-2">
+              <Label className="mb-0 text-xs font-semibold text-sky-600 dark:text-sky-400">Interview Date:</Label>
+              <Input type="date" aria-label="Filter by interview date" value={interviewDateFilter} onChange={(e) => { setInterviewDateFilter(e.target.value); setPage(1); }} className="h-9 w-40 text-xs"/>
+              <Button type="button" size="sm" variant={interviewDateFilter === getTodayDate() ? "primary" : "outline"} onClick={() => { setInterviewDateFilter(getTodayDate()); setPage(1); }} className="h-9 text-xs">
+                Today
+              </Button>
+              {interviewDateFilter ? (
+                <Button type="button" size="sm" variant="ghost" onClick={() => { setInterviewDateFilter(""); setPage(1); }} className="h-9 text-xs text-slate-500">
+                  All Interviews
+                </Button>
+              ) : (
+                <span className="text-xs text-slate-400">All interview dates</span>
+              )}
+            </div>
           </div>
         </Card>
 

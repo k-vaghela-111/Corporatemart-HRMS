@@ -5,12 +5,9 @@ import { AlertCircle, ArrowLeft, CheckCircle2, Eye, XCircle, AlertTriangle, File
 import { BrandedLoader, Button, Card, Input, Label, Modal, Select, StatusBadge, Textarea, } from "../components/ui/primitives";
 import { useToast } from "../components/providers";
 import { apiJson, parseJsonSafe } from "../lib/api";
-import { DEPARTMENTS, DEPARTMENT_ROLES, JOB_ROLES, getTodayDate } from "../lib/utils";
+import { DEPARTMENTS, DEPARTMENT_ROLES, JOB_ROLES, formatDateOnly, getTodayDate } from "../lib/utils";
 function formatDateTimeSafe(iso) {
-    if (!iso)
-        return "—";
-    const d = new Date(iso);
-    return Number.isNaN(d.getTime()) ? "—" : d.toLocaleString();
+    return formatDateOnly(iso);
 }
 export default function OnboardingDetailPage() {
     const { id } = useParams();

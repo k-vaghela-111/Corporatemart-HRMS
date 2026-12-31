@@ -5,8 +5,9 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { LayoutDashboard, UserPlus, Users, CalendarCheck, Calculator, Landmark, BarChart3, ShieldCheck, Settings, Bell, Moon, Sun, LogOut, Mail, Menu, X, CalendarDays, CalendarPlus, FileText, ClipboardList, Cake, Sparkles, UserCircle, Megaphone, Briefcase, PhoneCall, Video, ScrollText, LifeBuoy, RefreshCw, MapPin } from "lucide-react";
 import { BRANCH_OPTIONS, useBranch, useTheme, useToast } from "./providers";
 import { Button, ConfirmModal, Modal } from "./ui/primitives";
+import { TodayInterviewsPopup } from "./today-interviews-popup";
 import { apiJson } from "../lib/api";
-import { getTodayDate } from "../lib/utils";
+import { formatDateOnly, getTodayDate } from "../lib/utils";
 import { AUTH_ME_QUERY_OPTIONS } from "../lib/auth-query";
 const NAV_ITEMS = [
     { label: "Dashboard", href: "/dashboard", icon: LayoutDashboard, roles: ["ADMIN", "HR", "ACCOUNTS"] },
@@ -446,6 +447,7 @@ export function DashboardShell() {
                 <Mail className="w-3.5 h-3.5 text-sky-600"/>
                 <span className="hidden sm:inline">Sent Emails</span>
               </button>)}
+            <TodayInterviewsPopup user={user} branch={branch} blockedByOtherPopup={Boolean(bdayPopupOpen || showTeamBdayPopup || currentAnnouncement)}/>
 
             <button
               type="button"
@@ -529,7 +531,7 @@ export function DashboardShell() {
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-semibold">{m.subject}</span>
                     <span className="text-xs text-slate-400">
-                      {new Date(m.sentAt).toLocaleString()}
+                      {formatDateOnly(m.sentAt)}
                     </span>
                   </div>
                   <p className="text-xs text-indigo-600 dark:text-indigo-400 mt-0.5">

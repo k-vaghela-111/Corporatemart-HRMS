@@ -6,16 +6,13 @@ import { Pagination } from "../components/ui/pagination";
 import { useToast } from "../components/providers";
 import { apiJson, parseJsonSafe } from "../lib/api";
 import { AUTH_ME_QUERY_OPTIONS } from "../lib/auth-query";
-import { EMPTY_ARRAY, getTodayDate } from "../lib/utils";
+import { EMPTY_ARRAY, formatDateOnly, getTodayDate } from "../lib/utils";
 import { exportToExcel } from "../lib/export-excel";
 
 const PAGE_SIZE = 10;
 
 function formatDateTimeSafe(iso) {
-    if (!iso)
-        return "—";
-    const d = new Date(iso);
-    return Number.isNaN(d.getTime()) ? "—" : d.toLocaleString();
+    return formatDateOnly(iso);
 }
 
 const CATEGORIES = [
@@ -292,7 +289,7 @@ export default function AnnouncementsPage() {
                       { header: "Status", value: (a) => (a.isActive ? "ACTIVE" : "INACTIVE") },
                       { header: "Message", key: "message" },
                       { header: "Created By", value: (a) => a.createdByName || "Admin" },
-                      { header: "Created At", value: (a) => (a.createdAt ? new Date(a.createdAt).toLocaleString() : "") },
+                      { header: "Created At", value: (a) => (a.createdAt ? formatDateOnly(a.createdAt) : "") },
                   ], filteredAnnouncements)}
                   className="bg-white/90 dark:bg-slate-800/90"
                 >
