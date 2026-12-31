@@ -14,6 +14,7 @@ const CALL_STATUS_OPTIONS = [
     { value: "NOT_INTERESTED", label: "Not Interested" },
     { value: "NOT_PICKUP", label: "Not Pick Up" },
     { value: "INTERVIEW_SCHEDULED", label: "Interview Scheduled" },
+    { value: "INTERVIEW_RESCHEDULED", label: "Interview Re-scheduled" },
     { value: "COMPANY_DETAILS_SHARED", label: "Company Details Shared" },
     { value: "NOT_FIT", label: "Not Fit" },
     { value: "HOT", label: "Hot" },
@@ -38,6 +39,7 @@ const CALL_BADGE_CLS = {
     INTERESTED: "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300",
     NOT_INTERESTED: "bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300",
     INTERVIEW_SCHEDULED: "bg-sky-100 text-sky-800 dark:bg-sky-950/60 dark:text-sky-300",
+    INTERVIEW_RESCHEDULED: "bg-indigo-100 text-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-300",
     COMPANY_DETAILS_SHARED: "bg-teal-100 text-teal-800 dark:bg-teal-950/60 dark:text-teal-300",
     NOT_FIT: "bg-orange-100 text-orange-800 dark:bg-orange-950/60 dark:text-orange-300",
     HOT: "bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300",
@@ -1164,7 +1166,7 @@ export default function LeadsPage() {
               </div>
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2.5 text-center">
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-9 gap-2.5 text-center">
               <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 p-2.5">
                 <p className="text-[11px] text-slate-500 font-semibold">Total Calls</p>
                 <p className="text-lg font-extrabold tabular-nums">{dailyCallsData?.totalCalls ?? 0}</p>
@@ -1180,6 +1182,10 @@ export default function LeadsPage() {
               <div className="rounded-xl bg-sky-50 dark:bg-sky-950/30 p-2.5">
                 <p className="text-[11px] text-sky-600 font-semibold">Scheduled</p>
                 <p className="text-lg font-extrabold text-sky-600 tabular-nums">{dailyCallsData?.breakdown?.INTERVIEW_SCHEDULED ?? 0}</p>
+              </div>
+              <div className="rounded-xl bg-indigo-50 dark:bg-indigo-950/30 p-2.5">
+                <p className="text-[11px] text-indigo-600 font-semibold">Re-scheduled</p>
+                <p className="text-lg font-extrabold text-indigo-600 tabular-nums">{dailyCallsData?.breakdown?.INTERVIEW_RESCHEDULED ?? 0}</p>
               </div>
               <div className="rounded-xl bg-rose-50 dark:bg-rose-950/30 p-2.5">
                 <p className="text-[11px] text-rose-600 font-semibold">Hot</p>

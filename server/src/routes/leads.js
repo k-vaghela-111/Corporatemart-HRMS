@@ -352,7 +352,7 @@ router.get("/", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req, res) => {
     const scheduledMatch = {
         $or: [
             { interviewDate: { $nin: ["", null] } },
-            { callStatus: "INTERVIEW_SCHEDULED" },
+            { callStatus: { $in: ["INTERVIEW_SCHEDULED", "INTERVIEW_RESCHEDULED"] } },
         ],
     };
     const statsBaseFilter = baseConditions.length === 1 ? baseConditions[0] : { $and: baseConditions };
@@ -465,6 +465,7 @@ router.get("/daily-calls", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req,
         WARM: 0,
         INTERESTED: 0,
         INTERVIEW_SCHEDULED: 0,
+        INTERVIEW_RESCHEDULED: 0,
         NOT_PICKUP: 0,
         NOT_INTERESTED: 0,
         COMPANY_DETAILS_SHARED: 0,
@@ -563,7 +564,7 @@ router.get("/calls-overview", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, rout
         else if (st === "NOT_PICKUP")
             notPickup++;
 
-        if (st === "INTERVIEW_SCHEDULED" || Boolean(lead.interviewDate)) {
+        if (st === "INTERVIEW_SCHEDULED" || st === "INTERVIEW_RESCHEDULED" || Boolean(lead.interviewDate)) {
             interviewScheduled++;
         }
         if (lead.screeningStatus && lead.screeningStatus !== "NOT_SENT") {
@@ -1355,7 +1356,7 @@ router.patch("/:id", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route_utils_1
         email: zod_1.z.string().trim().optional(),
         city: zod_1.z.string().trim().max(120).optional(),
         experience: zod_1.z.string().trim().max(200).optional(),
-        callStatus: zod_1.z.enum(["PENDING", "HOT", "WARM", "LOST", "NOT_PICKUP", "INTERESTED", "NOT_INTERESTED", "INTERVIEW_SCHEDULED", "COMPANY_DETAILS_SHARED", "NOT_FIT"]).optional(),
+        callStatus: zod_1.z.enum(["PENDING", "HOT", "WARM", "LOST", "NOT_PICKUP", "INTERESTED", "NOT_INTERESTED", "INTERVIEW_SCHEDULED", "INTERVIEW_RESCHEDULED", "COMPANY_DETAILS_SHARED", "NOT_FIT"]).optional(),
         leadType: zod_1.z.enum(["MASTER_DATA", "SELECTED_CANDIDATE", ""]).optional(),
         interestedRole: zod_1.z.string().trim().max(80).optional(),
         interviewDate: zod_1.z.string().trim().optional(),

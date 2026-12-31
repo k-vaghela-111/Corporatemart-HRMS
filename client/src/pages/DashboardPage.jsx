@@ -547,7 +547,7 @@ export default function DashboardPage() {
     const statusOrder = ["NOT_STARTED", "HR_DRAFT", "SENT_TO_ACCOUNTS", "UNDER_REVIEW", "PARTIALLY_PAID", "FULLY_PAID"];
     const currIdx = statusOrder.indexOf(kpis.currentRunStatus || "NOT_STARTED");
     const openTicketsTotal = (kpis.openTicketsCount ?? 0) + (kpis.inProgressTicketsCount ?? 0);
-    const totalLeadStatusCount = (calling.pending || 0) + (calling.hot || 0) + (calling.warm || 0) + (calling.interested || 0) + (calling.companyDetailsShared || 0) + (calling.notFit || 0) + (calling.interviewScheduled || 0) + (calling.notPickup || 0) + (calling.notInterested || 0) + (calling.lost || 0);
+    const totalLeadStatusCount = (calling.pending || 0) + (calling.hot || 0) + (calling.warm || 0) + (calling.interested || 0) + (calling.companyDetailsShared || 0) + (calling.notFit || 0) + (calling.interviewScheduled || 0) + (calling.interviewRescheduled || 0) + (calling.notPickup || 0) + (calling.notInterested || 0) + (calling.lost || 0);
     const payrollPct = kpis.payrollTotalPaise > 0
         ? Math.round(((kpis.paidAmountPaise || 0) / kpis.payrollTotalPaise) * 100)
         : 0;
@@ -841,6 +841,7 @@ export default function DashboardPage() {
                   <ProgressRow label="Warm Follow-up" count={calling.warm ?? 0} total={totalLeadStatusCount} barColor="bg-sky-500" onClick={() => openDrill("warm")}/>
                   <ProgressRow label="Company Details Shared" count={calling.companyDetailsShared ?? 0} total={totalLeadStatusCount} barColor="bg-teal-500" onClick={() => openDrill("company_details_shared")}/>
                   <ProgressRow label="Interview Scheduled" count={calling.interviewScheduled ?? 0} total={totalLeadStatusCount} barColor="bg-indigo-500" onClick={() => openDrill("interview_scheduled")}/>
+                  <ProgressRow label="Interview Re-scheduled" count={calling.interviewRescheduled ?? 0} total={totalLeadStatusCount} barColor="bg-violet-500" onClick={() => openDrill("interview_rescheduled")}/>
                   <ProgressRow label="Not Pick Up" count={calling.notPickup ?? 0} total={totalLeadStatusCount} barColor="bg-amber-500" onClick={() => openDrill("not_pickup")}/>
                   <ProgressRow label="Not Fit" count={calling.notFit ?? 0} total={totalLeadStatusCount} barColor="bg-orange-500" onClick={() => openDrill("not_fit")}/>
                   <ProgressRow label="Not Interested / Lost" count={(calling.notInterested ?? 0) + (calling.lost ?? 0)} total={totalLeadStatusCount} barColor="bg-rose-500" onClick={() => openDrill("not_interested_lost")}/>

@@ -253,7 +253,7 @@ router.get("/dashboard", auth_1.requireAuth, (0, route_utils_1.asyncHandler)(asy
         HiringLead_1.HiringLead.countDocuments((0, branch_1.mergeBranchFilter)({
             ...(isAllMonths ? { deletedAt: null } : { deletedAt: null, createdAt: { $gte: hiringBounds.start, $lt: hiringBounds.end } }),
             $or: [
-                { callStatus: "INTERVIEW_SCHEDULED" },
+                { callStatus: { $in: ["INTERVIEW_SCHEDULED", "INTERVIEW_RESCHEDULED"] } },
                 { interviewDate: { $nin: ["", null] } },
                 { pipelineStage: { $in: ["LINK_SENT", "SCREENING", "APTITUDE", "HR_ROUND", "MANAGER_ROUND", "FINAL_ROUND"] } },
             ],
@@ -460,6 +460,7 @@ router.get("/dashboard", auth_1.requireAuth, (0, route_utils_1.asyncHandler)(asy
             notInterested: callByStatus.NOT_INTERESTED || 0,
             lost: callByStatus.LOST || 0,
             interviewScheduled: callByStatus.INTERVIEW_SCHEDULED || 0,
+            interviewRescheduled: callByStatus.INTERVIEW_RESCHEDULED || 0,
             companyDetailsShared: callByStatus.COMPANY_DETAILS_SHARED || 0,
             notFit: callByStatus.NOT_FIT || 0,
             recentCalls,
@@ -522,7 +523,7 @@ router.get("/dashboard/drilldown", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0,
                     leadBase,
                     {
                         $or: [
-                            { callStatus: "INTERVIEW_SCHEDULED" },
+                            { callStatus: { $in: ["INTERVIEW_SCHEDULED", "INTERVIEW_RESCHEDULED"] } },
                             { interviewDate: { $nin: ["", null] } },
                             { pipelineStage: { $in: ["LINK_SENT", "SCREENING", "APTITUDE", "HR_ROUND", "MANAGER_ROUND", "FINAL_ROUND"] } },
                         ],
@@ -530,6 +531,7 @@ router.get("/dashboard/drilldown", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0,
                 ],
             }, branch),
         },
+        interview_rescheduled: { title: "Interview Re-scheduled", filter: (0, branch_1.mergeBranchFilter)({ ...leadBase, callStatus: "INTERVIEW_RESCHEDULED" }, branch) },
         company_details_shared: { title: "Company Details Shared", filter: (0, branch_1.mergeBranchFilter)({ ...leadBase, callStatus: "COMPANY_DETAILS_SHARED" }, branch) },
         not_fit: { title: "Not Fit", filter: (0, branch_1.mergeBranchFilter)({ ...leadBase, callStatus: "NOT_FIT" }, branch) },
         final_selected: {
