@@ -113,6 +113,17 @@ router.post("/webhook", asyncHandler(async (req, res) => {
             codeMap.set(String(Number(num)), e);
     }
 
+    const empIdsForHook = employees.map((e) => e._id);
+    const existingDates = Array.from(new Set(mappedLogs.map((x) => x.mapped.date)));
+    const existingWfhDocs = empIdsForHook.length && existingDates.length
+        ? await Attendance.find({
+            employeeId: { $in: empIdsForHook },
+            date: { $in: existingDates },
+            "wfhCheckIn.punchedAt": { $ne: null },
+        }).select("employeeId date").lean()
+        : [];
+    const wfhPunchSet = new Set(existingWfhDocs.map((d) => `${String(d.employeeId)}:${d.date}`));
+
     const ops = [];
     let skippedLocked = 0;
     for (const { raw, mapped } of mappedLogs) {
@@ -120,6 +131,8 @@ router.post("/webhook", asyncHandler(async (req, res) => {
         const pgDigits = pgCode.replace(/\D/g, "");
         const emp = (pgCode && codeMap.get(pgCode)) || (pgDigits && codeMap.get(String(Number(pgDigits))));
         if (!emp)
+            continue;
+        if (wfhPunchSet.has(`${String(emp._id)}:${mapped.date}`))
             continue;
         const month = mapped.date.slice(0, 7);
         if (lockedMonthSet.has(month) || lockedSet.has(`${String(emp._id)}:${month}`)) {

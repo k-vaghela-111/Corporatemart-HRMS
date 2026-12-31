@@ -6,6 +6,7 @@ import {
     CalendarCheck,
     CalendarDays,
     CalendarPlus,
+    Camera,
     FileText,
     IndianRupee,
     LayoutGrid,
@@ -100,6 +101,11 @@ export default function EmployeeDashboardPage() {
                     {emp.employeeCode}
                   </span>
                 )}
+                {emp.workMode === "WFH" && (
+                  <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold uppercase tracking-wider bg-indigo-500/25 text-indigo-200 ring-1 ring-inset ring-indigo-400/40">
+                    WFH
+                  </span>
+                )}
               </div>
               <h1 className="text-2xl sm:text-3xl font-bold tracking-tight">
                 Welcome back, {emp.name || "Team Member"}
@@ -110,6 +116,13 @@ export default function EmployeeDashboardPage() {
               </p>
             </div>
             <div className="flex flex-wrap gap-2.5 shrink-0">
+              {emp.workMode === "WFH" && (
+                <Link to="/employee">
+                  <Button size="sm" className="bg-emerald-500 hover:bg-emerald-400 text-white border-0">
+                    <Camera className="w-4 h-4"/> Face Scan Attendance
+                  </Button>
+                </Link>
+              )}
               <Link to="/employee/leaves">
                 <Button variant="outline" size="sm" className="bg-white/10 text-white border-white/20 hover:bg-white/20">
                   <CalendarPlus className="w-4 h-4"/> Apply Leave
@@ -171,7 +184,11 @@ export default function EmployeeDashboardPage() {
                 <h2 className="text-base font-bold text-slate-900 dark:text-white">Quick Actions</h2>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                   <Link to="/employee" className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 hover:border-sky-300 dark:hover:border-sky-700 flex items-center justify-between text-sm font-semibold transition-colors">
-                    <span className="flex items-center gap-2.5"><CalendarCheck className="w-4 h-4 text-emerald-600"/> Attendance Report</span>
+                    <span className="flex items-center gap-2.5">
+                      {emp.workMode === "WFH"
+                          ? <><Camera className="w-4 h-4 text-emerald-600"/> Face Scan Attendance</>
+                          : <><CalendarCheck className="w-4 h-4 text-emerald-600"/> Attendance Report</>}
+                    </span>
                     <ArrowRight className="w-4 h-4 text-slate-400"/>
                   </Link>
                   <Link to="/policies" className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 hover:border-sky-300 dark:hover:border-sky-700 flex items-center justify-between text-sm font-semibold transition-colors">

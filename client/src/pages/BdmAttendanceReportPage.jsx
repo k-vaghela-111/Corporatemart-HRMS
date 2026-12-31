@@ -1,14 +1,28 @@
 import React, { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { FileSpreadsheet, RotateCcw, Search, CalendarDays, CheckCircle2, XCircle, Laptop, Plane, Clock, AlertCircle, LogOut } from "lucide-react";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
+import { FileSpreadsheet, RotateCcw, Search, CalendarDays, CheckCircle2, XCircle, Laptop, Plane, Clock, AlertCircle, LogOut, Camera, MapPin, ShieldCheck } from "lucide-react";
 import { BrandedLoader, Button, Card, Input, Select, StatusBadge } from "../components/ui/primitives";
 import { Pagination } from "../components/ui/pagination";
 import { MonthlyAttendanceGrid } from "../components/monthly-attendance-grid";
+import { WfhFacePunchModal, WfhPunchDetailsModal } from "../components/wfh-face-punch";
+import { useToast } from "../components/providers";
 import { DEPARTMENTS, getCurrentMonth, getTodayDate } from "../lib/utils";
 import { exportToExcel } from "../lib/export-excel";
 import { AUTH_ME_QUERY_OPTIONS } from "../lib/auth-query";
 
+function getISTClockLabel() {
+    return new Intl.DateTimeFormat("en-IN", {
+        timeZone: "Asia/Kolkata",
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+        hour12: true,
+    }).format(new Date());
+}
+
 export default function BdmAttendanceReportPage() {
+    const qc = useQueryClient();
+    const { toast } = useToast();
     const [month, setMonth] = useState(getCurrentMonth());
     const [department, setDepartment] = useState("ALL");
     const [search, setSearch] = useState("");
@@ -17,6 +31,9 @@ export default function BdmAttendanceReportPage() {
     const [dateFilter, setDateFilter] = useState("");
     const [dayDashDate, setDayDashDate] = useState(getTodayDate());
     const [logPage, setLogPage] = useState(1);
+    const [punchModalType, setPunchModalType] = useState(null);
+    const [wfhDetailRec, setWfhDetailRec] = useState(null);
+    const [istClock, setIstClock] = useState(getISTClockLabel);
     const LOG_PAGE_SIZE = 10;
     const initDateRef = useRef(false);
 
@@ -38,6 +55,21 @@ export default function BdmAttendanceReportPage() {
         queryFn: () => fetch("/api/employees/me", { credentials: "include" }).then((r) => r.json()),
         enabled: isEmployee,
     });
+
+    const { data: wfhData } = useQuery({
+        queryKey: ["wfh-today"],
+        queryFn: () => fetch("/api/attendance/wfh-today", { credentials: "include" }).then((r) => r.json()),
+        enabled: isEmployee,
+    });
+
+    const isWfhEmployee = isEmployee && wfhData?.workMode === "WFH";
+    const wfhTodayRec = wfhData?.record || null;
+
+    useEffect(() => {
+        if (!isWfhEmployee) return;
+        const timer = setInterval(() => setIstClock(getISTClockLabel()), 1000);
+        return () => clearInterval(timer);
+    }, [isWfhEmployee]);
 
     const { data: reportData, isLoading } = useQuery({
         queryKey: ["bdm-report", month, department, isEmployee ? "" : deferredSearch],
@@ -153,6 +185,8 @@ export default function BdmAttendanceReportPage() {
         }
     }
 
+    const showWfhColumn = isWfhEmployee || filteredLogs.some((l) => l.wfhCheckIn || l.wfhCheckOut);
+
     if (isLoading) {
         return <BrandedLoader label="Loading BDM attendance report..."/>;
     }
@@ -161,8 +195,13 @@ export default function BdmAttendanceReportPage() {
       <div className="space-y-6">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
-            <h1 className="text-2xl font-bold tracking-tight">
-              {isEmployee ? "My Attendance Dashboard" : "Employee Attendance Dashboard"}
+            <h1 className="text-2xl font-bold tracking-tight flex flex-wrap items-center gap-2">
+              <span>{isEmployee ? "My Attendance Dashboard" : "Employee Attendance Dashboard"}</span>
+              {isWfhEmployee && (
+                <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold uppercase tracking-wider bg-indigo-100 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300">
+                  WFH
+                </span>
+              )}
             </h1>
             <p className="text-sm text-slate-500 dark:text-slate-400">
               {isEmployee && empProfile
@@ -179,6 +218,113 @@ export default function BdmAttendanceReportPage() {
             )}
           </div>
         </div>
+
+        {isWfhEmployee && (
+          <Card className="p-5 sm:p-6 border-2 border-indigo-200/80 dark:border-indigo-800/70 bg-gradient-to-br from-white via-indigo-50/30 to-sky-50/40 dark:from-slate-900 dark:via-indigo-950/20 dark:to-sky-950/20 space-y-5">
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+              <div className="space-y-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold uppercase tracking-wider bg-indigo-100 text-indigo-800 dark:bg-indigo-950/70 dark:text-indigo-300">
+                    <Camera className="w-3 h-3"/> WFH Face-Scan Attendance
+                  </span>
+                  <span className="px-2.5 py-0.5 rounded-full text-[11px] font-mono font-semibold bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-200">
+                    {wfhData?.today || getTodayDate()}
+                  </span>
+                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-mono font-semibold bg-sky-100 text-sky-800 dark:bg-sky-950/60 dark:text-sky-300 tabular-nums">
+                    <Clock className="w-3 h-3"/> {istClock} IST
+                  </span>
+                </div>
+                <p className="text-xs text-slate-600 dark:text-slate-300 flex items-center gap-1.5">
+                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0"/>
+                  Shift <strong>09:30 – 18:30</strong> · Grace up to <strong>09:45</strong> · Min <strong>9 hrs</strong> · Live face scan &amp; GPS required for both In &amp; Out.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {!wfhData?.locked && !wfhTodayRec?.inTime && (
+                  <Button onClick={() => setPunchModalType("IN")} className="bg-emerald-600 hover:bg-emerald-500 text-white">
+                    <Camera className="w-4 h-4"/> Face Scan Check-In
+                  </Button>
+                )}
+                {!wfhData?.locked && wfhTodayRec?.inTime && !wfhTodayRec?.outTime && (
+                  <Button onClick={() => setPunchModalType("OUT")} className="bg-sky-600 hover:bg-sky-500 text-white">
+                    <Camera className="w-4 h-4"/> Face Scan Check-Out
+                  </Button>
+                )}
+                {wfhTodayRec?.inTime && wfhTodayRec?.outTime && (
+                  <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300">
+                    <CheckCircle2 className="w-4 h-4"/> Today&apos;s WFH Attendance Complete
+                  </span>
+                )}
+                {(wfhTodayRec?.wfhCheckIn || wfhTodayRec?.wfhCheckOut) && (
+                  <Button variant="outline" size="sm" onClick={() => setWfhDetailRec({ ...wfhTodayRec, employeeName: empProfile?.personal?.fullName || user?.name })}>
+                    <MapPin className="w-3.5 h-3.5 text-sky-600"/> View Face &amp; Map
+                  </Button>
+                )}
+              </div>
+            </div>
+
+            {wfhData?.locked && (
+              <div className="rounded-xl border border-amber-300 bg-amber-50 dark:border-amber-800 dark:bg-amber-950/40 px-3.5 py-2.5 text-xs font-medium text-amber-800 dark:text-amber-300 flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0"/>
+                <span>{wfhData.lockReason || "Attendance is currently locked."}</span>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white/90 dark:bg-slate-900/80 p-4 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold uppercase tracking-wider text-slate-500">Today&apos;s Check-In</span>
+                  <div className="flex items-center gap-1.5">
+                    {wfhTodayRec?.lateMark && (
+                      <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-100 text-amber-800 dark:bg-amber-900/50 dark:text-amber-300">Late Mark</span>
+                    )}
+                    <span className="font-mono text-sm font-bold text-slate-900 dark:text-white">
+                      {wfhTodayRec?.inTime || "--:--"}
+                    </span>
+                  </div>
+                </div>
+                {wfhTodayRec?.wfhCheckIn ? (
+                  <p className="text-xs text-slate-600 dark:text-slate-300 flex items-start gap-1.5">
+                    <MapPin className="w-3.5 h-3.5 text-emerald-600 shrink-0 mt-0.5"/>
+                    <span className="line-clamp-2">
+                      {wfhTodayRec.wfhCheckIn.locationLabel || `${wfhTodayRec.wfhCheckIn.lat?.toFixed(5)}, ${wfhTodayRec.wfhCheckIn.lng?.toFixed(5)}`}
+                    </span>
+                  </p>
+                ) : (
+                  <p className="text-xs text-slate-400">
+                    {wfhTodayRec?.inTime ? "Recorded without WFH face scan." : "Not checked in yet."}
+                  </p>
+                )}
+              </div>
+
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white/90 dark:bg-slate-900/80 p-4 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold uppercase tracking-wider text-slate-500">Today&apos;s Check-Out</span>
+                  <div className="flex items-center gap-1.5">
+                    {wfhTodayRec?.earlyGoing && (
+                      <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-orange-100 text-orange-800 dark:bg-orange-900/50 dark:text-orange-300">Early Leaving</span>
+                    )}
+                    <span className="font-mono text-sm font-bold text-slate-900 dark:text-white">
+                      {wfhTodayRec?.outTime || "--:--"}
+                    </span>
+                  </div>
+                </div>
+                {wfhTodayRec?.wfhCheckOut ? (
+                  <p className="text-xs text-slate-600 dark:text-slate-300 flex items-start gap-1.5">
+                    <MapPin className="w-3.5 h-3.5 text-sky-600 shrink-0 mt-0.5"/>
+                    <span className="line-clamp-2">
+                      {wfhTodayRec.wfhCheckOut.locationLabel || `${wfhTodayRec.wfhCheckOut.lat?.toFixed(5)}, ${wfhTodayRec.wfhCheckOut.lng?.toFixed(5)}`}
+                    </span>
+                  </p>
+                ) : (
+                  <p className="text-xs text-slate-400">
+                    {wfhTodayRec?.outTime ? "Recorded without WFH face scan." : wfhTodayRec?.inTime ? "Pending check-out after shift completion." : "Check in first to enable check-out."}
+                  </p>
+                )}
+              </div>
+            </div>
+          </Card>
+        )}
 
         {!isEmployee && (
           <Card className="p-5 space-y-4">
@@ -305,6 +451,11 @@ export default function BdmAttendanceReportPage() {
                   <span className="px-2.5 py-0.5 rounded-full text-xs font-mono font-bold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200">
                     {spotlightEmployee.employeeCode}
                   </span>
+                  {spotlightEmployee.workMode === "WFH" && (
+                    <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-indigo-100 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300">
+                      WFH
+                    </span>
+                  )}
                 </div>
                 <p className="text-sm text-slate-600 dark:text-slate-300 font-medium">
                   {spotlightEmployee.designation} · {spotlightEmployee.department}
@@ -442,12 +593,13 @@ export default function BdmAttendanceReportPage() {
                   <th className="px-4 py-3 whitespace-nowrap">In Time</th>
                   <th className="px-4 py-3 whitespace-nowrap">Out Time</th>
                   <th className="px-4 py-3">Flags</th>
+                  {showWfhColumn && <th className="px-4 py-3 whitespace-nowrap">Face / Map</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
                 {paginatedLogs.length === 0 ? (
                   <tr>
-                    <td colSpan={isEmployee ? 5 : 6} className="px-4 py-10 text-center text-slate-500 dark:text-slate-400">
+                    <td colSpan={(isEmployee ? 5 : 6) + (showWfhColumn ? 1 : 0)} className="px-4 py-10 text-center text-slate-500 dark:text-slate-400">
                       No attendance logs found for this filter in {month}.
                     </td>
                   </tr>
@@ -476,6 +628,17 @@ export default function BdmAttendanceReportPage() {
                         )}
                       </div>
                     </td>
+                    {showWfhColumn && (
+                      <td className="px-4 py-3 whitespace-nowrap">
+                        {(l.wfhCheckIn || l.wfhCheckOut) ? (
+                          <Button type="button" size="sm" variant="outline" className="h-7 px-2 text-xs" onClick={() => setWfhDetailRec(l)}>
+                            <Camera className="w-3.5 h-3.5 text-indigo-600"/> View
+                          </Button>
+                        ) : (
+                          <span className="text-xs text-slate-400">-</span>
+                        )}
+                      </td>
+                    )}
                   </tr>
                 ))}
               </tbody>
@@ -484,6 +647,27 @@ export default function BdmAttendanceReportPage() {
           <Pagination page={safeLogPage} totalItems={filteredLogs.length} pageSize={LOG_PAGE_SIZE} onPageChange={setLogPage}/>
         </Card>
         )}
+
+        <WfhFacePunchModal
+          open={Boolean(punchModalType)}
+          type={punchModalType || "IN"}
+          onClose={() => setPunchModalType(null)}
+          onSuccess={(d) => {
+              const label = d.type === "OUT" ? "Checked out" : "Checked in";
+              const flags = [d.lateMark ? "Late Mark" : "", d.earlyGoing ? "Early Leaving" : ""].filter(Boolean).join(", ");
+              toast(`${label} at ${d.time} IST${flags ? ` (${flags})` : ""}`, flags ? "info" : "success");
+              setPunchModalType(null);
+              qc.invalidateQueries({ queryKey: ["wfh-today"] });
+              qc.invalidateQueries({ queryKey: ["bdm-report"] });
+              qc.invalidateQueries({ queryKey: ["employee-dashboard"] });
+          }}
+        />
+
+        <WfhPunchDetailsModal
+          record={wfhDetailRec}
+          employeeName={wfhDetailRec?.employeeName || empProfile?.personal?.fullName || user?.name}
+          onClose={() => setWfhDetailRec(null)}
+        />
       </div>
     );
 }

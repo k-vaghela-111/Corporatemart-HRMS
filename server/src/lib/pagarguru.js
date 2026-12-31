@@ -289,7 +289,7 @@ async function syncPagarGuruAttendance({ date, fromDate, endDate, actorUserId, b
         ? await Attendance.find({
             employeeId: { $in: hrmsEmployees.map((e) => e._id) },
             date: { $gte: from, $lte: end },
-        }).select("employeeId date status remarks").lean()
+        }).select("employeeId date status remarks wfhCheckIn.punchedAt").lean()
         : [];
     const existingAttMap = new Map(existingAttDocs.map((a) => [`${String(a.employeeId)}:${a.date}`, a]));
     const PRESERVED_STATUSES = new Set(["PAID_LEAVE", "UNPAID_LEAVE", "WFH", "HOLIDAY", "WEEKLY_OFF"]);
@@ -361,6 +361,10 @@ async function syncPagarGuruAttendance({ date, fromDate, endDate, actorUserId, b
                     continue;
                 }
                 const prevRec = existingAttMap.get(`${String(emp._id)}:${mapped.date}`);
+                // Never overwrite WFH face-scan punches with biometric sync
+                if (prevRec?.wfhCheckIn?.punchedAt) {
+                    continue;
+                }
                 // Never overwrite approved leaves, WFH, holidays, weekly offs, or Sunday auto-fill with empty ABSENT
                 if (prevRec && mapped.status === "ABSENT" && !mapped.inTime && !mapped.outTime) {
                     if (PRESERVED_STATUSES.has(prevRec.status) || String(prevRec.remarks || "").includes("Sunday 9:00 AM")) {

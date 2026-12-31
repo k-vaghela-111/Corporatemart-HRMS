@@ -76,6 +76,7 @@ const updateEmployeeSchema = zod_1.z.object({
         designation: zod_1.z.string().trim().min(2).max(120).optional(),
         dateOfJoining: zod_1.z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
         employmentType: zod_1.z.enum(["FULL_TIME", "PART_TIME", "CONTRACT", "INTERN"]).optional(),
+        workMode: zod_1.z.enum(["OFFICE", "WFH"]).optional(),
         reportingManager: zod_1.z.string().trim().max(120).optional(),
     }).optional(),
     docKeys: zod_1.z.object({
@@ -439,6 +440,11 @@ router.patch("/:id", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route_utils_1
         updatedSections.push("bank");
     }
     if (parsed.data.employment) {
+        const currentMode = emp.employment?.workMode === "WFH" ? "WFH" : "OFFICE";
+        if (parsed.data.employment.workMode !== undefined && parsed.data.employment.workMode !== currentMode && req.user.role !== "ADMIN") {
+            res.status(403).json({ error: "Only Admin can change employee Work Mode (Office / WFH)." });
+            return;
+        }
         emp.employment = { ...(emp.employment?.toObject?.() || emp.employment || {}), ...parsed.data.employment };
         updatedSections.push("employment");
     }

@@ -745,7 +745,7 @@ router.get("/dashboard/employee", (0, auth_1.requireRole)(["EMPLOYEE"]), (0, rou
     const empId = req.user.employeeId || null;
 
     const [employee, monthAtt, leaves, slips, upcomingHolidays, announcements, activePoliciesCount, tickets] = await Promise.all([
-        empId ? Employee_1.Employee.findById(empId).select("employeeCode personal.fullName employment.department employment.designation employment.dateOfJoining status").lean() : Promise.resolve(null),
+        empId ? Employee_1.Employee.findById(empId).select("employeeCode personal.fullName employment.department employment.designation employment.dateOfJoining employment.workMode status").lean() : Promise.resolve(null),
         empId ? Attendance_1.Attendance.find({ employeeId: empId, month: currentMonth }).select("date status").lean() : Promise.resolve([]),
         empId ? Leave_1.Leave.find({ employeeId: empId }).sort({ createdAt: -1 }).limit(8).select("leaveType fromDate toDate days status reason createdAt").lean() : Promise.resolve([]),
         empId ? PayrollItem_1.PayrollItem.find({ employeeId: empId, deletedAt: null, paymentStatus: "PAID" }).sort({ month: -1 }).limit(4).select("month netPayPaise grossEarnedPaise paymentStatus paymentDate").lean() : Promise.resolve([]),
@@ -817,6 +817,7 @@ router.get("/dashboard/employee", (0, auth_1.requireRole)(["EMPLOYEE"]), (0, rou
             department: employee.employment?.department || "",
             designation: employee.employment?.designation || "",
             dateOfJoining: employee.employment?.dateOfJoining || "",
+            workMode: employee.employment?.workMode === "WFH" ? "WFH" : "OFFICE",
             status: employee.status || "ACTIVE",
         } : {
             name: req.user.name,

@@ -16,6 +16,7 @@ const POLICY_CATEGORIES = [
     "LEAVE",
     "ATTENDANCE",
     "PAYROLL",
+    "INCENTIVE",
     "CONDUCT",
     "WORKPLACE",
     "IT_SECURITY",

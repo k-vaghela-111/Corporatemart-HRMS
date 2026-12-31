@@ -2,6 +2,8 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.holidaysRouter = exports.leavesRouter = exports.attendanceRouter = void 0;
 const express_1 = require("express");
+const crypto_1 = require("crypto");
+const multer_1 = require("multer");
 const zod_1 = require("zod");
 const db_1 = require("../lib/db");
 const auth_1 = require("../lib/auth");
@@ -24,6 +26,81 @@ const route_utils_1 = require("../lib/route-utils");
 const email_template_1 = require("../lib/email-template");
 const pagarguru_1 = require("../lib/pagarguru");
 const branch_1 = require("../lib/branch");
+const cache_1 = require("../lib/cache");
+const wfhPhotoUpload = multer_1({
+    storage: multer_1.memoryStorage(),
+    limits: { fileSize: 2 * 1024 * 1024 },
+    fileFilter: (_req, file, cb) => {
+        if (["image/jpeg", "image/jpg", "image/png"].includes(file.mimetype)) {
+            cb(null, true);
+        }
+        else {
+            const err = new Error("Face scan photo must be a JPG or PNG image.");
+            err.status = 400;
+            cb(err);
+        }
+    },
+});
+function formatISTTimeStr(ist) {
+    return `${String(ist.hour).padStart(2, "0")}:${String(ist.minute).padStart(2, "0")}`;
+}
+async function reverseGeocodeBestEffort(lat, lng) {
+    const coordFallback = `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 3000);
+    try {
+        const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${encodeURIComponent(String(lat))}&lon=${encodeURIComponent(String(lng))}&zoom=16&addressdetails=0`;
+        const res = await fetch(url, {
+            headers: { "User-Agent": "CorporateMart-HRMS/1.0" },
+            signal: controller.signal,
+        });
+        if (!res.ok)
+            return coordFallback;
+        const json = await res.json().catch(() => null);
+        const label = String(json?.display_name || "").trim();
+        return label ? label.slice(0, 240) : coordFallback;
+    }
+    catch {
+        return coordFallback;
+    }
+    finally {
+        clearTimeout(timer);
+    }
+}
+async function serializeWfhPunch(punch) {
+    if (!punch || !punch.punchedAt)
+        return null;
+    let photoUrl = "";
+    if (punch.photoKey) {
+        try {
+            photoUrl = await storage_1.storageService.getSignedReadUrl(punch.photoKey);
+        }
+        catch {
+            photoUrl = "";
+        }
+    }
+    return {
+        time: punch.time || "",
+        punchedAt: punch.punchedAt,
+        lat: typeof punch.lat === "number" ? punch.lat : null,
+        lng: typeof punch.lng === "number" ? punch.lng : null,
+        accuracy: typeof punch.accuracy === "number" ? punch.accuracy : null,
+        locationLabel: punch.locationLabel || "",
+        photoUrl,
+    };
+}
+async function enrichAttendanceWfh(rec) {
+    const hasIn = Boolean(rec?.wfhCheckIn?.punchedAt);
+    const hasOut = Boolean(rec?.wfhCheckOut?.punchedAt);
+    if (!hasIn && !hasOut) {
+        return { ...rec, wfhCheckIn: null, wfhCheckOut: null };
+    }
+    const [wfhCheckIn, wfhCheckOut] = await Promise.all([
+        hasIn ? serializeWfhPunch(rec.wfhCheckIn) : Promise.resolve(null),
+        hasOut ? serializeWfhPunch(rec.wfhCheckOut) : Promise.resolve(null),
+    ]);
+    return { ...rec, wfhCheckIn, wfhCheckOut };
+}
 async function getLockedEmployeeSet(month) {
     const nonDraftRuns = await PayrollRun_1.PayrollRun.find({
         month,
@@ -94,7 +171,7 @@ exports.attendanceRouter.get("/", (0, auth_1.requireRole)(["ADMIN", "HR", "EMPLO
         finalEmpFilter = (0, branch_1.mergeBranchFilter)(empFilter, branch);
     }
     const employees = await Employee_1.Employee.find(finalEmpFilter)
-        .select("employeeCode personal.fullName employment.department employment.designation branch")
+        .select("employeeCode personal.fullName employment.department employment.designation employment.workMode branch")
         .sort({ employeeCode: 1 })
         .lean();
     const empIds = employees.map((e) => e._id);
@@ -108,7 +185,7 @@ exports.attendanceRouter.get("/", (0, auth_1.requireRole)(["ADMIN", "HR", "EMPLO
     const [records, lockDoc, holidays, nonDraftRuns, lockedItems] = await Promise.all([
         empIds.length
             ? Attendance_1.Attendance.find(attFilter)
-                .select("employeeId date month status inTime outTime overtimeHours lateMark earlyGoing remarks")
+                .select("employeeId date month status inTime outTime overtimeHours lateMark earlyGoing remarks wfhCheckIn wfhCheckOut")
                 .lean()
             : [],
         Attendance_1.AttendanceLock.findOne({ month }).lean(),
@@ -124,17 +201,301 @@ exports.attendanceRouter.get("/", (0, auth_1.requireRole)(["ADMIN", "HR", "EMPLO
             ],
         }).select("runId employeeId").lean(),
     ]);
+    const enrichedRecords = await Promise.all(records.map(enrichAttendanceWfh));
     const nonDraftIdSet = new Set(nonDraftRuns.map((r) => String(r._id)));
     const lockedSet = new Set(lockedItems.filter((i) => nonDraftIdSet.has(String(i.runId))).map((i) => String(i.employeeId)));
     res.json({
         employees,
-        records,
+        records: enrichedRecords,
         isLocked: Boolean(lockDoc?.isLocked),
         lockedEmployeeIds: Array.from(lockedSet),
         lockInfo: lockDoc || null,
         holidays,
     });
 });
+
+// --- WFH FACE-SCAN + GPS ATTENDANCE (ONLY FOR workMode === "WFH") ---
+exports.attendanceRouter.get("/wfh-today", (0, auth_1.requireRole)(["EMPLOYEE"]), (0, route_utils_1.asyncHandler)(async (req, res) => {
+    if (!req.user.employeeId) {
+        res.status(404).json({ error: "Employee profile not linked" });
+        return;
+    }
+    await (0, db_1.connectDB)();
+    const ist = (0, utils_1.getISTDateTime)();
+    const today = ist.dateStr;
+    const month = ist.monthStr;
+    const serverTime = formatISTTimeStr(ist);
+    const [emp, lockDoc, lockedSet, rawRecord] = await Promise.all([
+        Employee_1.Employee.findOne({ _id: req.user.employeeId, deletedAt: null })
+            .select("employeeCode status personal.fullName employment.department employment.designation employment.workMode")
+            .lean(),
+        Attendance_1.AttendanceLock.findOne({ month }).lean(),
+        getLockedEmployeeSet(month),
+        Attendance_1.Attendance.findOne({ employeeId: req.user.employeeId, date: today })
+            .select("employeeId date month status inTime outTime lateMark earlyGoing remarks wfhCheckIn wfhCheckOut")
+            .lean(),
+    ]);
+    if (!emp) {
+        res.status(404).json({ error: "Employee not found" });
+        return;
+    }
+    const workMode = emp.employment?.workMode === "WFH" ? "WFH" : "OFFICE";
+    const isMonthLocked = Boolean(lockDoc?.isLocked);
+    const isPayrollLocked = lockedSet.has(String(emp._id));
+    const record = rawRecord ? await enrichAttendanceWfh(rawRecord) : null;
+    res.json({
+        workMode,
+        status: emp.status,
+        today,
+        serverTime,
+        shift: {
+            start: "09:30",
+            graceEnd: "09:45",
+            end: "18:30",
+            requiredMinutes: 540,
+        },
+        locked: isMonthLocked || isPayrollLocked || emp.status !== "ACTIVE",
+        lockReason: emp.status !== "ACTIVE"
+            ? `Account status is ${emp.status}.`
+            : isMonthLocked
+                ? `Attendance for ${month} is locked.`
+                : isPayrollLocked
+                    ? `Attendance for ${month} is payroll-locked.`
+                    : "",
+        record,
+    });
+}));
+
+exports.attendanceRouter.post("/wfh-punch", (0, auth_1.requireRole)(["EMPLOYEE"]), wfhPhotoUpload.single("photo"), (0, route_utils_1.asyncHandler)(async (req, res) => {
+    if (!req.user.employeeId) {
+        res.status(404).json({ error: "Employee profile not linked" });
+        return;
+    }
+    const parsed = zod_1.z.object({
+        type: zod_1.z.enum(["IN", "OUT"]),
+        lat: zod_1.z.coerce.number().finite().min(-90).max(90),
+        lng: zod_1.z.coerce.number().finite().min(-180).max(180),
+        accuracy: zod_1.z.coerce.number().finite().min(0).max(50000).optional().default(0),
+    }).safeParse(req.body);
+    if (!parsed.success) {
+        res.status(400).json({ error: "Valid punch type and GPS location are required." });
+        return;
+    }
+    const { type, lat, lng, accuracy } = parsed.data;
+    if (lat === 0 && lng === 0) {
+        res.status(400).json({ error: "Valid GPS location could not be verified. Please enable location services." });
+        return;
+    }
+    if (!req.file || !Buffer.isBuffer(req.file.buffer) || req.file.buffer.length < 512) {
+        res.status(400).json({ error: "A live face-scan photo is required to mark attendance." });
+        return;
+    }
+    const mime = String(req.file.mimetype || "").toLowerCase();
+    try {
+        (0, storage_1.validateFileMagicBytes)(req.file.buffer, mime);
+    }
+    catch (err) {
+        res.status(400).json({ error: err instanceof Error ? err.message : "Invalid face-scan image." });
+        return;
+    }
+
+    await (0, db_1.connectDB)();
+    const ist = (0, utils_1.getISTDateTime)();
+    const today = ist.dateStr;
+    const month = ist.monthStr;
+    const timeStr = formatISTTimeStr(ist);
+    const now = new Date();
+
+    const [emp, lockDoc, lockedSet, existingRec] = await Promise.all([
+        Employee_1.Employee.findOne({ _id: req.user.employeeId, deletedAt: null })
+            .select("employeeCode status personal.fullName employment.workMode")
+            .lean(),
+        Attendance_1.AttendanceLock.findOne({ month }).lean(),
+        getLockedEmployeeSet(month),
+        Attendance_1.Attendance.findOne({ employeeId: req.user.employeeId, date: today }).lean(),
+    ]);
+    if (!emp) {
+        res.status(404).json({ error: "Employee not found." });
+        return;
+    }
+    if (emp.status !== "ACTIVE") {
+        res.status(403).json({ error: "Only active employees can mark attendance." });
+        return;
+    }
+    if (emp.employment?.workMode !== "WFH") {
+        res.status(403).json({ error: "WFH face check-in is only available for Work From Home employees." });
+        return;
+    }
+    if (lockDoc?.isLocked) {
+        res.status(423).json({ error: `Attendance for ${month} is locked.` });
+        return;
+    }
+    if (lockedSet.has(String(emp._id))) {
+        res.status(423).json({ error: `Attendance for ${month} is payroll-locked.` });
+        return;
+    }
+
+    if (type === "IN") {
+        if (existingRec?.wfhCheckIn?.punchedAt || String(existingRec?.inTime || "").trim()) {
+            res.status(409).json({
+                error: `Already checked in today at ${existingRec.inTime || existingRec.wfhCheckIn?.time || "earlier"}.`,
+            });
+            return;
+        }
+    }
+    else {
+        if (!existingRec || !String(existingRec.inTime || "").trim()) {
+            res.status(400).json({ error: "Please complete Face Check-In before checking out." });
+            return;
+        }
+        if (existingRec.wfhCheckOut?.punchedAt || String(existingRec.outTime || "").trim()) {
+            res.status(409).json({
+                error: `Already checked out today at ${existingRec.outTime || existingRec.wfhCheckOut?.time || "earlier"}.`,
+            });
+            return;
+        }
+    }
+
+    const ext = mime === "image/png" ? "png" : "jpg";
+    const rand = (0, crypto_1.randomBytes)(8).toString("hex");
+    const photoKey = `wfh-punches/${String(emp._id)}/${today}-${type.toLowerCase()}-${rand}.${ext}`;
+    const [locationLabel] = await Promise.all([
+        reverseGeocodeBestEffort(lat, lng),
+        storage_1.storageService.saveBuffer(photoKey, req.file.buffer, mime),
+    ]);
+    const userAgent = String(req.headers?.["user-agent"] || "").slice(0, 200);
+    const punchMeta = {
+        time: timeStr,
+        punchedAt: now,
+        photoKey,
+        lat,
+        lng,
+        accuracy: Math.round(accuracy),
+        locationLabel,
+        userAgent,
+    };
+
+    let updatedDoc = null;
+    try {
+        if (type === "IN") {
+            const lateMark = (0, pagarguru_1.computeLateMark)({ inTime: timeStr });
+            const nextRemarks = existingRec?.remarks && !existingRec.remarks.includes("Sunday 9:00 AM")
+                ? existingRec.remarks
+                : "WFH Face Punch";
+            if (existingRec) {
+                updatedDoc = await Attendance_1.Attendance.findOneAndUpdate(
+                    {
+                        _id: existingRec._id,
+                        $and: [
+                            { $or: [{ inTime: "" }, { inTime: { $exists: false } }, { inTime: null }] },
+                            { $or: [{ "wfhCheckIn.punchedAt": null }, { "wfhCheckIn.punchedAt": { $exists: false } }] },
+                        ],
+                    },
+                    {
+                        $set: {
+                            month,
+                            status: "WFH",
+                            inTime: timeStr,
+                            lateMark,
+                            wfhCheckIn: punchMeta,
+                            remarks: nextRemarks,
+                            updatedBy: req.user.userId,
+                        },
+                    },
+                    { new: true }
+                ).lean();
+            }
+            else {
+                updatedDoc = (await Attendance_1.Attendance.create({
+                    employeeId: emp._id,
+                    date: today,
+                    month,
+                    status: "WFH",
+                    inTime: timeStr,
+                    outTime: "",
+                    overtimeHours: 0,
+                    lateMark,
+                    earlyGoing: false,
+                    wfhCheckIn: punchMeta,
+                    remarks: "WFH Face Punch",
+                    updatedBy: req.user.userId,
+                })).toObject();
+            }
+        }
+        else {
+            const lateMark = (0, pagarguru_1.computeLateMark)({
+                inTime: existingRec.inTime,
+                explicitLate: Boolean(existingRec.lateMark),
+            });
+            const earlyGoing = (0, pagarguru_1.computeEarlyGoing)({
+                inTime: existingRec.inTime,
+                outTime: timeStr,
+            });
+            updatedDoc = await Attendance_1.Attendance.findOneAndUpdate(
+                {
+                    _id: existingRec._id,
+                    inTime: { $nin: ["", null] },
+                    $and: [
+                        { $or: [{ outTime: "" }, { outTime: { $exists: false } }, { outTime: null }] },
+                        { $or: [{ "wfhCheckOut.punchedAt": null }, { "wfhCheckOut.punchedAt": { $exists: false } }] },
+                    ],
+                },
+                {
+                    $set: {
+                        outTime: timeStr,
+                        lateMark,
+                        earlyGoing,
+                        wfhCheckOut: punchMeta,
+                        updatedBy: req.user.userId,
+                    },
+                },
+                { new: true }
+            ).lean();
+        }
+    }
+    catch (err) {
+        await storage_1.storageService.deleteFile(photoKey).catch(() => null);
+        if (err?.code === 11000) {
+            res.status(409).json({ error: `Already checked ${type === "IN" ? "in" : "out"} today.` });
+            return;
+        }
+        throw err;
+    }
+
+    if (!updatedDoc) {
+        await storage_1.storageService.deleteFile(photoKey).catch(() => null);
+        res.status(409).json({ error: `Already checked ${type === "IN" ? "in" : "out"} today.` });
+        return;
+    }
+
+    (0, cache_1.invalidateDashboardCache)();
+    await (0, audit_1.recordAuditLog)({
+        actor: req.user,
+        action: type === "IN" ? "WFH_CHECK_IN" : "WFH_CHECK_OUT",
+        entityType: "Attendance",
+        entityId: `${String(emp._id)}:${today}`,
+        details: {
+            time: timeStr,
+            lat,
+            lng,
+            accuracy: Math.round(accuracy),
+            locationLabel,
+            lateMark: Boolean(updatedDoc.lateMark),
+            earlyGoing: Boolean(updatedDoc.earlyGoing),
+        },
+    });
+
+    const enriched = await enrichAttendanceWfh(updatedDoc);
+    res.json({
+        ok: true,
+        type,
+        time: timeStr,
+        lateMark: Boolean(updatedDoc.lateMark),
+        earlyGoing: Boolean(updatedDoc.earlyGoing),
+        totalHours: (0, pagarguru_1.formatTotalHours)(updatedDoc.inTime, updatedDoc.outTime),
+        record: enriched,
+    });
+}));
 exports.attendanceRouter.post("/", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req, res) => {
     const parsed = zod_1.z
         .object({
@@ -255,7 +616,7 @@ exports.attendanceRouter.get("/bdm-report", (0, auth_1.requireRole)(["ADMIN", "E
         finalEmpFilter = (0, branch_1.mergeBranchFilter)(empFilter, branch);
     }
     const employees = await Employee_1.Employee.find(finalEmpFilter)
-        .select("employeeCode personal.fullName personal.email personal.profilePhotoKey employment.department employment.designation employment.dateOfJoining leaveBalances")
+        .select("employeeCode personal.fullName personal.email personal.profilePhotoKey employment.department employment.designation employment.dateOfJoining employment.workMode leaveBalances")
         .sort({ employeeCode: 1 })
         .lean();
     const filteredEmps = search
@@ -266,7 +627,7 @@ exports.attendanceRouter.get("/bdm-report", (0, auth_1.requireRole)(["ADMIN", "E
     const [records, leaves] = await Promise.all([
         empIds.length
             ? Attendance_1.Attendance.find({ month, employeeId: { $in: empIds } })
-                .select("employeeId date status inTime outTime lateMark earlyGoing remarks")
+                .select("employeeId date status inTime outTime lateMark earlyGoing remarks wfhCheckIn wfhCheckOut")
                 .sort({ date: -1 })
                 .lean()
             : [],
@@ -340,6 +701,7 @@ exports.attendanceRouter.get("/bdm-report", (0, auth_1.requireRole)(["ADMIN", "E
             profilePhotoUrl,
             department: emp.employment?.department || "",
             designation: emp.employment?.designation || "",
+            workMode: emp.employment?.workMode === "WFH" ? "WFH" : "OFFICE",
             dateOfJoining: emp.employment?.dateOfJoining || "",
             leaveBalances: emp.leaveBalances || { casual: 6, sick: 6, earned: 12 },
             presentDays,
@@ -355,9 +717,12 @@ exports.attendanceRouter.get("/bdm-report", (0, auth_1.requireRole)(["ADMIN", "E
             approvedLeaves,
         };
     }));
-    const dailyLogs = records.map((r) => {
+    const dailyLogs = await Promise.all(records.map(async (r) => {
         const emp = empMap.get(String(r.employeeId));
         const flags = analyzeAttendanceRecord(r);
+        const wfhEnriched = (r.wfhCheckIn?.punchedAt || r.wfhCheckOut?.punchedAt)
+            ? await enrichAttendanceWfh(r)
+            : { wfhCheckIn: null, wfhCheckOut: null };
         return {
             _id: String(r._id),
             employeeId: String(r.employeeId),
@@ -370,9 +735,11 @@ exports.attendanceRouter.get("/bdm-report", (0, auth_1.requireRole)(["ADMIN", "E
             outTime: r.outTime || "",
             totalHours: (0, pagarguru_1.formatTotalHours)(r.inTime, r.outTime),
             remarks: r.remarks || "",
+            wfhCheckIn: wfhEnriched.wfhCheckIn,
+            wfhCheckOut: wfhEnriched.wfhCheckOut,
             ...flags,
         };
-    });
+    }));
     res.json({
         month,
         today,
@@ -432,8 +799,14 @@ exports.attendanceRouter.post("/bulk", (0, auth_1.requireRole)(["ADMIN", "HR"]),
             Attendance_1.Attendance.find({ date: yesterday }).lean(),
         ]);
         const activeEmpSet = new Set(activeEmps.map((e) => String(e._id)));
+        const existingWfhToday = await Attendance_1.Attendance.find({
+            date,
+            employeeId: { $in: activeEmps.map((e) => e._id) },
+            "wfhCheckIn.punchedAt": { $ne: null },
+        }).select("employeeId").lean();
+        const wfhTodaySet = new Set(existingWfhToday.map((r) => String(r.employeeId)));
         const activePrevRecords = prevRecords.filter((r) => activeEmpSet.has(String(r.employeeId)));
-        const eligibleRecords = activePrevRecords.filter((r) => !lockedSet.has(String(r.employeeId)));
+        const eligibleRecords = activePrevRecords.filter((r) => !lockedSet.has(String(r.employeeId)) && !wfhTodaySet.has(String(r.employeeId)));
         if (!eligibleRecords.length) {
             res.status(404).json({ error: `No eligible unlocked attendance found for ${yesterday}` });
             return;
@@ -473,7 +846,13 @@ exports.attendanceRouter.post("/bulk", (0, auth_1.requireRole)(["ADMIN", "HR"]),
     if (employeeIds?.length)
         empFilter._id = { $in: employeeIds };
     const allEmployees = await Employee_1.Employee.find((0, branch_1.mergeBranchFilter)(empFilter, branch)).select("_id").lean();
-    const employees = allEmployees.filter((e) => !lockedSet.has(String(e._id)));
+    const existingWfhToday = await Attendance_1.Attendance.find({
+        date,
+        employeeId: { $in: allEmployees.map((e) => e._id) },
+        "wfhCheckIn.punchedAt": { $ne: null },
+    }).select("employeeId").lean();
+    const wfhTodaySet = new Set(existingWfhToday.map((r) => String(r.employeeId)));
+    const employees = allEmployees.filter((e) => !lockedSet.has(String(e._id)) && !wfhTodaySet.has(String(e._id)));
     const skippedLocked = allEmployees.length - employees.length;
     const ops = employees.map((e) => ({
         updateOne: {

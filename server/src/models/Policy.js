@@ -14,7 +14,7 @@ const PolicySchema = new mongoose_1.Schema({
     title: { type: String, required: true, trim: true, maxlength: 180 },
     category: {
         type: String,
-        enum: ["GENERAL", "LEAVE", "ATTENDANCE", "PAYROLL", "CONDUCT", "WORKPLACE", "IT_SECURITY", "BENEFITS"],
+        enum: ["GENERAL", "LEAVE", "ATTENDANCE", "PAYROLL", "INCENTIVE", "CONDUCT", "WORKPLACE", "IT_SECURITY", "BENEFITS"],
         default: "GENERAL",
         index: true,
     },

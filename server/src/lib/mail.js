@@ -8,16 +8,138 @@ const promises_1 = __importDefault(require("fs/promises"));
 const path_1 = __importDefault(require("path"));
 const crypto_1 = __importDefault(require("crypto"));
 const nodemailer_1 = __importDefault(require("nodemailer"));
+function hasGraphConfig() {
+    return Boolean(
+        process.env.AZURE_TENANT_ID &&
+        process.env.AZURE_CLIENT_ID &&
+        process.env.AZURE_CLIENT_SECRET &&
+        (process.env.SENDER_EMAIL || process.env.MAIL_FROM)
+    );
+}
+function hasSmtpConfig() {
+    return Boolean(process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS);
+}
 function getMailDriver() {
-    if (process.env.MAIL_DRIVER === "smtp")
+    const explicit = String(process.env.MAIL_DRIVER || "").trim().toLowerCase();
+    if (explicit === "graph")
+        return "graph";
+    if (explicit === "smtp")
         return "smtp";
-    if (process.env.MAIL_DRIVER !== "dev" &&
-        process.env.SMTP_HOST &&
-        process.env.SMTP_USER &&
-        process.env.SMTP_PASS) {
+    if (explicit === "dev")
+        return "dev";
+    if (hasGraphConfig())
+        return "graph";
+    if (hasSmtpConfig())
         return "smtp";
-    }
     return "dev";
+}
+function extractEmailAddress(raw) {
+    const str = String(raw || "").trim();
+    const angle = /<([^>]+)>/.exec(str);
+    return (angle ? angle[1] : str).trim();
+}
+function parseRecipients(to) {
+    const list = Array.isArray(to) ? to : String(to || "").split(",");
+    return list
+        .map((addr) => extractEmailAddress(addr))
+        .filter(Boolean)
+        .map((address) => ({ emailAddress: { address } }));
+}
+let cachedGraphToken = null;
+async function getGraphAccessToken({ forceRefresh = false } = {}) {
+    const tenantId = String(process.env.AZURE_TENANT_ID || "").trim();
+    const clientId = String(process.env.AZURE_CLIENT_ID || "").trim();
+    const clientSecret = String(process.env.AZURE_CLIENT_SECRET || "").trim();
+    if (!tenantId || !clientId || !clientSecret) {
+        throw new Error("Microsoft Graph mail driver requires AZURE_TENANT_ID, AZURE_CLIENT_ID, and AZURE_CLIENT_SECRET.");
+    }
+    const cacheKey = `${tenantId}:${clientId}`;
+    if (!forceRefresh && cachedGraphToken && cachedGraphToken.key === cacheKey && Date.now() < cachedGraphToken.expiresAt) {
+        return cachedGraphToken.token;
+    }
+    const tokenUrl = `https://login.microsoftonline.com/${encodeURIComponent(tenantId)}/oauth2/v2.0/token`;
+    const body = new URLSearchParams({
+        client_id: clientId,
+        client_secret: clientSecret,
+        scope: "https://graph.microsoft.com/.default",
+        grant_type: "client_credentials",
+    });
+    const res = await fetch(tokenUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: body.toString(),
+        signal: AbortSignal.timeout(15000),
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok || !json.access_token) {
+        const msg = json.error_description || json.error || `HTTP ${res.status}`;
+        throw new Error(`Microsoft Graph token request failed: ${msg}`);
+    }
+    const expiresInMs = Math.max(60, Number(json.expires_in || 3600)) * 1000;
+    cachedGraphToken = {
+        key: cacheKey,
+        token: json.access_token,
+        expiresAt: Date.now() + expiresInMs - 60_000,
+    };
+    return json.access_token;
+}
+async function sendViaGraph(options, senderEmail, retried = false) {
+    const token = await getGraphAccessToken({ forceRefresh: retried });
+    const recipients = parseRecipients(options.to);
+    if (!recipients.length) {
+        throw new Error("No valid recipient email address provided.");
+    }
+    const attachments = (options.attachments || []).map((a) => {
+        const buf = Buffer.isBuffer(a.content) ? a.content : Buffer.from(a.content || "");
+        const att = {
+            "@odata.type": "#microsoft.graph.fileAttachment",
+            name: String(a.filename || "attachment"),
+            contentType: String(a.contentType || "application/octet-stream"),
+            contentBytes: buf.toString("base64"),
+        };
+        if (a.cid) {
+            att.isInline = true;
+            att.contentId = String(a.cid);
+        }
+        return att;
+    });
+    const payload = {
+        message: {
+            subject: String(options.subject || ""),
+            body: {
+                contentType: options.html ? "HTML" : "Text",
+                content: String(options.html || options.text || ""),
+            },
+            toRecipients: recipients,
+            ...(attachments.length ? { attachments } : {}),
+        },
+        saveToSentItems: true,
+    };
+    const sendUrl = `https://graph.microsoft.com/v1.0/users/${encodeURIComponent(senderEmail)}/sendMail`;
+    const res = await fetch(sendUrl, {
+        method: "POST",
+        headers: {
+            Authorization: `Bearer ${token}`,
+            "Content-Type": "application/json",
+        },
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(20000),
+    });
+    if (res.status === 401 && !retried) {
+        cachedGraphToken = null;
+        return sendViaGraph(options, senderEmail, true);
+    }
+    if (!res.ok) {
+        const errBody = await res.json().catch(() => ({}));
+        const code = errBody?.error?.code || `HTTP_${res.status}`;
+        const msg = errBody?.error?.message || res.statusText || "Unknown Graph API error";
+        throw new Error(`Microsoft Graph sendMail failed (${code}): ${msg}`);
+    }
+    return {
+        messageId: `graph-${crypto_1.default.randomUUID()}`,
+        driver: "graph",
+        from: senderEmail,
+    };
 }
 const SERVER_ROOT = path_1.default.resolve(__dirname, "../..");
 function getDevMailDir() {
@@ -67,8 +189,19 @@ const DEMO_EMAIL_RE = /@(?:demo\.com|example\.com|test\.com|[^.]+\.(?:demo|local
 exports.mailService = {
     async send(options) {
         const toAddr = String(options.to || "").trim();
-        const from = process.env.MAIL_FROM || (process.env.SMTP_USER ? `Corporate Mart <${process.env.SMTP_USER}>` : "HR Payroll <noreply@demo.local>");
-        if (getMailDriver() === "smtp") {
+        const senderEmail = extractEmailAddress(process.env.SENDER_EMAIL || process.env.MAIL_FROM || process.env.SMTP_USER || "");
+        const from = process.env.MAIL_FROM || (senderEmail ? `Corporate Mart HR <${senderEmail}>` : "HR Payroll <noreply@demo.local>");
+        const driver = getMailDriver();
+        if (driver === "graph") {
+            if (DEMO_EMAIL_RE.test(toAddr)) {
+                return { messageId: `skipped-demo-${Date.now()}`, driver: "skipped-demo" };
+            }
+            if (!senderEmail) {
+                throw new Error("Microsoft Graph mail driver requires SENDER_EMAIL or MAIL_FROM.");
+            }
+            return sendViaGraph(options, senderEmail);
+        }
+        if (driver === "smtp") {
             if (DEMO_EMAIL_RE.test(toAddr)) {
                 return { messageId: `skipped-demo-${Date.now()}`, driver: "skipped-demo" };
             }

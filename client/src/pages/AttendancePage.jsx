@@ -1,7 +1,8 @@
 import React, { useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { CheckSquare, FileSpreadsheet, Lock, RefreshCw, Search, Unlock, Upload, RotateCcw } from "lucide-react";
+import { Camera, CheckSquare, FileSpreadsheet, Lock, RefreshCw, Search, Unlock, Upload, RotateCcw } from "lucide-react";
 import { BrandedLoader, Button, Card, ConfirmModal, Input, Label, Modal, Select } from "../components/ui/primitives";
+import { WfhPunchDetailsModal } from "../components/wfh-face-punch";
 import { useToast } from "../components/providers";
 import { DEPARTMENTS, getCurrentMonth, getDaysInMonth, getTodayDate } from "../lib/utils";
 import { exportToExcel } from "../lib/export-excel";
@@ -96,6 +97,7 @@ export default function AttendancePage() {
     const [statusFilter, setStatusFilter] = useState("ALL");
     const [confirmAction, setConfirmAction] = useState(null);
     const [syncingPg, setSyncingPg] = useState(false);
+    const [wfhViewTarget, setWfhViewTarget] = useState(null);
 
     async function syncPagarGuru() {
         setSyncingPg(true);
@@ -189,6 +191,7 @@ export default function AttendancePage() {
                 { header: "Emp ID", key: "employeeCode" },
                 { header: "Name", value: (e) => e.personal?.fullName || "" },
                 { header: "Department", value: (e) => e.employment?.department || "" },
+                { header: "Work Mode", value: (e) => e.employment?.workMode === "WFH" ? "WFH" : "Office" },
                 { header: "Date", value: () => date },
                 { header: "Status", value: (e) => STATUS_LABELS[recMap.get(e._id)?.status] || "Unmarked" },
                 { header: "In Time", value: (e) => recMap.get(e._id)?.inTime || "" },
@@ -196,6 +199,8 @@ export default function AttendancePage() {
                 { header: "Total Hours", value: (e) => formatTotalHours(recMap.get(e._id)?.inTime, recMap.get(e._id)?.outTime) },
                 { header: "Late Mark", value: (e) => recMap.get(e._id)?.lateMark ? "Yes" : "No" },
                 { header: "Early Leaving", value: (e) => recMap.get(e._id)?.earlyGoing ? "Yes" : "No" },
+                { header: "WFH Check-In Location", value: (e) => recMap.get(e._id)?.wfhCheckIn?.locationLabel || "" },
+                { header: "WFH Check-Out Location", value: (e) => recMap.get(e._id)?.wfhCheckOut?.locationLabel || "" },
             ], filteredEmployees);
             return;
         }
@@ -233,6 +238,8 @@ export default function AttendancePage() {
                         outTime: payload.outTime !== undefined ? payload.outTime : (prevRec?.outTime || ""),
                         lateMark: Boolean(payload.lateMark),
                         earlyGoing: Boolean(payload.earlyGoing),
+                        wfhCheckIn: prevRec?.wfhCheckIn || null,
+                        wfhCheckOut: prevRec?.wfhCheckOut || null,
                     },
                 ],
             };
@@ -463,15 +470,16 @@ export default function AttendancePage() {
                     <th className="px-4 py-3">Late Mark</th>
                     <th className="px-4 py-3">Early Leaving</th>
                     <th className="px-4 py-3 whitespace-nowrap">Punch-Out Miss</th>
+                    <th className="px-4 py-3 whitespace-nowrap">WFH Proof</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
                   {attLoading ? (<tr>
-                      <td colSpan={10}>
+                      <td colSpan={11}>
                         <BrandedLoader label="Loading attendance sheet..."/>
                       </td>
                     </tr>) : filteredEmployees.length === 0 ? (<tr>
-                      <td colSpan={10} className="px-4 py-10 text-center text-slate-500 dark:text-slate-400">
+                      <td colSpan={11} className="px-4 py-10 text-center text-slate-500 dark:text-slate-400">
                         No employees match your filters.
                       </td>
                     </tr>) : filteredEmployees.map((emp) => {
@@ -488,6 +496,9 @@ export default function AttendancePage() {
                         <td className="px-4 py-2.5">
                           <div className="flex items-center gap-2 flex-wrap">
                             <span className="font-medium">{emp.personal.fullName}</span>
+                            {emp.employment?.workMode === "WFH" && (<span className="inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-indigo-100 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300">
+                                WFH
+                              </span>)}
                             {isEmpLocked && (<span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-100 text-amber-800 dark:bg-amber-900/50 dark:text-amber-300">
                                 <Lock className="w-2.5 h-2.5"/> Payroll Locked
                               </span>)}
@@ -554,6 +565,24 @@ export default function AttendancePage() {
                             <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300">
                               Punch-Out Miss
                             </span>
+                          ) : (
+                            <span className="text-xs text-slate-400">-</span>
+                          )}
+                        </td>
+                        <td className="px-4 py-2.5 whitespace-nowrap">
+                          {(rec?.wfhCheckIn || rec?.wfhCheckOut) ? (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              className="h-7 px-2 text-[11px]"
+                              onClick={() => setWfhViewTarget({
+                                  record: { ...rec, totalHours: totalHoursLabel },
+                                  employeeName: emp.personal?.fullName || emp.employeeCode,
+                              })}
+                            >
+                              <Camera className="w-3.5 h-3.5 text-indigo-600"/> Face / Map
+                            </Button>
                           ) : (
                             <span className="text-xs text-slate-400">-</span>
                           )}
@@ -681,6 +710,11 @@ export default function AttendancePage() {
                 await toggleLock(true);
             }
         }}
+      />
+      <WfhPunchDetailsModal
+        record={wfhViewTarget?.record || null}
+        employeeName={wfhViewTarget?.employeeName || ""}
+        onClose={() => setWfhViewTarget(null)}
       />
     </div>);
 }

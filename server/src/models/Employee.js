@@ -122,6 +122,12 @@ const EmployeeSchema = new mongoose_1.Schema({
             enum: ["FULL_TIME", "PART_TIME", "CONTRACT", "INTERN"],
             default: "FULL_TIME",
         },
+        workMode: {
+            type: String,
+            enum: ["OFFICE", "WFH"],
+            default: "OFFICE",
+            index: true,
+        },
         reportingManager: { type: String, default: "" },
     },
     leaveBalances: {

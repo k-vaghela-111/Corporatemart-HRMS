@@ -4,13 +4,17 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Camera, Download, Edit3, ExternalLink, Eye, KeyRound, Loader2, Upload, UserX } from "lucide-react";
 import { BrandedLoader, Button, Card, ConfirmModal, Input, Label, Modal, Select, StatusBadge, Textarea, } from "../components/ui/primitives";
 import { FileUpload } from "../components/ui/file-upload";
+import { WorkModeToggle } from "../components/work-mode-toggle";
 import { useToast } from "../components/providers";
 import { DEPARTMENTS, DEPARTMENT_ROLES, formatINR, getTodayDate } from "../lib/utils";
+import { AUTH_ME_QUERY_OPTIONS } from "../lib/auth-query";
 export default function EmployeeProfilePage() {
     const { id } = useParams();
     const location = useLocation();
     const qc = useQueryClient();
     const { toast } = useToast();
+    const { data: meData } = useQuery(AUTH_ME_QUERY_OPTIONS);
+    const isAdmin = meData?.user?.role === "ADMIN";
     const [revealed, setRevealed] = useState({});
     const [confirmAction, setConfirmAction] = useState(null);
     const [issuedCreds, setIssuedCreds] = useState(() => location.state?.issuedPortalCreds || null);
@@ -42,6 +46,7 @@ export default function EmployeeProfilePage() {
     const [workOpen, setWorkOpen] = useState(false);
     const [workForm, setWorkForm] = useState({});
     const [savingWork, setSavingWork] = useState(false);
+    const [togglingWorkMode, setTogglingWorkMode] = useState(false);
     const [idBankOpen, setIdBankOpen] = useState(false);
     const [idBankForm, setIdBankForm] = useState({});
     const [savingIdBank, setSavingIdBank] = useState(false);
@@ -215,6 +220,38 @@ export default function EmployeeProfilePage() {
             setSavingPersonal(false);
         }
     }
+    async function handleToggleWorkMode(nextIsWfh) {
+        if (!isAdmin || togglingWorkMode || !emp)
+            return;
+        const nextMode = nextIsWfh ? "WFH" : "OFFICE";
+        setTogglingWorkMode(true);
+        try {
+            const res = await fetch(`/api/employees/${id}`, {
+                method: "PATCH",
+                credentials: "include",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ employment: { workMode: nextMode } }),
+            });
+            const d = await res.json().catch(() => ({}));
+            if (!res.ok) {
+                toast(d.error || "Failed to update Work Mode", "error");
+                return;
+            }
+            toast(`Work Mode switched to ${nextMode === "WFH" ? "Work From Home (WFH)" : "Office"}`, "success");
+            qc.invalidateQueries({ queryKey: ["employee-detail", id] });
+            qc.invalidateQueries({ queryKey: ["employees"] });
+            qc.invalidateQueries({ queryKey: ["attendance"] });
+            qc.invalidateQueries({ queryKey: ["bdm-report"] });
+            qc.invalidateQueries({ queryKey: ["wfh-today"] });
+            qc.invalidateQueries({ queryKey: ["employee-me"] });
+        }
+        catch {
+            toast("Network error while updating Work Mode", "error");
+        }
+        finally {
+            setTogglingWorkMode(false);
+        }
+    }
     function openEditWork() {
         setWorkForm({
             branch: emp.branch === "CHENNAI" ? "CHENNAI" : "AHMEDABAD",
@@ -222,6 +259,7 @@ export default function EmployeeProfilePage() {
             designation: emp.employment?.designation || "",
             dateOfJoining: emp.employment?.dateOfJoining || "",
             employmentType: emp.employment?.employmentType || "FULL_TIME",
+            workMode: emp.employment?.workMode === "WFH" ? "WFH" : "OFFICE",
             reportingManager: emp.employment?.reportingManager || "",
             fatherName: emp.family?.fatherName || "",
             fatherPhone: emp.family?.fatherPhone || "",
@@ -249,6 +287,7 @@ export default function EmployeeProfilePage() {
                     designation: workForm.designation,
                     employmentType: workForm.employmentType,
                     reportingManager: workForm.reportingManager,
+                    ...(isAdmin ? { workMode: workForm.workMode === "WFH" ? "WFH" : "OFFICE" } : {}),
                     ...(workForm.dateOfJoining ? { dateOfJoining: workForm.dateOfJoining } : {}),
                 },
                 family: {
@@ -288,6 +327,9 @@ export default function EmployeeProfilePage() {
             setWorkOpen(false);
             qc.invalidateQueries({ queryKey: ["employee-detail", id] });
             qc.invalidateQueries({ queryKey: ["employees"] });
+            qc.invalidateQueries({ queryKey: ["attendance"] });
+            qc.invalidateQueries({ queryKey: ["wfh-today"] });
+            qc.invalidateQueries({ queryKey: ["employee-me"] });
         }
         finally {
             setSavingWork(false);
@@ -559,6 +601,19 @@ export default function EmployeeProfilePage() {
               <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-sky-50 text-sky-700 border border-sky-200 dark:bg-sky-950/60 dark:text-sky-300 dark:border-sky-800">
                 {emp.branch === "CHENNAI" ? "Chennai" : "Ahmedabad"} Branch
               </span>
+              {isAdmin ? (
+                <WorkModeToggle
+                  checked={emp.employment?.workMode === "WFH"}
+                  loading={togglingWorkMode}
+                  onToggle={handleToggleWorkMode}
+                />
+              ) : (
+                <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${emp.employment?.workMode === "WFH"
+                    ? "bg-indigo-50 text-indigo-700 border-indigo-200 dark:bg-indigo-950/60 dark:text-indigo-300 dark:border-indigo-800"
+                    : "bg-slate-100 text-slate-700 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700"}`}>
+                  {emp.employment?.workMode === "WFH" ? "Work From Home (WFH)" : "Office"}
+                </span>
+              )}
             </div>
             <p className="text-sm font-medium text-slate-600 dark:text-slate-300">
               {emp.employment.designation} &middot; {emp.employment.department}
@@ -666,6 +721,21 @@ export default function EmployeeProfilePage() {
               <div>
                 <p className="text-xs text-slate-400">Employment Type</p>
                 <p className="font-medium">{emp.employment.employmentType?.replace(/_/g, " ") || "-"}</p>
+              </div>
+              <div>
+                <p className="text-xs text-slate-400 mb-1">Work Mode</p>
+                {isAdmin ? (
+                  <WorkModeToggle
+                    compact
+                    checked={emp.employment?.workMode === "WFH"}
+                    loading={togglingWorkMode}
+                    onToggle={handleToggleWorkMode}
+                  />
+                ) : (
+                  <p className="font-medium">
+                    {emp.employment?.workMode === "WFH" ? "Work From Home (Face + GPS)" : "Office"}
+                  </p>
+                )}
               </div>
               <div>
                 <p className="text-xs text-slate-400">Reporting Manager</p>
@@ -1034,6 +1104,22 @@ export default function EmployeeProfilePage() {
                 <option value="CONTRACT">Contract</option>
                 <option value="INTERN">Intern</option>
               </Select>
+            </div>
+            <div>
+              <Label>Work Mode</Label>
+              <Select
+                value={workForm.workMode || "OFFICE"}
+                disabled={!isAdmin}
+                onChange={(e) => setWorkForm((p) => ({ ...p, workMode: e.target.value }))}
+              >
+                <option value="OFFICE">Office (Biometric / PagarGuru)</option>
+                <option value="WFH">Work From Home (Face Scan + GPS)</option>
+              </Select>
+              <p className="text-[11px] text-slate-500 mt-1">
+                {isAdmin
+                    ? "WFH employees use live front-camera face scan + GPS check-in/out with the same shift & grace rules."
+                    : "Only Admin can change Work Mode (Office / WFH)."}
+              </p>
             </div>
             <div className="sm:col-span-2"><Label>Reporting Manager</Label><Input value={workForm.reportingManager || ""} onChange={(e) => setWorkForm((p) => ({ ...p, reportingManager: e.target.value }))}/></div>
           </div>

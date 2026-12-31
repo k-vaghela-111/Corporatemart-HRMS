@@ -183,7 +183,7 @@ function configureSessionPermissions() {
   appSession.setPermissionRequestHandler((webContents, permission, callback, details) => {
     const reqUrl = details?.requestingUrl || webContents?.getURL() || "";
     const allowedMedia =
-      (permission === "media" || permission === "clipboard-read" || permission === "clipboard-sanitized-write" || permission === "notifications") &&
+      (permission === "media" || permission === "geolocation" || permission === "clipboard-read" || permission === "clipboard-sanitized-write" || permission === "notifications") &&
       currentAppUrl &&
       isSameOrigin(reqUrl, currentAppUrl);
     callback(Boolean(allowedMedia));
