@@ -592,13 +592,182 @@ function drawMetaStrip(doc, margin, pageWidth, y, items) {
     return y + h + 14;
 }
 
-async function generateLetterPdf(data, { title, fallbackTemplate, isJoining = false }) {
+function normalizeLegalCompanyName(raw) {
+    const clean = String(raw || "").trim();
+    if (!clean || /^corporate[\s-]*mart$/i.test(clean) || /^tender[\s-]*mart/i.test(clean)) {
+        return "Corporatemart Private Limited";
+    }
+    return clean;
+}
+
+function fmtOrdinalDoj(raw) {
+    const s = String(raw || "").trim();
+    if (!s || s === "TBD")
+        return "TBD";
+    const d = new Date(s);
+    if (Number.isNaN(d.getTime()))
+        return s;
+    const day = d.getDate();
+    const suffix = (day % 100 >= 11 && day % 100 <= 13)
+        ? "th"
+        : day % 10 === 1 ? "st" : day % 10 === 2 ? "nd" : day % 10 === 3 ? "rd" : "th";
+    const month = d.toLocaleString("en-US", { month: "long" });
+    return { day: String(day), suffix, rest: `-${month}-${d.getFullYear()}` };
+}
+
+function drawWaveLetterhead(doc, data) {
+    const W = doc.page.width;
+    // Lower sweeping cyan ribbon
+    doc.save();
+    doc.moveTo(0, 96)
+        .bezierCurveTo(W * 0.22, 178, W * 0.62, 108, W, 56)
+        .lineTo(W, 114)
+        .bezierCurveTo(W * 0.80, 98, W * 0.56, 128, 0, 100)
+        .closePath()
+        .fillColor("#58c6e8")
+        .fill();
+
+    // Bright mid cyan wave
+    doc.moveTo(0, 88)
+        .bezierCurveTo(W * 0.25, 162, W * 0.66, 98, W, 62)
+        .lineTo(W, 102)
+        .bezierCurveTo(W * 0.68, 72, W * 0.30, 148, 0, 92)
+        .closePath()
+        .fillColor("#1cb5e0")
+        .fill();
+
+    // Deep slate/navy top banner
+    doc.moveTo(0, 0)
+        .lineTo(W, 0)
+        .lineTo(W, 64)
+        .bezierCurveTo(W * 0.66, 48, W * 0.28, 124, 0, 90)
+        .closePath()
+        .fillColor("#0f1a22")
+        .fill();
+
+    // Subtle hairline cyan arc accent over navy edge
+    doc.moveTo(W * 0.28, 116)
+        .bezierCurveTo(W * 0.58, 78, W * 0.82, 42, W, 60)
+        .strokeColor("#22b8e5")
+        .lineWidth(1)
+        .stroke();
+    doc.restore();
+
+    const customLogo = data.companyLogoBuffer || null;
+    const whiteLogo = !customLogo ? getWhiteLogoBuffer() : null;
+    const activeLogo = customLogo || whiteLogo;
+    if (activeLogo) {
+        try {
+            doc.image(activeLogo, 40, 20, { fit: [195, 48] });
+        }
+        catch {
+            doc.font("Helvetica-Bold").fontSize(20).fillColor("#ffffff").text("CorporateMart", 40, 28);
+        }
+    }
+    else {
+        doc.font("Helvetica-Bold").fontSize(20).fillColor("#ffffff").text("CorporateMart", 40, 28);
+    }
+
+    doc
+        .font("Helvetica")
+        .fontSize(7.6)
+        .fillColor("#e2e8f0")
+        .text("Incorporation  •  Compliance  •  Certificate  •  Funding  •  Digital", 41, 66, { lineBreak: false });
+}
+
+function drawFooterIcon(doc, cx, cy, kind) {
+    doc.save();
+    doc.circle(cx, cy, 8.5).fillColor("#1cb5e0").fill();
+    doc.strokeColor("#0f1a22").fillColor("#0f1a22").lineWidth(1.1);
+    if (kind === "phone") {
+        doc.moveTo(cx - 2.8, cy - 3.6)
+            .bezierCurveTo(cx - 4.2, cy - 1.5, cx - 1.5, cy + 4.2, cx + 3.4, cy + 2.8)
+            .lineTo(cx + 2.4, cy + 0.9)
+            .lineTo(cx + 0.8, cy + 1.6)
+            .bezierCurveTo(cx - 0.6, cy + 0.8, cx - 1.0, cy - 0.4, cx - 1.6, cy - 1.2)
+            .lineTo(cx - 0.8, cy - 2.6)
+            .closePath()
+            .fill();
+    }
+    else if (kind === "mail") {
+        doc.roundedRect(cx - 4.6, cy - 3.1, 9.2, 6.2, 0.8).stroke();
+        doc.moveTo(cx - 4.3, cy - 2.7).lineTo(cx, cy + 0.6).lineTo(cx + 4.3, cy - 2.7).stroke();
+    }
+    else if (kind === "web") {
+        doc.circle(cx, cy, 4.4).stroke();
+        doc.ellipse(cx, cy, 2.0, 4.4).stroke();
+        doc.moveTo(cx - 4.3, cy).lineTo(cx + 4.3, cy).stroke();
+    }
+    doc.restore();
+}
+
+function drawWaveFooter(doc) {
+    const W = doc.page.width;
+    const H = doc.page.height;
+    doc.save();
+    // Cyan accent wave behind bottom bar
+    doc.moveTo(0, H - 52)
+        .lineTo(W * 0.66, H - 52)
+        .bezierCurveTo(W * 0.74, H - 52, W * 0.76, H - 30, W * 0.82, H - 24)
+        .lineTo(W, H - 24)
+        .lineTo(W, H)
+        .lineTo(0, H)
+        .closePath()
+        .fillColor("#1cb5e0")
+        .fill();
+
+    // Dark navy bottom bar with curved top-left contour
+    doc.moveTo(0, H - 34)
+        .lineTo(W * 0.78, H - 34)
+        .bezierCurveTo(W * 0.87, H - 34, W * 0.93, H - 46, W, H - 50)
+        .lineTo(W, H)
+        .lineTo(0, H)
+        .closePath()
+        .fillColor("#0f1a22")
+        .fill();
+    doc.restore();
+
+    const rowY = H - 18;
+    const items = [
+        { x: 34, kind: "phone", label: "+ 91 90810 00886" },
+        { x: 205, kind: "mail", label: "info@corporate-mart.com" },
+        { x: 398, kind: "web", label: "www.corporate-mart.com" },
+    ];
+    items.forEach((it) => {
+        drawFooterIcon(doc, it.x, rowY, it.kind);
+        doc
+            .font("Helvetica")
+            .fontSize(9.5)
+            .fillColor("#f8fafc")
+            .text(it.label, it.x + 15, rowY - 4.8, { lineBreak: false });
+    });
+}
+
+function drawDiamondBullet(doc, x, y) {
+    doc.save();
+    doc.translate(x, y);
+    const s = 2.4;
+    const d = 3.2;
+    [[0, -d], [d, 0], [0, d], [-d, 0]].forEach(([dx, dy]) => {
+        doc.moveTo(dx, dy - s)
+            .lineTo(dx + s, dy)
+            .lineTo(dx, dy + s)
+            .lineTo(dx - s, dy)
+            .closePath()
+            .fillColor("#0f172a")
+            .fill();
+    });
+    doc.restore();
+}
+
+async function generateLetterPdf(data, { title, isJoining = false }) {
     const PDFDocument = await getPdfKit();
     return new Promise((resolve, reject) => {
-        const margin = 42;
+        const margin = 76;
         const doc = new PDFDocument({
             size: "A4",
-            margins: { top: 28, left: margin, right: margin, bottom: 20 },
+            margins: { top: 0, left: 0, right: 0, bottom: 0 },
+            autoFirstPage: true,
         });
         const chunks = [];
         doc.on("data", (chunk) => chunks.push(chunk));
@@ -606,12 +775,14 @@ async function generateLetterPdf(data, { title, fallbackTemplate, isJoining = fa
         doc.on("error", reject);
 
         const pageWidth = doc.page.width - margin * 2;
-        const addrText = data.companyAddress || DEFAULT_COMPANY_ADDRESS;
+        const companyName = normalizeLegalCompanyName(data.companyName);
         const roleText = data.role || "Team Member";
-        const candidateName = data.candidateName || "Candidate";
+        const candidateName = String(data.candidateName || "Candidate").trim();
+        const candidateUpper = candidateName.toUpperCase();
         const letterDate = data.issueDate || fmtLetterDate();
-        const dojFormatted = fmtDojReadable(data.dateOfJoining);
-        const companyName = data.companyName || DEFAULT_COMPANY_NAME;
+        const dojParts = fmtOrdinalDoj(data.dateOfJoining);
+        const dojStr = typeof dojParts === "string" ? dojParts : `${dojParts.day}${dojParts.suffix} ${dojParts.rest}`;
+        const placementLocation = String(data.location || "").trim() || "Prahlad Nagar, Ahmedabad";
 
         const sal = data.salary || {};
         const basicM = Math.round(Number(sal.basicMonthly) || 0);
@@ -622,300 +793,189 @@ async function generateLetterPdf(data, { title, fallbackTemplate, isJoining = fa
         const grossM = basicM + hraM + varM + otherM;
         const fixedM = basicM + hraM + otherM;
         const netM = Math.max(0, grossM - ptM);
-        const hasSalary = isJoining && grossM > 0;
+        const hasSalary = grossM > 0;
 
-        // Clean Executive Letterhead (dark crisp logo on white)
-        let y = drawLetterhead(doc, margin, pageWidth, data);
+        // ==================== PAGE 1 ====================
+        drawWaveLetterhead(doc, data);
+        drawWaveFooter(doc);
 
-        // Document Title Banner
-        doc.roundedRect(margin, y, pageWidth, 30, 4).fillColor("#f1f5f9").fill();
-        doc.rect(margin, y, 4, 30).fillColor("#0284c7").fill();
-        doc
-            .font("Helvetica-Bold")
-            .fontSize(12)
-            .fillColor("#0f172a")
-            .text(title.toUpperCase(), margin + 12, y + 8, { width: pageWidth - 150 });
-        doc
-            .font("Helvetica-Bold")
-            .fontSize(8)
-            .fillColor("#475569")
-            .text(`DATE: ${letterDate}`, margin, y + 10, { width: pageWidth - 12, align: "right" });
-        y += 40;
+        let y = 188;
+        doc.font("Times-Roman").fontSize(11).fillColor("#0f172a");
+        doc.text(`Date: ${letterDate}`, margin, y);
+        y = doc.y + 14;
 
-        // Structured Key Metadata Strip
-        const metaItems = hasSalary
-            ? [
-                ["Candidate", candidateName],
-                ["Designation", roleText],
-                ["Joining Date", dojFormatted],
-                ["Annual CTC", `INR ${fmtInrNum(grossM * 12)}`],
-            ]
-            : [
-                ["Candidate", candidateName],
-                ["Designation", roleText],
-                ["Joining Date", dojFormatted],
-            ];
-        y = drawMetaStrip(doc, margin, pageWidth, y, metaItems);
+        doc.text("To,", margin, y);
+        y = doc.y + 2;
+        doc.text(`${candidateUpper}.`, margin, y);
+        y = doc.y + 18;
 
-        // Salutation
-        doc
-            .font("Helvetica-Bold")
-            .fontSize(9.5)
-            .fillColor("#0f172a")
-            .text(`To, ${candidateName}`, margin, y);
-        y = doc.y + 8;
+        const displayTitle = isJoining ? "Appointment Letter" : "Offer Letter";
+        doc.font("Times-Bold").fontSize(12).fillColor("#0f172a");
+        doc.text(displayTitle, margin, y, { width: pageWidth, align: "center" });
+        y = doc.y + 16;
 
-        doc
-            .font("Helvetica")
-            .fontSize(9.4)
-            .fillColor("#1e293b")
-            .text(`Dear ${candidateName},`, margin, y);
-        y = doc.y + 8;
+        doc.font("Times-Roman").fontSize(11).fillColor("#0f172a");
+        doc.text(`Dear ${candidateUpper},`, margin, y);
+        y = doc.y + 16;
 
-        if (isJoining) {
-            doc
-                .font("Helvetica")
-                .fontSize(9.4)
-                .fillColor("#1e293b")
-                .text(`We are pleased to inform you that you have been appointed as `, margin, y, { width: pageWidth, lineGap: 2.5, continued: true })
-                .font("Helvetica-Bold")
-                .fillColor("#0f172a")
-                .text(roleText, { continued: true })
-                .font("Helvetica")
-                .fillColor("#1e293b")
-                .text(` with `, { continued: true })
-                .font("Helvetica-Bold")
-                .fillColor("#0f172a")
-                .text(companyName, { continued: true })
-                .font("Helvetica")
-                .fillColor("#1e293b")
-                .text(`, effective from `, { continued: true })
-                .font("Helvetica-Bold")
-                .fillColor("#0f172a")
-                .text(`${dojFormatted}.`);
-            y = doc.y + 10;
-
-            if (hasSalary) {
-                doc
-                    .font("Helvetica")
-                    .fontSize(9.2)
-                    .fillColor("#334155")
-                    .text(`Your total Annual CTC will be `, margin, y, { width: pageWidth, continued: true })
-                    .font("Helvetica-Bold")
-                    .fillColor("#0f172a")
-                    .text(`INR ${fmtInrNum(grossM * 12)}/- per annum`, { continued: true })
-                    .font("Helvetica")
-                    .fillColor("#334155")
-                    .text(` (Fixed Monthly: INR ${fmtInrNum(fixedM)}/-  ·  Variable / Bonus Monthly: INR ${fmtInrNum(varM)}/-).`);
-                y = doc.y + 10;
-
-                // Salary Structure Table
-                doc
-                    .font("Helvetica-Bold")
-                    .fontSize(9.2)
-                    .fillColor("#0f172a")
-                    .text("COMPENSATION BREAKUP (MONTHLY & ANNUAL)", margin, y);
-                y = doc.y + 5;
-
-                const colWidths = [44, pageWidth - 44 - 108 - 108, 108, 108];
-                const colX = [
-                    margin,
-                    margin + colWidths[0],
-                    margin + colWidths[0] + colWidths[1],
-                    margin + colWidths[0] + colWidths[1] + colWidths[2],
-                ];
-                const rowH = 20;
-
-                // Header row
-                doc.rect(margin, y, pageWidth, 22).fillColor("#0f172a").fill();
-                doc.font("Helvetica-Bold").fontSize(8.2).fillColor("#ffffff");
-                doc.text("SR.", colX[0] + 4, y + 7, { width: colWidths[0] - 8, align: "center" });
-                doc.text("SALARY COMPONENT", colX[1] + 8, y + 7, { width: colWidths[1] - 14 });
-                doc.text("MONTHLY (INR)", colX[2] + 4, y + 7, { width: colWidths[2] - 12, align: "right" });
-                doc.text("ANNUAL (INR)", colX[3] + 4, y + 7, { width: colWidths[3] - 12, align: "right" });
-                y += 22;
-
-                const rows = [
-                    { sr: "1", label: "Basic Salary", m: basicM, a: basicM * 12 },
-                    { sr: "2", label: "House Rent Allowance (HRA)", m: hraM, a: hraM * 12 },
-                    { sr: "3", label: "Bonus / Variable Pay", m: varM, a: varM * 12 },
-                    { sr: "4", label: "Other Allowances", m: otherM, a: otherM * 12 },
-                    { sr: "", label: "Gross Salary (Total CTC)", m: grossM, a: grossM * 12, bold: true, bg: "#f1f5f9" },
-                    { sr: "5", label: "Professional Tax (PT) Deduction", m: ptM, a: ptM * 12 },
-                    { sr: "", label: "Net Salary Payable", m: netM, a: netM * 12, bold: true, bg: "#e0f2fe", accent: "#0369a1" },
-                ];
-
-                rows.forEach((r, idx) => {
-                    const fill = r.bg || (idx % 2 === 1 ? "#f8fafc" : "#ffffff");
-                    doc.rect(margin, y, pageWidth, rowH).fillColor(fill).fill();
-                    doc.rect(margin, y, pageWidth, rowH).strokeColor("#cbd5e1").lineWidth(0.5).stroke();
-                    doc.font(r.bold ? "Helvetica-Bold" : "Helvetica").fontSize(8.4).fillColor(r.accent || "#0f172a");
-                    doc.text(r.sr, colX[0] + 4, y + 6, { width: colWidths[0] - 8, align: "center" });
-                    doc.text(r.label, colX[1] + 8, y + 6, { width: colWidths[1] - 14 });
-                    doc.text(fmtInrNum(r.m), colX[2] + 4, y + 6, { width: colWidths[2] - 12, align: "right" });
-                    doc.text(fmtInrNum(r.a), colX[3] + 4, y + 6, { width: colWidths[3] - 12, align: "right" });
-                    y += rowH;
-                });
-
-                // Compact note callout
-                y += 6;
-                doc.roundedRect(margin, y, pageWidth, 24, 3).fillColor("#f8fafc").fill();
-                doc.rect(margin, y, 3, 24).fillColor("#0284c7").fill();
-                doc
-                    .font("Helvetica-Oblique")
-                    .fontSize(7.8)
-                    .fillColor("#475569")
-                    .text("Note: Bonus / Variable Pay is performance-linked and payable subject to target achievement and company policy.", margin + 10, y + 7, { width: pageWidth - 18 });
-                y += 34;
-            }
-
-            // Structured Terms & Conditions
-            doc
-                .font("Helvetica-Bold")
-                .fontSize(9.2)
-                .fillColor("#0f172a")
-                .text("TERMS & CONDITIONS", margin, y);
-            y = doc.y + 5;
-
-            const clauses = [
-                `Work Location: You will be placed at ${addrText} and your remuneration will be as discussed and agreed upon during the selection process.`,
-                `Probation Period: You will be on a probation period of 6 months, subject to performance review for confirmation and future CTC revision.`,
-                `Code of Conduct: You are expected to adhere to all company policies, maintain strict confidentiality, and perform your duties with diligence and integrity.`,
-                `Notice Period: Your employment may be terminated by either party by providing 15 days written notice, as per company policy.`,
-                `Acceptance: Kindly sign and return a copy of this letter as a token of your acceptance.`,
-            ];
-
-            clauses.forEach((c, idx) => {
-                const colonIdx = c.indexOf(":");
-                const head = colonIdx > 0 ? c.slice(0, colonIdx + 1) : "";
-                const body = colonIdx > 0 ? c.slice(colonIdx + 1) : c;
-                doc
-                    .font("Helvetica-Bold")
-                    .fontSize(8.7)
-                    .fillColor("#0f172a")
-                    .text(`${idx + 1}.  ${head}`, margin + 4, y, { width: pageWidth - 8, lineGap: 2, continued: true })
-                    .font("Helvetica")
-                    .fillColor("#334155")
-                    .text(body);
-                y = doc.y + 4;
-            });
-
-            y += 6;
-            doc
-                .font("Helvetica")
-                .fontSize(9.1)
-                .fillColor("#1e293b")
-                .text("We look forward to a long and successful association with you. Welcome to the team!", margin, y, { width: pageWidth });
-            y = doc.y + 10;
+        // Intro line matching sample wording
+        const introLead = isJoining
+            ? "We are pleased to inform you that you have been appointed as "
+            : "We are pleased to offer you the position of ";
+        doc.font("Times-Roman").fontSize(11).fillColor("#0f172a")
+            .text(introLead, margin, y, { width: pageWidth, lineGap: 3, continued: true })
+            .font("Times-Bold").text(roleText, { continued: true })
+            .font("Times-Roman").text(" with ", { continued: true })
+            .font("Times-Bold").text(companyName, { continued: true })
+            .font("Times-Roman").text(", effective from ", { continued: true });
+        if (typeof dojParts === "string") {
+            doc.font("Times-Bold").text(`${dojParts}.`);
         }
         else {
-            const customBody = data.templateText && data.templateText.trim()
-                ? applyOfferPlaceholders(data.templateText, { ...data, dateOfJoining: dojFormatted, companyAddress: addrText, companyName }, fallbackTemplate)
-                : applyOfferPlaceholders(DEFAULT_OFFER_TEMPLATE, { ...data, dateOfJoining: dojFormatted, companyAddress: addrText, companyName }, DEFAULT_OFFER_TEMPLATE);
+            doc.font("Times-Bold").text(dojParts.day, { continued: true });
+            doc.font("Times-Bold").fontSize(7.5).text(dojParts.suffix, doc.x, doc.y - 3, { continued: true });
+            doc.font("Times-Bold").fontSize(11).text(` ${dojParts.rest}.`, doc.x, doc.y + 3);
+        }
+        y = doc.y + 16;
 
-            const paragraphs = customBody.split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean);
-            for (const para of paragraphs) {
-                doc
-                    .font("Helvetica")
-                    .fontSize(9.8)
-                    .fillColor("#1e293b")
-                    .text(para, margin, y, { width: pageWidth, lineGap: 3.5 });
-                y = doc.y + 10;
+        if (hasSalary) {
+            doc.font("Times-Bold").fontSize(10.8).fillColor("#0f172a")
+                .text(`Your CTC will be ${fmtInrNum(grossM * 12)} /- P.A:`, margin, y, { width: pageWidth, lineGap: 3, continued: true })
+                .font("Times-Roman").text(` (Fixed salary ${fmtInrNum(fixedM)}/- (Monthly CTC). Variable- ${fmtInrNum(varM)}(Monthly))`);
+            y = doc.y + 16;
+
+            drawDiamondBullet(doc, margin + 5, y + 5.5);
+            doc.font("Times-Bold").fontSize(10.8).fillColor("#0f172a")
+                .text("Salary Structure – Monthly & Annual Breakup", margin + 17, y, { width: pageWidth - 17 });
+            y = doc.y + 12;
+
+            // Classic bordered table matching reference
+            const colWidths = [46, pageWidth - 46 - 92 - 96, 92, 96];
+            const tableX = margin + 22;
+            const adjWidths = [44, pageWidth - 44 - 88 - 94 - 22, 88, 94];
+            const tWidth = adjWidths.reduce((a, b) => a + b, 0);
+            const colX = [
+                tableX,
+                tableX + adjWidths[0],
+                tableX + adjWidths[0] + adjWidths[1],
+                tableX + adjWidths[0] + adjWidths[1] + adjWidths[2],
+            ];
+            const rowH = 30;
+            const tableRows = [
+                { sr: "Sr. No.", label: "Salary Components", m: "Monthly (INR)", a: "Annual (INR)", bold: true },
+                { sr: "1", label: "Basic Salary", m: fmtInrNum(basicM), a: fmtInrNum(basicM * 12) },
+                { sr: "2", label: "House Rent Allowance", m: fmtInrNum(hraM), a: fmtInrNum(hraM * 12) },
+                { sr: "3", label: "Bonus / Variable Pay", m: fmtInrNum(varM), a: fmtInrNum(varM * 12) },
+                { sr: "4", label: "Other Allowance", m: fmtInrNum(otherM), a: fmtInrNum(otherM * 12) },
+                { sr: "5", label: "Gross Salary", m: fmtInrNum(grossM), a: fmtInrNum(grossM * 12), bold: true },
+                { sr: "6", label: "Professional Tax (PT) Deduction", m: fmtInrNum(ptM), a: fmtInrNum(ptM * 12) },
+                { sr: "", label: "Net Salary Payable", m: fmtInrNum(netM), a: fmtInrNum(netM * 12), bold: true },
+            ];
+
+            // Suppress unused warning
+            void colWidths;
+
+            tableRows.forEach((r) => {
+                doc.rect(tableX, y, tWidth, rowH).strokeColor("#334155").lineWidth(0.7).stroke();
+                for (let ci = 1; ci < colX.length; ci++) {
+                    doc.moveTo(colX[ci], y).lineTo(colX[ci], y + rowH).strokeColor("#334155").lineWidth(0.7).stroke();
+                }
+                doc.font(r.bold ? "Times-Bold" : "Times-Roman").fontSize(10.2).fillColor("#0f172a");
+                doc.text(r.sr, colX[0] + 4, y + 6, { width: adjWidths[0] - 8, lineBreak: false });
+                doc.text(r.label, colX[1] + 5, y + 6, { width: adjWidths[1] - 10 });
+                doc.text(r.m, colX[2] + 5, y + 6, { width: adjWidths[2] - 10 });
+                doc.text(r.a, colX[3] + 5, y + 6, { width: adjWidths[3] - 10 });
+                y += rowH;
+            });
+
+            y += 18;
+            doc.font("Times-Bold").fontSize(10.8).fillColor("#0f172a")
+                .text("Company Notes: ", margin, y, { width: pageWidth, lineGap: 3, continued: true })
+                .font("Times-Roman").text("Bonus / Variable Pay is performance-linked and payable subject to achievement of targets and company policy.");
+        }
+        else {
+            const noteLine = `Your compensation and salary structure will be shared and confirmed in your official Appointment Letter upon acceptance, as discussed during the selection process (Effective Date: ${dojStr}).`;
+            doc.font("Times-Roman").fontSize(11).fillColor("#0f172a").text(noteLine, margin, y, { width: pageWidth, lineGap: 3.5 });
+            y = doc.y + 14;
+            if (data.templateText && data.templateText.trim()) {
+                const customBody = applyOfferPlaceholders(data.templateText, { ...data, dateOfJoining: dojStr, companyName }, DEFAULT_OFFER_TEMPLATE);
+                const paras = customBody.split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean).slice(0, 4);
+                paras.forEach((p) => {
+                    if (y < 690) {
+                        doc.font("Times-Roman").fontSize(10.8).fillColor("#0f172a").text(p, margin, y, { width: pageWidth, lineGap: 3 });
+                        y = doc.y + 12;
+                    }
+                });
             }
         }
 
-        // Digital Onboarding Link Box
-        if (data.onboardingUrl && y < 655) {
-            doc.roundedRect(margin, y, pageWidth, 38, 4).fillColor("#eff6ff").fill();
-            doc.roundedRect(margin, y, pageWidth, 38, 4).strokeColor("#93c5fd").lineWidth(0.75).stroke();
-            doc.rect(margin, y, 4, 38).fillColor("#2563eb").fill();
-            doc
-                .font("Helvetica-Bold")
-                .fontSize(7.8)
-                .fillColor("#1d4ed8")
-                .text("DIGITAL ONBOARDING PORTAL LINK", margin + 12, y + 7);
-            doc
-                .font("Helvetica")
-                .fontSize(8.2)
-                .fillColor("#0284c7")
-                .text(data.onboardingUrl, margin + 12, y + 20, {
-                    width: pageWidth - 24,
-                    link: data.onboardingUrl,
-                    underline: true,
-                    ellipsis: true,
-                });
-            y += 46;
+        // ==================== PAGE 2 ====================
+        doc.addPage({ size: "A4", margins: { top: 0, left: 0, right: 0, bottom: 0 } });
+        drawWaveLetterhead(doc, data);
+        drawWaveFooter(doc);
+
+        let y2 = 166;
+        doc.font("Times-Roman").fontSize(11).fillColor("#0f172a")
+            .text("You will be placed at ", margin, y2, { width: pageWidth, lineGap: 3, continued: true })
+            .font("Times-Bold").text(placementLocation, { continued: true })
+            .font("Times-Roman").text(" and your remuneration will be as discussed and agreed upon during the selection process.");
+        y2 = doc.y + 16;
+
+        doc.font("Times-Roman").fontSize(11).fillColor("#0f172a")
+            .text("You will be on a probation period of ", margin, y2, { width: pageWidth, lineGap: 3, continued: true })
+            .font("Times-Bold").text("6 months", { continued: true })
+            .font("Times-Roman").text(", subject to review and based on your performance we can offer CTC.");
+        y2 = doc.y + 16;
+
+        doc.font("Times-Roman").fontSize(11).fillColor("#0f172a")
+            .text("You are expected to adhere to the company\u2019s policies, maintain confidentiality, and perform your duties with diligence and integrity.", margin, y2, { width: pageWidth, lineGap: 3 });
+        y2 = doc.y + 16;
+
+        doc.font("Times-Roman").fontSize(11).fillColor("#0f172a")
+            .text("Your employment may be terminated by either party by providing ", margin, y2, { width: pageWidth, lineGap: 3, continued: true })
+            .font("Times-Bold").text("15 days", { continued: true })
+            .font("Times-Roman").text(" notice, as per company policy.");
+        y2 = doc.y + 16;
+
+        doc.font("Times-Roman").fontSize(11).fillColor("#0f172a")
+            .text("Kindly sign and return a copy of this letter as a token of your acceptance.", margin, y2, { width: pageWidth, lineGap: 3 });
+        y2 = doc.y + 16;
+
+        doc.font("Times-Roman").fontSize(11).fillColor("#0f172a")
+            .text("We look forward to your association with us and wish you a successful career ahead.", margin, y2, { width: pageWidth, lineGap: 3 });
+        y2 = doc.y + 28;
+
+        doc.font("Times-Roman").fontSize(11).fillColor("#0f172a").text("Yours sincerely,", margin, y2);
+        y2 = doc.y + 2;
+        doc.font("Times-Bold").fontSize(11).fillColor("#0f172a").text(`For ${companyName}`, margin, y2);
+        y2 = doc.y + 44;
+
+        doc.font("Times-Roman").fontSize(11).fillColor("#0f172a").text("Authorized Signatory", margin, y2);
+        y2 = doc.y + 2;
+        doc.font("Times-Roman").fontSize(11).fillColor("#0f172a").text("HR Department", margin, y2);
+
+        if (data.onboardingUrl) {
+            y2 = doc.y + 34;
+            doc.font("Times-Bold").fontSize(9.5).fillColor("#334155")
+                .text("Digital Onboarding Portal: ", margin, y2, { continued: true })
+                .font("Times-Roman").fillColor("#0284c7")
+                .text(data.onboardingUrl, { link: data.onboardingUrl, underline: true, width: pageWidth - 130 });
         }
 
-        // Dual Signature Block anchored neatly above footer
-        const sigY = Math.max(y + 14, 678);
-        if (sigY < 750) {
-            doc
-                .font("Helvetica-Bold")
-                .fontSize(8.8)
-                .fillColor("#0f172a")
-                .text("Yours sincerely,", margin, sigY);
-            doc
-                .font("Helvetica-Bold")
-                .fontSize(8.8)
-                .fillColor("#0f172a")
-                .text(`For ${companyName}`, margin, sigY + 13);
-            doc
-                .moveTo(margin, sigY + 50)
-                .lineTo(margin + 190, sigY + 50)
-                .strokeColor("#94a3b8")
-                .lineWidth(0.75)
-                .stroke();
-            doc
-                .font("Helvetica-Bold")
-                .fontSize(8)
-                .fillColor("#334155")
-                .text("Authorized Signatory", margin, sigY + 55);
-            doc
-                .font("Helvetica")
-                .fontSize(7.5)
-                .fillColor("#64748b")
-                .text("Human Resources Department", margin, sigY + 66);
-
-            const rightSigX = margin + pageWidth - 190;
-            doc
-                .font("Helvetica-Bold")
-                .fontSize(8.8)
-                .fillColor("#0f172a")
-                .text("Candidate Acceptance", rightSigX, sigY + 13);
-            doc
-                .moveTo(rightSigX, sigY + 50)
-                .lineTo(rightSigX + 190, sigY + 50)
-                .strokeColor("#94a3b8")
-                .lineWidth(0.75)
-                .stroke();
-            doc
-                .font("Helvetica-Bold")
-                .fontSize(8)
-                .fillColor("#334155")
-                .text(candidateName, rightSigX, sigY + 55, { width: 190, ellipsis: true });
-            doc
-                .font("Helvetica")
-                .fontSize(7.5)
-                .fillColor("#64748b")
-                .text("Signature & Date", rightSigX, sigY + 66);
-        }
-
-        drawFooter(doc, margin, pageWidth, addrText, DEFAULT_CONTACT_LINE);
         doc.end();
     });
 }
 
 /**
- * Generates a branded Offer Letter PDF with candidate name, role, joining date, and onboarding link.
+ * Generates a branded 2-page CorporateMart Offer Letter PDF with optional HR-provided salary breakup.
  */
 async function generateOfferLetterPdf(data) {
-    return generateLetterPdf(data, { title: "Offer Letter", fallbackTemplate: DEFAULT_OFFER_TEMPLATE, isJoining: false });
+    return generateLetterPdf(data, { title: "Offer Letter", isJoining: false });
 }
 
 /**
- * Generates a branded Joining / Appointment Letter PDF with HR-provided salary breakup and onboarding link.
+ * Generates a branded 2-page CorporateMart Appointment / Joining Letter PDF with HR-provided salary breakup.
  */
 async function generateJoiningLetterPdf(data) {
-    return generateLetterPdf(data, { title: "Appointment / Joining Letter", fallbackTemplate: DEFAULT_JOINING_TEMPLATE, isJoining: true });
+    return generateLetterPdf(data, { title: "Appointment Letter", isJoining: true });
 }

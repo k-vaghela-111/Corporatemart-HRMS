@@ -2,12 +2,13 @@ import React, { useEffect, useRef, useState } from "react";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertCircle, CalendarClock, Check, Download, FileSpreadsheet, FileText, Mail, PhoneCall, Plus, RotateCcw, Search, Send, Trash2, Upload, UserCheck, Video } from "lucide-react";
 import { BrandedLoader, Button, Card, ConfirmModal, Input, Label, Modal, Select, StatusBadge, Textarea } from "../components/ui/primitives";
+import { DocumentPreviewSendModal } from "../components/document-preview-send-modal";
 import { Pagination } from "../components/ui/pagination";
 import { useBranch, useToast } from "../components/providers";
 import { apiJson, parseJsonSafe } from "../lib/api";
 import { useDebounce } from "../lib/use-debounce";
 import { exportToExcel } from "../lib/export-excel";
-import { EMPTY_ARRAY, getTodayDate, JOB_ROLES } from "../lib/utils";
+import { EMPTY_ARRAY, formatDateOnly, getTodayDate, JOB_ROLES } from "../lib/utils";
 import { AUTH_ME_QUERY_OPTIONS } from "../lib/auth-query";
 
 function useMediaQuery(query) {
@@ -217,6 +218,13 @@ export default function LeadsPage() {
         dateOfJoining: "",
         interestedRole: "",
         remarks: "",
+        joiningSalary: {
+            basicMonthly: 0,
+            hraMonthly: 0,
+            variableMonthly: 0,
+            otherAllowanceMonthly: 0,
+            ptMonthly: 200,
+        },
     });
     const [savingEdit, setSavingEdit] = useState(false);
     const [confirmSendOffer, setConfirmSendOffer] = useState(null);
@@ -631,6 +639,7 @@ export default function LeadsPage() {
     }
 
     function openScheduleModal(lead) {
+        const sal = lead.joiningSalary || {};
         setEditLead(lead);
         setEditForm({
             interviewDate: lead.interviewDate || "",
@@ -639,6 +648,13 @@ export default function LeadsPage() {
             dateOfJoining: lead.dateOfJoining || "",
             interestedRole: lead.interestedRole || "",
             remarks: lead.remarks || "",
+            joiningSalary: {
+                basicMonthly: Number(sal.basicMonthly) || 0,
+                hraMonthly: Number(sal.hraMonthly) || 0,
+                variableMonthly: Number(sal.variableMonthly) || 0,
+                otherAllowanceMonthly: Number(sal.otherAllowanceMonthly) || 0,
+                ptMonthly: sal.ptMonthly !== undefined && sal.ptMonthly !== null ? Number(sal.ptMonthly) : 200,
+            },
         });
     }
 
@@ -647,7 +663,20 @@ export default function LeadsPage() {
         if (!editLead || savingEditRef.current || savingEdit)
             return;
         const dojEntered = Boolean(editForm.dateOfJoining && editForm.dateOfJoining !== editLead.dateOfJoining);
-        const payload = { ...editForm, finalStatus: editForm.finalStatus || "PENDING" };
+        const sal = editForm.joiningSalary || {};
+        const cleanSalary = {
+            basicMonthly: Math.max(0, Number(sal.basicMonthly) || 0),
+            hraMonthly: Math.max(0, Number(sal.hraMonthly) || 0),
+            variableMonthly: Math.max(0, Number(sal.variableMonthly) || 0),
+            otherAllowanceMonthly: Math.max(0, Number(sal.otherAllowanceMonthly) || 0),
+            ptMonthly: Math.max(0, Number(sal.ptMonthly) || 0),
+        };
+        const payload = {
+            ...editForm,
+            joiningSalary: cleanSalary,
+            isJoiningLetter: false,
+            finalStatus: editForm.finalStatus || "PENDING",
+        };
         if (dojEntered && editLead.email) {
             setConfirmSendOffer({ lead: editLead, payload: { ...payload, sendOffer: true } });
             return;
@@ -1414,14 +1443,52 @@ export default function LeadsPage() {
                 </div>
               </div>
 
-              <div className="p-3.5 rounded-xl border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/50 dark:bg-emerald-950/20 space-y-2">
-                <Label className="text-emerald-800 dark:text-emerald-300 flex items-center gap-1.5">
+              <div className="p-3.5 rounded-xl border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/50 dark:bg-emerald-950/20 space-y-3">
+                <Label className="text-emerald-800 dark:text-emerald-300 flex items-center gap-1.5 mb-0">
                   <UserCheck className="w-4 h-4"/> Date of Joining (Triggers Offer Letter + Onboarding Link)
                 </Label>
                 <Input type="date" value={editForm.dateOfJoining} onChange={(e) => setEditForm((p) => ({ ...p, dateOfJoining: e.target.value }))}/>
                 {!editLead.email && (
                   <p className="text-[11px] text-amber-600">Note: Candidate email is missing — add email before sending offer letter.</p>
                 )}
+                <div className="pt-2 border-t border-emerald-200/70 dark:border-emerald-800/50 space-y-2">
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-emerald-800 dark:text-emerald-300">
+                    Salary Structure (Monthly ₹ — included in Offer Letter PDF)
+                  </p>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                    <div>
+                      <Label className="text-[10px]">Basic Salary</Label>
+                      <Input type="number" min={0} value={editForm.joiningSalary?.basicMonthly ?? 0} onChange={(e) => setEditForm((p) => ({ ...p, joiningSalary: { ...p.joiningSalary, basicMonthly: e.target.value } }))}/>
+                    </div>
+                    <div>
+                      <Label className="text-[10px]">HRA</Label>
+                      <Input type="number" min={0} value={editForm.joiningSalary?.hraMonthly ?? 0} onChange={(e) => setEditForm((p) => ({ ...p, joiningSalary: { ...p.joiningSalary, hraMonthly: e.target.value } }))}/>
+                    </div>
+                    <div>
+                      <Label className="text-[10px]">Bonus / Variable</Label>
+                      <Input type="number" min={0} value={editForm.joiningSalary?.variableMonthly ?? 0} onChange={(e) => setEditForm((p) => ({ ...p, joiningSalary: { ...p.joiningSalary, variableMonthly: e.target.value } }))}/>
+                    </div>
+                    <div>
+                      <Label className="text-[10px]">Other Allowance</Label>
+                      <Input type="number" min={0} value={editForm.joiningSalary?.otherAllowanceMonthly ?? 0} onChange={(e) => setEditForm((p) => ({ ...p, joiningSalary: { ...p.joiningSalary, otherAllowanceMonthly: e.target.value } }))}/>
+                    </div>
+                    <div>
+                      <Label className="text-[10px]">PT Deduction</Label>
+                      <Input type="number" min={0} value={editForm.joiningSalary?.ptMonthly ?? 200} onChange={(e) => setEditForm((p) => ({ ...p, joiningSalary: { ...p.joiningSalary, ptMonthly: e.target.value } }))}/>
+                    </div>
+                  </div>
+                  {(() => {
+                      const s = editForm.joiningSalary || {};
+                      const grossM = (Number(s.basicMonthly) || 0) + (Number(s.hraMonthly) || 0) + (Number(s.variableMonthly) || 0) + (Number(s.otherAllowanceMonthly) || 0);
+                      const netM = Math.max(0, grossM - (Number(s.ptMonthly) || 0));
+                      return grossM > 0 ? (
+                        <div className="flex flex-wrap justify-between gap-2 text-xs font-semibold pt-1 text-slate-700 dark:text-slate-200 tabular-nums">
+                          <span>Gross: ₹{grossM.toLocaleString("en-IN")}/mo (CTC: ₹{(grossM * 12).toLocaleString("en-IN")}/yr)</span>
+                          <span className="text-emerald-700 dark:text-emerald-400">Net: ₹{netM.toLocaleString("en-IN")}/mo</span>
+                        </div>
+                      ) : null;
+                  })()}
+                </div>
               </div>
 
               <div>
@@ -1459,15 +1526,26 @@ export default function LeadsPage() {
           }}
         />
 
-        {/* Confirm Send Offer Modal */}
-        <ConfirmModal
+        {/* Preview & Confirm Send Offer Letter Modal */}
+        <DocumentPreviewSendModal
           open={Boolean(confirmSendOffer)}
           onClose={() => setConfirmSendOffer(null)}
-          title="Send Offer Letter & Onboarding Link?"
-          message={`Send personalized Offer Letter PDF (with CorporateMart logo & ${confirmSendOffer?.lead?.name} swapped in) and the Digital Onboarding Form link to ${confirmSendOffer?.lead?.email}?`}
-          confirmLabel="Save & Send Offer Mail"
-          loading={savingEdit}
-          onConfirm={async () => {
+          title={`Preview Offer Letter · ${confirmSendOffer?.lead?.name || ""}`}
+          recipientEmail={confirmSendOffer?.lead?.email || ""}
+          filename={`Offer-Letter-${String(confirmSendOffer?.lead?.name || "Candidate").replace(/[^a-zA-Z0-9_-]/g, "_")}.pdf`}
+          pdfRequest={confirmSendOffer ? {
+              url: `/api/leads/${confirmSendOffer.lead._id}/letter-preview`,
+              method: "POST",
+              body: {
+                  role: confirmSendOffer.payload?.interestedRole || confirmSendOffer.lead.interestedRole || "",
+                  dateOfJoining: confirmSendOffer.payload?.dateOfJoining || confirmSendOffer.lead.dateOfJoining || "",
+                  joiningSalary: confirmSendOffer.payload?.joiningSalary || confirmSendOffer.lead.joiningSalary || undefined,
+                  isJoiningLetter: false,
+              },
+          } : null}
+          confirmLabel="Confirm & Send Offer Letter"
+          sending={savingEdit}
+          onConfirmSend={async () => {
               if (!confirmSendOffer || savingEditRef.current || savingEdit)
                   return;
               savingEditRef.current = true;
@@ -1575,7 +1653,7 @@ export default function LeadsPage() {
               <table className="w-full text-xs text-left">
                 <thead className="bg-slate-50 dark:bg-slate-800/80 uppercase text-slate-500 border-b border-slate-200 dark:border-slate-800 sticky top-0">
                   <tr>
-                    <th className="px-3 py-2.5">Time</th>
+                    <th className="px-3 py-2.5">Date</th>
                     <th className="px-3 py-2.5">Candidate</th>
                     <th className="px-3 py-2.5">Role</th>
                     <th className="px-3 py-2.5">Outcome</th>
@@ -1598,14 +1676,11 @@ export default function LeadsPage() {
                   ) : !(dailyCallsData?.calls?.length) ? (
                     <tr><td colSpan={6} className="px-3 py-8 text-center text-slate-500">No calls logged on {dailyCallsDate} yet.</td></tr>
                   ) : dailyCallsData.calls.map((c) => {
-                    const calledDt = c.calledAt ? new Date(c.calledAt) : null;
-                    const calledTime = calledDt && !Number.isNaN(calledDt.getTime())
-                        ? calledDt.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
-                        : "-";
+                    const calledDate = formatDateOnly(c.calledAt);
                     return (
                     <tr key={c._id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/35">
                       <td className="px-3 py-2.5 font-mono text-slate-500 whitespace-nowrap">
-                        {calledTime}
+                        {calledDate}
                       </td>
                       <td className="px-3 py-2.5">
                         <div className="font-semibold text-slate-900 dark:text-slate-100">{c.name}</div>

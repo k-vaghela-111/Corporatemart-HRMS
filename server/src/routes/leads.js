@@ -196,34 +196,25 @@ async function generateAndSendOfferForLead(lead, settings, req) {
     const roleLabel = lead.interestedRole || "Team Member";
 
     const sal = lead.joiningSalary || {};
-    const hasSalary = (Number(sal.basicMonthly) || 0) + (Number(sal.hraMonthly) || 0) + (Number(sal.variableMonthly) || 0) + (Number(sal.otherAllowanceMonthly) || 0) > 0;
-    const isJoining = Boolean(req?.body?.isJoiningLetter) || hasSalary;
+    const isJoining = req?.body?.isJoiningLetter === true;
+    const location = lead.branch === "CHENNAI" ? "Chennai" : "Prahlad Nagar, Ahmedabad";
+    const pdfPayload = {
+        companyName,
+        companyAddress: settings?.companyAddress || "",
+        companyLogoBuffer,
+        candidateName: lead.name,
+        candidateEmail: lead.email,
+        candidatePhone: lead.phone,
+        role: roleLabel,
+        location,
+        dateOfJoining: lead.dateOfJoining,
+        onboardingUrl,
+        salary: sal,
+        templateText: settings?.offerLetterTemplateText || "",
+    };
     const pdfBuffer = isJoining
-        ? await (0, pdf_1.generateJoiningLetterPdf)({
-            companyName,
-            companyAddress: settings?.companyAddress || "",
-            companyLogoBuffer,
-            candidateName: lead.name,
-            candidateEmail: lead.email,
-            candidatePhone: lead.phone,
-            role: roleLabel,
-            dateOfJoining: lead.dateOfJoining,
-            onboardingUrl,
-            salary: sal,
-            templateText: settings?.offerLetterTemplateText || "",
-        })
-        : await (0, pdf_1.generateOfferLetterPdf)({
-            companyName,
-            companyAddress: settings?.companyAddress || "",
-            companyLogoBuffer,
-            candidateName: lead.name,
-            candidateEmail: lead.email,
-            candidatePhone: lead.phone,
-            role: roleLabel,
-            dateOfJoining: lead.dateOfJoining,
-            onboardingUrl,
-            templateText: settings?.offerLetterTemplateText || "",
-        });
+        ? await (0, pdf_1.generateJoiningLetterPdf)(pdfPayload)
+        : await (0, pdf_1.generateOfferLetterPdf)(pdfPayload);
 
     const safeName = lead.name.replace(/[^a-zA-Z0-9_-]/g, "_") || "Candidate";
     const attachments = [
@@ -382,7 +373,7 @@ router.get("/", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req, res) => {
 
     const [leads, tabCounts, facetResult] = await Promise.all([
         HiringLead_1.HiringLead.find(scopedFilter)
-            .select("name branch phone email city experience source leadType department selectionDate offerSalaryFix offerVariable candidateOutcome callStatus callCount lastCalledAt screeningStatus pipelineStage interestedRole interviewDate interviewTime finalStatus dateOfJoining offerStatus offerSentAt offerError remarks createdAt updatedAt")
+            .select("name branch phone email city experience source leadType department selectionDate offerSalaryFix offerVariable candidateOutcome callStatus callCount lastCalledAt screeningStatus pipelineStage interestedRole interviewDate interviewTime finalStatus dateOfJoining joiningSalary offerStatus offerSentAt offerError remarks createdAt updatedAt")
             .sort({ createdAt: -1, _id: -1 })
             .skip(skip)
             .limit(limit)
@@ -1455,6 +1446,66 @@ router.patch("/:id", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route_utils_1
     res.json({ lead, offerEmailSent, offerEmailError });
 }));
 
+router.post("/:id/letter-preview", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route_utils_1.validateObjectIdParam)("id"), (0, route_utils_1.asyncHandler)(async (req, res) => {
+    const parsed = zod_1.z.object({
+        role: zod_1.z.string().trim().max(80).optional(),
+        dateOfJoining: zod_1.z.string().trim().optional(),
+        isJoiningLetter: zod_1.z.boolean().optional(),
+        joiningSalary: zod_1.z.object({
+            basicMonthly: zod_1.z.coerce.number().min(0).max(10000000).default(0),
+            hraMonthly: zod_1.z.coerce.number().min(0).max(10000000).default(0),
+            variableMonthly: zod_1.z.coerce.number().min(0).max(10000000).default(0),
+            otherAllowanceMonthly: zod_1.z.coerce.number().min(0).max(10000000).default(0),
+            ptMonthly: zod_1.z.coerce.number().min(0).max(100000).default(0),
+        }).optional(),
+    }).safeParse(req.body || {});
+    if (!parsed.success) {
+        res.status(400).json({ error: parsed.error.issues[0]?.message || "Invalid preview payload" });
+        return;
+    }
+    await (0, db_1.connectDB)();
+    const lead = await HiringLead_1.HiringLead.findOne({ _id: req.params.id, deletedAt: null }).lean();
+    if (!lead) {
+        res.status(404).json({ error: "Lead not found" });
+        return;
+    }
+    const settings = await (0, cache_1.getCachedSettings)();
+    let companyLogoBuffer = null;
+    if (settings?.companyLogoKey) {
+        try {
+            companyLogoBuffer = await storage_1.storageService.readBuffer(settings.companyLogoKey);
+        }
+        catch {
+            companyLogoBuffer = null;
+        }
+    }
+    const onboardingToken = lead.onboardingToken || "preview-token";
+    const clientUrl = getClientBaseUrl(req);
+    const isJoining = parsed.data.isJoiningLetter === true;
+    const pdfPayload = {
+        companyName: settings?.companyName || "corporate-mart",
+        companyAddress: settings?.companyAddress || "",
+        companyLogoBuffer,
+        candidateName: lead.name,
+        candidateEmail: lead.email,
+        candidatePhone: lead.phone,
+        role: parsed.data.role || lead.interestedRole || "Team Member",
+        location: lead.branch === "CHENNAI" ? "Chennai" : "Prahlad Nagar, Ahmedabad",
+        dateOfJoining: parsed.data.dateOfJoining || lead.dateOfJoining || "TBD",
+        onboardingUrl: `${clientUrl}/join?token=${onboardingToken}`,
+        salary: parsed.data.joiningSalary || lead.joiningSalary || {},
+        templateText: settings?.offerLetterTemplateText || "",
+    };
+    const buf = isJoining
+        ? await (0, pdf_1.generateJoiningLetterPdf)(pdfPayload)
+        : await (0, pdf_1.generateOfferLetterPdf)(pdfPayload);
+    const safeName = lead.name.replace(/[^a-zA-Z0-9_-]/g, "_") || "Candidate";
+    res.setHeader("Content-Type", "application/pdf");
+    res.setHeader("Cache-Control", "no-store");
+    res.setHeader("Content-Disposition", `inline; filename="${isJoining ? "Appointment-Letter" : "Offer-Letter"}-${safeName}.pdf"`);
+    res.send(buf);
+}));
+
 router.get("/:id/offer-pdf", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route_utils_1.validateObjectIdParam)("id"), (0, route_utils_1.asyncHandler)(async (req, res) => {
     await (0, db_1.connectDB)();
     const lead = await HiringLead_1.HiringLead.findOne({ _id: req.params.id, deletedAt: null }).lean();
@@ -1487,6 +1538,7 @@ router.get("/:id/offer-pdf", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route
         candidateEmail: lead.email,
         candidatePhone: lead.phone,
         role: lead.interestedRole || "Team Member",
+        location: lead.branch === "CHENNAI" ? "Chennai" : "Prahlad Nagar, Ahmedabad",
         dateOfJoining: lead.dateOfJoining || "TBD",
         onboardingUrl: `${clientUrl}/join?token=${onboardingToken}`,
         salary: lead.joiningSalary || {},

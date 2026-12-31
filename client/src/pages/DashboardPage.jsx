@@ -42,7 +42,7 @@ import {
 import { BrandedLoader, Button, Card, Input, Modal, StatusBadge } from "../components/ui/primitives";
 import { useBranch, useToast } from "../components/providers";
 import { apiJson } from "../lib/api";
-import { EMPTY_ARRAY, formatINR, getCurrentMonth } from "../lib/utils";
+import { EMPTY_ARRAY, formatDateOnly, formatINR, getCurrentMonth } from "../lib/utils";
 import { exportToExcel } from "../lib/export-excel";
 
 const MONTHS_SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -923,7 +923,7 @@ export default function DashboardPage() {
                             {String(c.status || "PENDING").replace(/_/g, " ")}
                           </span>
                           {c.calledAt && (
-                            <span className="text-[11px] text-slate-400">{new Date(c.calledAt).toLocaleString()}</span>
+                            <span className="text-[11px] text-slate-400">{formatDateOnly(c.calledAt)}</span>
                           )}
                         </div>
                       </div>

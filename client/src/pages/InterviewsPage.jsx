@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertCircle, CheckCircle2, ClipboardCheck, FileSpreadsheet, Mail, Play, RotateCcw, Search, Send, XCircle } from "lucide-react";
 import { BrandedLoader, Button, Card, Input, Label, Modal, Select, StatusBadge, Textarea } from "../components/ui/primitives";
+import { DocumentPreviewSendModal } from "../components/document-preview-send-modal";
 import { Pagination } from "../components/ui/pagination";
 import { useToast } from "../components/providers";
 import { apiJson, parseJsonSafe } from "../lib/api";
@@ -663,8 +664,8 @@ export default function InterviewsPage() {
           )}
         </Modal>
 
-        {/* Send Joining Letter Modal */}
-        <Modal open={Boolean(joiningLead)} onClose={closeJoiningModal} disableClose={sendingOffer} title={joiningLead ? `${confirmJoiningStep ? "Confirm" : "Send"} Joining Letter · ${joiningLead.name}` : ""} maxWidth="max-w-lg">
+        {/* Send Joining Letter Modal (Step 1: Enter Salary & DOJ) */}
+        <Modal open={Boolean(joiningLead) && !confirmJoiningStep} onClose={closeJoiningModal} disableClose={sendingOffer} title={joiningLead ? `Send Appointment Letter · ${joiningLead.name}` : ""} maxWidth="max-w-lg">
           {joiningLead && (() => {
             const b = Number(joiningSalary.basicMonthly) || 0;
             const h = Number(joiningSalary.hraMonthly) || 0;
@@ -673,36 +674,6 @@ export default function InterviewsPage() {
             const pt = Number(joiningSalary.ptMonthly) || 0;
             const grossM = b + h + v + o;
             const netM = Math.max(0, grossM - pt);
-            if (confirmJoiningStep) {
-                return (
-                  <div className="space-y-4">
-                    <div className="rounded-xl border border-sky-200 dark:border-sky-800 bg-sky-50/70 dark:bg-sky-950/30 p-4 space-y-2 text-sm">
-                      <p className="text-xs font-bold uppercase tracking-wider text-sky-800 dark:text-sky-300">Confirm Email Summary</p>
-                      <div className="grid grid-cols-2 gap-y-1.5 text-xs">
-                        <span className="text-slate-500">Candidate:</span>
-                        <span className="font-semibold text-right">{joiningLead.name}</span>
-                        <span className="text-slate-500">Recipient Email:</span>
-                        <span className="font-semibold text-right break-all">{joiningLead.email}</span>
-                        <span className="text-slate-500">Date of Joining:</span>
-                        <span className="font-mono font-semibold text-right">{joiningDate}</span>
-                        <span className="text-slate-500">Monthly Gross:</span>
-                        <span className="font-semibold text-right tabular-nums">₹{grossM.toLocaleString("en-IN")}/mo (₹{(grossM * 12).toLocaleString("en-IN")}/yr)</span>
-                        <span className="text-slate-500">Monthly Net Payable:</span>
-                        <span className="font-semibold text-emerald-700 dark:text-emerald-400 text-right tabular-nums">₹{netM.toLocaleString("en-IN")}/mo</span>
-                      </div>
-                    </div>
-                    <p className="text-xs text-slate-500">
-                      Sending will immediately generate the Joining Letter PDF and email it along with the digital onboarding form link.
-                    </p>
-                    <div className="flex justify-end gap-2">
-                      <Button type="button" variant="outline" disabled={sendingOffer} onClick={() => setConfirmJoiningStep(false)}>Back to Edit</Button>
-                      <Button type="button" loading={sendingOffer} onClick={sendJoiningLetter}>
-                        <Send className="w-3.5 h-3.5"/> {sendingOffer ? "Sending..." : "Confirm & Email PDF"}
-                      </Button>
-                    </div>
-                  </div>
-                );
-            }
             return (
               <form onSubmit={handleRequestJoiningLetter} className="space-y-4">
                 <div>
@@ -759,13 +730,41 @@ export default function InterviewsPage() {
                 <div className="flex justify-end gap-2">
                   <Button type="button" variant="outline" onClick={closeJoiningModal}>Cancel</Button>
                   <Button type="submit" disabled={!joiningLead.email || grossM <= 0}>
-                    Review &amp; Continue
+                    Preview Letter &amp; Send
                   </Button>
                 </div>
               </form>
             );
           })()}
         </Modal>
+
+        {/* Step 2: Mandatory Live PDF Preview Before Sending Appointment Letter */}
+        <DocumentPreviewSendModal
+          open={Boolean(joiningLead && confirmJoiningStep)}
+          onClose={() => !sendingOffer && setConfirmJoiningStep(false)}
+          title={`Preview Appointment Letter · ${joiningLead?.name || ""}`}
+          recipientEmail={joiningLead?.email || ""}
+          filename={`Appointment-Letter-${String(joiningLead?.name || "Candidate").replace(/[^a-zA-Z0-9_-]/g, "_")}.pdf`}
+          pdfRequest={joiningLead && confirmJoiningStep ? {
+              url: `/api/leads/${joiningLead._id}/letter-preview`,
+              method: "POST",
+              body: {
+                  role: joiningLead.interestedRole || "Team Member",
+                  dateOfJoining: joiningDate,
+                  isJoiningLetter: true,
+                  joiningSalary: {
+                      basicMonthly: Math.max(0, Number(joiningSalary.basicMonthly) || 0),
+                      hraMonthly: Math.max(0, Number(joiningSalary.hraMonthly) || 0),
+                      variableMonthly: Math.max(0, Number(joiningSalary.variableMonthly) || 0),
+                      otherAllowanceMonthly: Math.max(0, Number(joiningSalary.otherAllowanceMonthly) || 0),
+                      ptMonthly: Math.max(0, Number(joiningSalary.ptMonthly) || 0),
+                  },
+              },
+          } : null}
+          confirmLabel="Confirm & Send Appointment Letter"
+          sending={sendingOffer}
+          onConfirmSend={sendJoiningLetter}
+        />
       </div>
     );
 }

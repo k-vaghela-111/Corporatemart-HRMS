@@ -5,15 +5,8 @@ import { BrandedLoader, Button, Card, Input } from "../components/ui/primitives"
 import { Pagination } from "../components/ui/pagination";
 import { apiJson } from "../lib/api";
 import { useDebounce } from "../lib/use-debounce";
-import { EMPTY_ARRAY, getTodayDate } from "../lib/utils";
+import { EMPTY_ARRAY, formatDateOnly, getTodayDate } from "../lib/utils";
 import { exportToExcel } from "../lib/export-excel";
-
-function formatDateTimeSafe(iso) {
-    if (!iso)
-        return "-";
-    const d = new Date(iso);
-    return Number.isNaN(d.getTime()) ? "-" : d.toLocaleString();
-}
 
 const CALL_BADGE = {
     INTERESTED: "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300",
@@ -69,7 +62,7 @@ export default function AdminCallsPage() {
 
     function handleExportExcel() {
         exportToExcel(`hr-calls-${date}.xlsx`, "HR Calls", [
-            { header: "Date & Time", value: (c) => formatDateTimeSafe(c.calledAt) },
+            { header: "Date", value: (c) => formatDateOnly(c.calledAt) },
             { header: "Candidate Name", key: "name" },
             { header: "Phone", value: (c) => c.phone || "" },
             { header: "Email", value: (c) => c.email || "" },
@@ -180,7 +173,7 @@ export default function AdminCallsPage() {
             <table className="w-full text-sm text-left">
               <thead className="bg-slate-50 dark:bg-slate-800/60 text-xs uppercase text-slate-500 border-b border-slate-200 dark:border-slate-800">
                 <tr>
-                  <th className="px-4 py-3">Date &amp; Time</th>
+                  <th className="px-4 py-3">Date</th>
                   <th className="px-4 py-3">Candidate</th>
                   <th className="px-4 py-3">Role</th>
                   <th className="px-4 py-3">Call Status</th>
@@ -215,7 +208,7 @@ export default function AdminCallsPage() {
                       return (
                         <tr key={c._id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
                           <td className="px-4 py-3 text-xs font-mono whitespace-nowrap">
-                            {formatDateTimeSafe(c.calledAt)}
+                            {formatDateOnly(c.calledAt)}
                           </td>
                           <td className="px-4 py-3">
                             <div className="font-semibold">{c.name || "—"}</div>

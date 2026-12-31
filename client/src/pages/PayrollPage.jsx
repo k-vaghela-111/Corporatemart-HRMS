@@ -2,6 +2,7 @@ import React, { useDeferredValue, useEffect, useMemo, useRef, useState } from "r
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Calculator, Send, Edit, AlertTriangle, CheckCircle2, Mail, Download, ExternalLink, FileSpreadsheet, Search, RotateCcw, Eye } from "lucide-react";
 import { BrandedLoader, Button, Card, ConfirmModal, Input, Label, Modal, Select, StatusBadge, } from "../components/ui/primitives";
+import { DocumentPreviewSendModal } from "../components/document-preview-send-modal";
 import { Pagination } from "../components/ui/pagination";
 import { useToast } from "../components/providers";
 import { apiJson, parseJsonSafe } from "../lib/api";
@@ -685,8 +686,29 @@ export default function PayrollPage() {
         </div>
       </Modal>
 
+      {/* Mandatory PDF Preview Before Sending Single Salary Slip */}
+      <DocumentPreviewSendModal
+        open={confirmAction?.type === "SEND_SINGLE_SLIP" && Boolean(confirmAction?.item)}
+        onClose={() => !sendingItemId && setConfirmAction(null)}
+        title={`Preview Salary Slip · ${confirmAction?.item?.employeeName || ""}`}
+        recipientEmail={confirmAction?.item?.employeeEmail || ""}
+        filename={`Payslip-${confirmAction?.item?.employeeCode || "EMP"}-${confirmAction?.item?.month || month}.pdf`}
+        pdfUrl={confirmAction?.type === "SEND_SINGLE_SLIP" && confirmAction?.item
+            ? `/api/slips/${confirmAction.item._id}/download?view=1`
+            : ""}
+        confirmLabel="Confirm & Send Salary Slip"
+        sending={Boolean(sendingItemId)}
+        onConfirmSend={async () => {
+            if (!confirmAction?.item)
+                return;
+            const ok = await sendSingleSlip(confirmAction.item._id);
+            if (ok)
+                setConfirmAction(null);
+        }}
+      />
+
       <ConfirmModal
-        open={Boolean(confirmAction)}
+        open={Boolean(confirmAction && confirmAction.type !== "SEND_SINGLE_SLIP")}
         onClose={() => {
             if (calculating || batchSending || Boolean(sendingItemId))
                 return;
@@ -694,14 +716,10 @@ export default function PayrollPage() {
         }}
         title={confirmAction?.type === "RECALCULATE"
             ? "Recalculate Payroll Draft"
-            : confirmAction?.type === "SEND_ALL_SLIPS"
-                ? "Generate & Email All Salary Slips"
-                : "Generate & Email Salary Slip"}
+            : "Generate & Email All Salary Slips"}
         message={confirmAction?.type === "RECALCULATE"
             ? `Recalculate ${month} payroll from current attendance? Existing bonus and deduction adjustments will be preserved.`
-            : confirmAction?.type === "SEND_ALL_SLIPS"
-                ? `Generate official PDF salary slips and email them to all ${pendingSlipItems.length} paid employee(s)?`
-                : `Generate official PDF salary slip for ${confirmAction?.item?.employeeName} and email it to ${confirmAction?.item?.employeeEmail || "employee"}?`}
+            : `Generate official PDF salary slips and email them to all ${pendingSlipItems.length} paid employee(s)? (Tip: click Send on an individual row to preview its PDF first.)`}
         confirmLabel={confirmAction?.type === "RECALCULATE" ? "Recalculate" : "Generate & Send"}
         loading={calculating || batchSending || Boolean(sendingItemId)}
         onConfirm={async () => {
@@ -712,9 +730,6 @@ export default function PayrollPage() {
             }
             else if (act?.type === "SEND_ALL_SLIPS") {
                 ok = await sendAllSlips(true);
-            }
-            else if (act?.type === "SEND_SINGLE_SLIP" && act.item) {
-                ok = await sendSingleSlip(act.item._id);
             }
             if (ok)
                 setConfirmAction(null);
