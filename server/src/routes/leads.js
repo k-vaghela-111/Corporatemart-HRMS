@@ -349,11 +349,14 @@ router.get("/", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req, res) => {
         ],
     };
     const statsBaseFilter = baseConditions.length === 1 ? baseConditions[0] : { $and: baseConditions };
+    const finalMatch = finalStatus === "REJECTED"
+        ? { $or: [{ finalStatus: "REJECTED" }, { pipelineStage: "REJECTED" }] }
+        : { finalStatus };
     const filterConditions = [...baseConditions];
     if (callStatus && callStatus !== "ALL")
         filterConditions.push({ callStatus });
     if (finalStatus && finalStatus !== "ALL")
-        filterConditions.push({ finalStatus });
+        filterConditions.push(finalMatch);
     if (scheduledOnly)
         filterConditions.push(scheduledMatch);
     if (interviewDateFilter)
@@ -367,7 +370,7 @@ router.get("/", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req, res) => {
     if (callStatus && callStatus !== "ALL")
         extraFacetConditions.push({ callStatus });
     if (finalStatus && finalStatus !== "ALL")
-        extraFacetConditions.push({ finalStatus });
+        extraFacetConditions.push(finalMatch);
     if (scheduledOnly)
         extraFacetConditions.push(scheduledMatch);
     if (interviewDateFilter)
@@ -409,6 +412,7 @@ router.get("/", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req, res) => {
                     hot: [{ $match: { callStatus: "HOT" } }, { $count: "n" }],
                     scheduled: [{ $match: scheduledMatch }, { $count: "n" }],
                     selected: [{ $match: { $or: [{ finalStatus: "SELECTED" }, { pipelineStage: "SELECTED" }] } }, { $count: "n" }],
+                    rejected: [{ $match: { $or: [{ finalStatus: "REJECTED" }, { pipelineStage: "REJECTED" }] } }, { $count: "n" }],
                 },
             },
         ]),
@@ -419,6 +423,7 @@ router.get("/", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req, res) => {
     const hotCount = facet.hot?.[0]?.n ?? 0;
     const scheduledCount = facet.scheduled?.[0]?.n ?? 0;
     const selectedCount = facet.selected?.[0]?.n ?? 0;
+    const rejectedCount = facet.rejected?.[0]?.n ?? 0;
     const allCount = tabCounts.all;
     const masterDataCount = tabCounts.masterData;
     const selectedCandidateCount = tabCounts.selectedCandidate;
@@ -439,6 +444,7 @@ router.get("/", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req, res) => {
             hot: hotCount,
             scheduled: scheduledCount,
             selected: selectedCount,
+            rejected: rejectedCount,
         },
     });
 });
@@ -648,44 +654,94 @@ router.get("/interviews", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route_ut
     const stage = String(req.query.stage || "ALL");
     const search = String(req.query.search || "").trim();
     await (0, db_1.connectDB)();
-    const filter = {
-        deletedAt: null,
-        $or: [
-            { pipelineStage: { $ne: "NONE" } },
-            { screeningStatus: { $ne: "NOT_SENT" } },
-        ],
-    };
-    if (stage && stage !== "ALL") {
-        filter.pipelineStage = stage;
-    }
-    if (search) {
-        const safe = (0, route_utils_1.escapeRegex)(search);
-        filter.$and = [
-            {
+    const inPipelineOr = [
+        { pipelineStage: { $ne: "NONE" } },
+        { screeningStatus: { $ne: "NOT_SENT" } },
+    ];
+    const rejectedOr = [
+        { pipelineStage: "REJECTED" },
+        { finalStatus: "REJECTED" },
+    ];
+    const searchCond = search
+        ? (() => {
+            const safe = (0, route_utils_1.escapeRegex)(search);
+            return {
                 $or: [
                     { name: { $regex: safe, $options: "i" } },
                     { phone: { $regex: safe, $options: "i" } },
                     { email: { $regex: safe, $options: "i" } },
                     { interestedRole: { $regex: safe, $options: "i" } },
                 ],
-            },
-        ];
-    }
+            };
+        })()
+        : null;
 
     const branch = (0, branch_1.getRequestBranch)(req);
     const funnelBaseFilter = (0, branch_1.mergeBranchFilter)({
         deletedAt: null,
-        $or: [
-            { pipelineStage: { $ne: "NONE" } },
-            { screeningStatus: { $ne: "NOT_SENT" } },
-        ],
+        $or: inPipelineOr,
     }, branch);
-    const [docs, funnelFacet] = await Promise.all([
-        HiringLead_1.HiringLead.find((0, branch_1.mergeBranchFilter)(filter, branch))
+    const rejectedCountFilter = (0, branch_1.mergeBranchFilter)({
+        deletedAt: null,
+        $or: rejectedOr,
+    }, branch);
+
+    let docsPromise;
+    if (stage === "REJECTED") {
+        const conds = [{ deletedAt: null }, { $or: rejectedOr }];
+        if (searchCond)
+            conds.push(searchCond);
+        docsPromise = HiringLead_1.HiringLead.find((0, branch_1.mergeBranchFilter)({ $and: conds }, branch))
+            .select("-callLogs")
+            .sort({ updatedAt: -1 })
+            .limit(500)
+            .lean();
+    }
+    else if (stage === "ALL" || !stage) {
+        const pipelineConds = [{ deletedAt: null }, { $or: inPipelineOr }];
+        const directRejectedConds = [{ deletedAt: null, pipelineStage: "NONE", screeningStatus: "NOT_SENT", finalStatus: "REJECTED" }];
+        if (searchCond) {
+            pipelineConds.push(searchCond);
+            directRejectedConds.push(searchCond);
+        }
+        docsPromise = Promise.all([
+            HiringLead_1.HiringLead.find((0, branch_1.mergeBranchFilter)({ $and: pipelineConds }, branch))
+                .select("-callLogs")
+                .sort({ updatedAt: -1 })
+                .limit(300)
+                .lean(),
+            HiringLead_1.HiringLead.find((0, branch_1.mergeBranchFilter)({ $and: directRejectedConds }, branch))
+                .select("-callLogs")
+                .sort({ updatedAt: -1 })
+                .limit(200)
+                .lean(),
+        ]).then(([pipelineDocs, directRejectedDocs]) => {
+            const seen = new Set();
+            const merged = [];
+            for (const d of [...pipelineDocs, ...directRejectedDocs]) {
+                const id = String(d._id);
+                if (!seen.has(id)) {
+                    seen.add(id);
+                    merged.push(d);
+                }
+            }
+            merged.sort((a, b) => new Date(b.updatedAt || 0).getTime() - new Date(a.updatedAt || 0).getTime());
+            return merged;
+        });
+    }
+    else {
+        const conds = [{ deletedAt: null, pipelineStage: stage }, { $or: inPipelineOr }];
+        if (searchCond)
+            conds.push(searchCond);
+        docsPromise = HiringLead_1.HiringLead.find((0, branch_1.mergeBranchFilter)({ $and: conds }, branch))
             .select("-callLogs")
             .sort({ updatedAt: -1 })
             .limit(300)
-            .lean(),
+            .lean();
+    }
+
+    const [docs, funnelFacet, rejectedTotal] = await Promise.all([
+        docsPromise,
         HiringLead_1.HiringLead.aggregate([
             { $match: funnelBaseFilter },
             {
@@ -697,10 +753,10 @@ router.get("/interviews", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route_ut
                     hrSelected: [{ $match: { "rounds.hrRound.status": "SELECTED" } }, { $count: "n" }],
                     managerSelected: [{ $match: { "rounds.managerRound.status": "SELECTED" } }, { $count: "n" }],
                     finalSelected: [{ $match: { $or: [{ pipelineStage: "SELECTED" }, { "rounds.finalRound.status": "SELECTED" }] } }, { $count: "n" }],
-                    rejected: [{ $match: { pipelineStage: "REJECTED" } }, { $count: "n" }],
                 },
             },
         ]),
+        HiringLead_1.HiringLead.countDocuments(rejectedCountFilter),
     ]);
 
     const leads = await Promise.all(docs.map(async (lead) => {
@@ -725,7 +781,7 @@ router.get("/interviews", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route_ut
         hrSelected: ff.hrSelected?.[0]?.n ?? 0,
         managerSelected: ff.managerSelected?.[0]?.n ?? 0,
         finalSelected: ff.finalSelected?.[0]?.n ?? 0,
-        rejected: ff.rejected?.[0]?.n ?? 0,
+        rejected: rejectedTotal ?? 0,
     };
 
     res.json({ leads, funnel });
@@ -1351,6 +1407,7 @@ router.patch("/:id/interview", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, rou
         lead.save(),
         videoKeyToDelete ? storage_1.storageService.deleteFile(videoKeyToDelete) : Promise.resolve(),
     ]);
+    (0, cache_1.invalidateDashboardCache)();
 
     await (0, audit_1.recordAuditLog)({
         actor: req.user,

@@ -306,6 +306,7 @@ export default function LeadsPage() {
         hot: leads.filter((l) => l.callStatus === "HOT").length,
         scheduled: leads.filter((l) => Boolean(l.interviewDate)).length,
         selected: leads.filter((l) => l.finalStatus === "SELECTED").length,
+        rejected: leads.filter((l) => l.finalStatus === "REJECTED" || l.pipelineStage === "REJECTED").length,
     };
 
     async function patchLead(id, payload, successMsg, fetchExtras = {}) {
@@ -787,7 +788,7 @@ export default function LeadsPage() {
           </div>
         </div>
 
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
           <button
             type="button"
             onClick={() => { setCallFilter("ALL"); setFinalFilter("ALL"); setScheduledOnly(false); setPage(1); }}
@@ -826,6 +827,16 @@ export default function LeadsPage() {
             <Card className={`p-4 cursor-pointer transition-all hover:shadow-md hover:border-emerald-300 dark:hover:border-emerald-700 ${finalFilter === "SELECTED" ? "ring-2 ring-emerald-500/70 bg-emerald-50/40 dark:bg-emerald-950/20" : ""}`}>
               <p className="text-xs font-semibold text-emerald-600">Final Selected</p>
               <p className="text-2xl font-extrabold mt-1">{stats.selected}</p>
+            </Card>
+          </button>
+          <button
+            type="button"
+            onClick={() => { setFinalFilter((v) => v === "REJECTED" ? "ALL" : "REJECTED"); setCallFilter("ALL"); setScheduledOnly(false); setPage(1); }}
+            className="text-left w-full"
+          >
+            <Card className={`p-4 cursor-pointer transition-all hover:shadow-md hover:border-rose-300 dark:hover:border-rose-700 ${finalFilter === "REJECTED" ? "ring-2 ring-rose-500/70 bg-rose-50/40 dark:bg-rose-950/20" : ""}`}>
+              <p className="text-xs font-semibold text-rose-600">Rejected</p>
+              <p className="text-2xl font-extrabold mt-1 text-rose-600">{stats.rejected ?? 0}</p>
             </Card>
           </button>
         </div>
@@ -1031,10 +1042,10 @@ export default function LeadsPage() {
                   <div>
                     <Label className="mb-1 text-[10px]">Final Status</Label>
                     <Select
-                      value={lead.finalStatus && lead.finalStatus !== "PENDING" ? lead.finalStatus : ""}
+                      value={lead.finalStatus && lead.finalStatus !== "PENDING" ? lead.finalStatus : (lead.pipelineStage === "REJECTED" ? "REJECTED" : "")}
                       disabled={rowBusy}
                       onChange={(e) => handleInlineFinalStatus(lead, e.target.value)}
-                      className="h-8 py-1 text-xs"
+                      className={`h-8 py-1 text-xs ${(lead.finalStatus === "REJECTED" || lead.pipelineStage === "REJECTED") ? "font-semibold bg-rose-50 text-rose-700 dark:bg-rose-950/50 dark:text-rose-300 border-rose-200 dark:border-rose-800" : ""}`}
                     >
                       {FINAL_STATUS_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
                     </Select>
@@ -1212,10 +1223,10 @@ export default function LeadsPage() {
 
                     <td className="px-4 py-3.5">
                       <Select
-                        value={lead.finalStatus && lead.finalStatus !== "PENDING" ? lead.finalStatus : ""}
+                        value={lead.finalStatus && lead.finalStatus !== "PENDING" ? lead.finalStatus : (lead.pipelineStage === "REJECTED" ? "REJECTED" : "")}
                         disabled={rowBusy}
                         onChange={(e) => handleInlineFinalStatus(lead, e.target.value)}
-                        className="w-36 h-8 py-1 text-xs"
+                        className={`w-36 h-8 py-1 text-xs ${(lead.finalStatus === "REJECTED" || lead.pipelineStage === "REJECTED") ? "font-semibold bg-rose-50 text-rose-700 dark:bg-rose-950/50 dark:text-rose-300 border-rose-200 dark:border-rose-800" : ""}`}
                       >
                         {FINAL_STATUS_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
                       </Select>

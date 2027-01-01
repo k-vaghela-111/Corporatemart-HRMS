@@ -27,6 +27,7 @@ import {
     ShieldCheck,
     UserPlus,
     Users,
+    XCircle,
 } from "lucide-react";
 import {
     ResponsiveContainer,
@@ -697,11 +698,12 @@ export default function DashboardPage() {
               </Card>
             )}
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-5">
               <StatCard label="Active Employees" value={kpis.activeEmployees ?? 0} sub={`${kpis.newJoinersThisMonth ?? 0} joined in ${kpis.currentMonth}`} icon={Users} tone="indigo" onClick={() => openDrill("active_employees")}/>
               <StatCard label="Present Today" value={kpis.todayPresent ?? 0} sub={kpis.todayUnmarked > 0 ? `${kpis.todayUnmarked} unmarked today` : `Absent: ${kpis.todayAbsent ?? 0} · Leave: ${kpis.todayLeave ?? 0}`} icon={CalendarCheck} tone="emerald" onClick={() => openDrill("present_today")}/>
               <StatCard label="Calls Today" value={calling.callsToday ?? 0} sub={`${(calling.interested ?? 0) + (calling.hot ?? 0)} interested / hot`} icon={PhoneCall} tone="sky" onClick={() => openDrill("calls_today")}/>
               <StatCard label="Final Selected" value={kpis.finalSelectedCandidates ?? 0} sub={selectedMonth === "ALL" ? "All time selected" : `Selected in ${selectedMonth}`} icon={CheckCircle2} tone="amber" onClick={() => openDrill("final_selected")}/>
+              <StatCard label="Rejected" value={kpis.rejectedCandidates ?? 0} sub={selectedMonth === "ALL" ? "All time rejected" : `Rejected in ${selectedMonth}`} icon={XCircle} tone="rose" onClick={() => openDrill("rejected")}/>
             </div>
 
             <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
@@ -870,12 +872,13 @@ export default function DashboardPage() {
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4">
               <StatCard label="Total Leads" value={kpis.totalLeads ?? 0} sub={`${kpis.interviewsScheduled ?? 0} in interview`} icon={Briefcase} tone="slate" onClick={() => openDrill("leads")}/>
               <StatCard label="Called Candidates" value={calling.calledCandidatesCount ?? 0} sub={`${calling.totalCalls ?? 0} total call logs`} icon={PhoneCall} tone="indigo" onClick={() => openDrill("called_candidates")}/>
               <StatCard label="Calls Today" value={calling.callsToday ?? 0} sub="Logged today (IST)" icon={Clock} tone="sky" onClick={() => openDrill("calls_today")}/>
               <StatCard label="Interested / Hot" value={(calling.interested ?? 0) + (calling.hot ?? 0)} sub={`Interview set: ${kpis.interviewsScheduled ?? 0}`} icon={CheckCircle2} tone="emerald" onClick={() => openDrill("interested_hot")}/>
               <StatCard label="Final Selected" value={kpis.finalSelectedCandidates ?? 0} sub={`${kpis.newJoinersThisMonth ?? 0} joined this month`} icon={UserPlus} tone="amber" onClick={() => openDrill("final_selected")}/>
+              <StatCard label="Rejected" value={kpis.rejectedCandidates ?? 0} sub={selectedMonth === "ALL" ? "All time rejected" : `Rejected in ${selectedMonth}`} icon={XCircle} tone="rose" onClick={() => openDrill("rejected")}/>
             </div>
 
             <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
@@ -1117,7 +1120,11 @@ export default function DashboardPage() {
                           {r.department && <div className="text-[10px] text-slate-400">{r.department}</div>}
                         </td>
                         <td className="px-3.5 py-3">
-                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-sky-100 text-sky-800 dark:bg-sky-950/60 dark:text-sky-300 whitespace-nowrap">
+                          <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase whitespace-nowrap ${
+                              r.status === "REJECTED"
+                                  ? "bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300"
+                                  : "bg-sky-100 text-sky-800 dark:bg-sky-950/60 dark:text-sky-300"
+                          }`}>
                             {String(r.status || "-").replace(/_/g, " ")}
                           </span>
                         </td>

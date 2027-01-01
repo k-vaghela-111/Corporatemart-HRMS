@@ -293,7 +293,11 @@ export default function InterviewsPage() {
         }
     }
 
+    const isRejectedLead = (lead) => lead.pipelineStage === "REJECTED" || lead.finalStatus === "REJECTED";
+
     const activeRoundForLead = (lead) => {
+        if (isRejectedLead(lead))
+            return null;
         if (["SCREENING", "APTITUDE", "HR_ROUND", "MANAGER_ROUND", "FINAL_ROUND"].includes(lead.pipelineStage)) {
             return lead.pipelineStage;
         }
@@ -332,6 +336,8 @@ export default function InterviewsPage() {
                 return l.rounds?.managerRound?.status === "SELECTED";
             if (funnelFilter === "FINAL_SELECTED")
                 return l.pipelineStage === "SELECTED" || l.rounds?.finalRound?.status === "SELECTED";
+            if (funnelFilter === "REJECTED")
+                return isRejectedLead(l);
             return true;
         });
     }, [dayScopedLeads, funnelFilter]);
@@ -345,13 +351,14 @@ export default function InterviewsPage() {
         const useLocalCounts = Boolean(dayFilter && !isNarrowedFunnel);
         const src = useLocalCounts ? dayScopedLeads : null;
         return [
-            { key: "ALL", label: "Intro Link Sent", value: src ? src.length : (funnel.linkSent ?? 0), color: "text-slate-800 dark:text-white", ring: "ring-slate-400/70" },
+            { key: "ALL", label: "Intro Link Sent", value: src ? src.filter((l) => l.pipelineStage !== "NONE" || l.screeningStatus !== "NOT_SENT").length : (funnel.linkSent ?? 0), color: "text-slate-800 dark:text-white", ring: "ring-slate-400/70" },
             { key: "SCREENING_GIVEN", label: "Screening Given", value: src ? src.filter((l) => Boolean(l.introVideoKey) || ["SUBMITTED", "ACCEPTED", "REJECTED"].includes(l.screeningStatus)).length : (funnel.screeningSubmitted ?? 0), color: "text-sky-600", ring: "ring-sky-500/70" },
             { key: "SCREENING_SELECTED", label: "Screening Selected", value: src ? src.filter((l) => l.rounds?.screening?.status === "SELECTED").length : (funnel.screeningSelected ?? 0), color: "text-indigo-600", ring: "ring-indigo-500/70" },
             { key: "APTITUDE_CLEARED", label: "Aptitude Cleared", value: src ? src.filter((l) => l.rounds?.aptitude?.status === "SELECTED").length : (funnel.aptitudeSelected ?? 0), color: "text-violet-600", ring: "ring-violet-500/70" },
             { key: "HR_CLEARED", label: "HR Cleared", value: src ? src.filter((l) => l.rounds?.hrRound?.status === "SELECTED").length : (funnel.hrSelected ?? 0), color: "text-amber-600", ring: "ring-amber-500/70" },
             { key: "MANAGER_CLEARED", label: "Manager Cleared", value: src ? src.filter((l) => l.rounds?.managerRound?.status === "SELECTED").length : (funnel.managerSelected ?? 0), color: "text-cyan-600", ring: "ring-cyan-500/70" },
             { key: "FINAL_SELECTED", label: "Final Selected", value: src ? src.filter((l) => l.pipelineStage === "SELECTED" || l.rounds?.finalRound?.status === "SELECTED").length : (funnel.finalSelected ?? 0), color: "text-emerald-600", ring: "ring-emerald-500/70" },
+            { key: "REJECTED", label: "Rejected", value: src ? src.filter(isRejectedLead).length : (funnel.rejected ?? 0), color: "text-rose-600", ring: "ring-rose-500/70" },
         ];
     }, [funnel, dayFilter, dayScopedLeads, isNarrowedFunnel]);
 
@@ -395,20 +402,35 @@ export default function InterviewsPage() {
           )}
         </div>
 
-        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3">
-          {statsCards.map((s) => (
-            <button
-              key={s.key}
-              type="button"
-              onClick={() => setFunnelFilter((prev) => (s.key === "ALL" || prev === s.key ? "ALL" : s.key))}
-              className="text-left w-full"
-            >
-              <Card className={`p-4 cursor-pointer transition-all hover:shadow-md ${funnelFilter === s.key ? `ring-2 ${s.ring}` : ""}`}>
-                <p className="text-xs font-semibold text-slate-500">{s.label}</p>
-                <p className={`text-2xl font-extrabold mt-1 ${s.color}`}>{s.value}</p>
-              </Card>
-            </button>
-          ))}
+        <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-8 gap-3">
+          {statsCards.map((s) => {
+            const isActive = s.key === "REJECTED"
+                ? stageFilter === "REJECTED"
+                : (stageFilter !== "REJECTED" && funnelFilter === s.key);
+            return (
+              <button
+                key={s.key}
+                type="button"
+                onClick={() => {
+                    if (s.key === "REJECTED") {
+                        setStageFilter((prev) => (prev === "REJECTED" ? "ALL" : "REJECTED"));
+                        setFunnelFilter("ALL");
+                    }
+                    else {
+                        if (stageFilter === "REJECTED")
+                            setStageFilter("ALL");
+                        setFunnelFilter((prev) => (s.key === "ALL" || prev === s.key ? "ALL" : s.key));
+                    }
+                }}
+                className="text-left w-full"
+              >
+                <Card className={`p-4 cursor-pointer transition-all hover:shadow-md ${isActive ? `ring-2 ${s.ring}` : ""}`}>
+                  <p className="text-xs font-semibold text-slate-500">{s.label}</p>
+                  <p className={`text-2xl font-extrabold mt-1 ${s.color}`}>{s.value}</p>
+                </Card>
+              </button>
+            );
+          })}
         </div>
 
         {dayFilter && (
@@ -472,7 +494,7 @@ export default function InterviewsPage() {
                           )}
                           {lead.pipelineStage === "SELECTED" ? (
                             <StatusBadge status="APPROVED"/>
-                          ) : lead.pipelineStage === "REJECTED" ? (
+                          ) : isRejectedLead(lead) ? (
                             <StatusBadge status="REJECTED"/>
                           ) : (
                             <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold ${
@@ -485,7 +507,7 @@ export default function InterviewsPage() {
                               <span className={`w-1.5 h-1.5 rounded-full ${
                                 lead.pipelineStage === "LINK_SENT" ? "bg-amber-500" : lead.pipelineStage === "SCREENING" ? "bg-purple-500" : "bg-sky-500"
                               }`}/>
-                              {STAGE_LABELS[lead.pipelineStage] || lead.pipelineStage}
+                              {STAGE_LABELS[lead.pipelineStage] || (lead.pipelineStage === "NONE" ? "Direct / Lead" : lead.pipelineStage)}
                             </span>
                           )}
                         </div>

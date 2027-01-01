@@ -113,6 +113,15 @@ router.get("/dashboard", auth_1.requireAuth, (0, route_utils_1.asyncHandler)(asy
                     },
                 ],
             }, branch);
+        const rejectedMonthFilter = (0, branch_1.mergeBranchFilter)(isAllMonths
+            ? { deletedAt: null, $or: [{ finalStatus: "REJECTED" }, { pipelineStage: "REJECTED" }] }
+            : {
+                deletedAt: null,
+                $and: [
+                    { $or: [{ finalStatus: "REJECTED" }, { pipelineStage: "REJECTED" }] },
+                    { updatedAt: { $gte: hiringBounds.start, $lt: hiringBounds.end } },
+                ],
+            }, branch);
         if (user.role === "ACCOUNTS") {
         const receivedRuns = await PayrollRun_1.PayrollRun.find((0, branch_1.mergeBranchFilter)({
             deletedAt: null,
@@ -232,7 +241,7 @@ router.get("/dashboard", auth_1.requireAuth, (0, route_utils_1.asyncHandler)(asy
         .select("_id status employment.department employment.dateOfJoining")
         .lean();
     const branchEmpIds = empDocs.map((e) => e._id);
-    const [pendingOnboarding, monthAtt, recentRuns, monthItems, settings, finalSelectedCandidates, interviewsScheduled, pendingLeavesCount, recentPendingLeaves, upcomingHolidays, activePoliciesCount, activeAnnouncementsCount, openTicketsCount, inProgressTicketsCount, recentTickets, callStatusAgg, todayCallsAgg, monthCallsAgg, calledCandidatesAgg, recentCallLeads] = await Promise.all([
+    const [pendingOnboarding, monthAtt, recentRuns, monthItems, settings, finalSelectedCandidates, rejectedCandidates, interviewsScheduled, pendingLeavesCount, recentPendingLeaves, upcomingHolidays, activePoliciesCount, activeAnnouncementsCount, openTicketsCount, inProgressTicketsCount, recentTickets, callStatusAgg, todayCallsAgg, monthCallsAgg, calledCandidatesAgg, recentCallLeads] = await Promise.all([
         OnboardingSubmission_1.OnboardingSubmission.countDocuments((0, branch_1.mergeBranchFilter)({
             deletedAt: null,
             status: { $in: ["PENDING_REVIEW", "CORRECTION_REQUESTED"] },
@@ -250,6 +259,7 @@ router.get("/dashboard", auth_1.requireAuth, (0, route_utils_1.asyncHandler)(asy
             .lean(),
         (0, cache_1.getCachedSettings)(),
         HiringLead_1.HiringLead.countDocuments(selectedMonthFilter),
+        HiringLead_1.HiringLead.countDocuments(rejectedMonthFilter),
         HiringLead_1.HiringLead.countDocuments((0, branch_1.mergeBranchFilter)({
             ...(isAllMonths ? { deletedAt: null } : { deletedAt: null, createdAt: { $gte: hiringBounds.start, $lt: hiringBounds.end } }),
             $or: [
@@ -413,6 +423,7 @@ router.get("/dashboard", auth_1.requireAuth, (0, route_utils_1.asyncHandler)(asy
             newJoinersThisMonth,
             pendingOnboarding,
             finalSelectedCandidates,
+            rejectedCandidates,
             todayPresent,
             todayAbsent,
             todayLeave,
@@ -491,7 +502,7 @@ router.get("/dashboard/drilldown", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0,
         : { deletedAt: null, createdAt: { $gte: hiringBounds.start, $lt: hiringBounds.end } };
     const leadMonthMatch = (0, branch_1.mergeBranchFilter)(leadBase, branch);
 
-    const mapLeadRow = (l) => {
+    const mapLeadRow = (l, statusOverride = "") => {
         const logs = Array.isArray(l.callLogs) ? l.callLogs : [];
         const lastLog = logs.length > 0 ? logs[logs.length - 1] : null;
         return {
@@ -500,12 +511,12 @@ router.get("/dashboard/drilldown", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0,
             phone: l.phone || "-",
             email: l.email || "",
             role: l.interestedRole || l.department || "-",
-            status: l.callStatus || l.finalStatus || "PENDING",
+            status: statusOverride || l.callStatus || l.finalStatus || "PENDING",
             stage: l.pipelineStage || "NONE",
             calls: l.callCount || logs.length || 0,
             caller: lastLog?.calledByName || "-",
             date: l.selectionDate || (l.lastCalledAt ? new Date(l.lastCalledAt).toISOString().slice(0, 10) : (l.createdAt ? new Date(l.createdAt).toISOString().slice(0, 10) : "-")),
-            note: lastLog?.note || "",
+            note: lastLog?.note || l.remarks || "",
         };
     };
 
@@ -551,15 +562,34 @@ router.get("/dashboard/drilldown", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0,
                     ],
                 }, branch),
         },
+        rejected: {
+            title: "Rejected Candidates",
+            filter: (0, branch_1.mergeBranchFilter)(isAllMonths
+                ? { deletedAt: null, $or: [{ finalStatus: "REJECTED" }, { pipelineStage: "REJECTED" }] }
+                : {
+                    deletedAt: null,
+                    $and: [
+                        { $or: [{ finalStatus: "REJECTED" }, { pipelineStage: "REJECTED" }] },
+                        { updatedAt: { $gte: hiringBounds.start, $lt: hiringBounds.end } },
+                    ],
+                }, branch),
+            statusOverride: "REJECTED",
+        },
     };
 
     if (LEAD_TYPES[type]) {
         const docs = await HiringLead_1.HiringLead.find(LEAD_TYPES[type].filter)
             .sort({ updatedAt: -1 })
             .limit(200)
-            .select("name phone email interestedRole department callStatus finalStatus pipelineStage callCount lastCalledAt selectionDate callLogs createdAt")
+            .select("name phone email interestedRole department callStatus finalStatus pipelineStage callCount lastCalledAt selectionDate callLogs remarks createdAt")
             .lean();
-        res.json({ type, title: LEAD_TYPES[type].title, month: selectedMonth, kind: "leads", rows: docs.map(mapLeadRow) });
+        res.json({
+            type,
+            title: LEAD_TYPES[type].title,
+            month: selectedMonth,
+            kind: "leads",
+            rows: docs.map((l) => mapLeadRow(l, LEAD_TYPES[type].statusOverride || "")),
+        });
         return;
     }
 
@@ -570,9 +600,9 @@ router.get("/dashboard/drilldown", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0,
         const docs = await HiringLead_1.HiringLead.find(filter)
             .sort({ lastCalledAt: -1 })
             .limit(200)
-            .select("name phone email interestedRole department callStatus finalStatus pipelineStage callCount lastCalledAt selectionDate callLogs createdAt")
+            .select("name phone email interestedRole department callStatus finalStatus pipelineStage callCount lastCalledAt selectionDate callLogs remarks createdAt")
             .lean();
-        res.json({ type, title: "Called Candidates", month: selectedMonth, kind: "leads", rows: docs.map(mapLeadRow) });
+        res.json({ type, title: "Called Candidates", month: selectedMonth, kind: "leads", rows: docs.map((l) => mapLeadRow(l)) });
         return;
     }
 

@@ -809,7 +809,7 @@ async function generateLetterPdf(data, { title, isJoining = false }) {
         doc.text(`${candidateUpper}.`, margin, y);
         y = doc.y + 18;
 
-        const displayTitle = isJoining ? "Appointment Letter" : "Offer Letter";
+        const displayTitle = isJoining ? "Appointment Letter / Offer Letter" : "Offer Letter";
         doc.font("Times-Bold").fontSize(12).fillColor("#0f172a");
         doc.text(displayTitle, margin, y, { width: pageWidth, align: "center" });
         y = doc.y + 16;
