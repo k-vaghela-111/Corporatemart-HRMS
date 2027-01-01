@@ -754,13 +754,13 @@ export default function AttendancePage() {
                   <span>{meta.code}</span>
                   <span className="opacity-80 font-normal">{STATUS_LABELS[key] || key.replace(/_/g, " ")}</span>
                 </span>))}
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-semibold bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300">
-                <span>•</span>
-                <span className="opacity-80 font-normal">Late Mark</span>
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-semibold bg-orange-100 text-orange-800 ring-1 ring-orange-400/70 dark:bg-orange-900/40 dark:text-orange-300">
+                <span className="w-1.5 h-1.5 rounded-full bg-orange-500 shrink-0"/>
+                <span className="opacity-90 font-normal">Late Mark</span>
               </span>
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-semibold bg-orange-100 text-orange-800 dark:bg-orange-900/40 dark:text-orange-300">
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-semibold bg-amber-100 text-amber-800 ring-1 ring-amber-400/70 dark:bg-amber-900/40 dark:text-amber-300">
                 <span>EL</span>
-                <span className="opacity-80 font-normal">Early Leaving</span>
+                <span className="opacity-90 font-normal">Early Leaving</span>
               </span>
             </div>
           </Card>
@@ -809,8 +809,10 @@ export default function AttendancePage() {
                         : "";
                     const tip = rec ? `${STATUS_LABELS[rec.status] || rec.status}${timeMeta}${flags ? ` (${flags})` : ""}` : "";
                     return (<td key={i} className="p-1 text-center">
-                          {meta ? (<span title={tip} className={`inline-flex items-center justify-center min-w-6 px-1 py-0.5 rounded text-[10px] font-bold ${meta.cls} ${rec?.earlyGoing ? "ring-1 ring-orange-500" : rec?.lateMark ? "ring-1 ring-amber-500" : ""}`}>
-                              {meta.code}{rec?.earlyGoing ? "·EL" : rec?.lateMark ? "•" : ""}
+                          {meta ? (<span title={tip} className={`inline-flex items-center justify-center gap-0.5 min-w-6 px-1 py-0.5 rounded text-[10px] font-bold ${meta.cls} ${rec?.lateMark ? "ring-1 ring-orange-500" : rec?.earlyGoing ? "ring-1 ring-amber-500" : ""}`}>
+                              <span>{meta.code}</span>
+                              {rec?.lateMark && <span className="w-1.5 h-1.5 rounded-full bg-orange-500 shrink-0" aria-label="Late Mark"/>}
+                              {rec?.earlyGoing && <span className="text-[8.5px] leading-none text-amber-700 dark:text-amber-300">EL</span>}
                             </span>) : (<span className="text-slate-300 dark:text-slate-600">-</span>)}
                         </td>);
                 })}

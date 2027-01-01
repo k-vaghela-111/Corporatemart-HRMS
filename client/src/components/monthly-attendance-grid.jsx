@@ -80,6 +80,14 @@ export const MonthlyAttendanceGrid = React.memo(function MonthlyAttendanceGrid({
                 <span className="opacity-80 font-normal">{ATTENDANCE_STATUS_LABELS[key] || key.replace(/_/g, " ")}</span>
               </span>
             ))}
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-semibold bg-orange-100 text-orange-800 ring-1 ring-orange-400/70 dark:bg-orange-900/40 dark:text-orange-300">
+              <span className="w-1.5 h-1.5 rounded-full bg-orange-500 shrink-0"/>
+              <span className="opacity-90 font-normal">Late Coming</span>
+            </span>
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-semibold bg-amber-100 text-amber-800 ring-1 ring-amber-400/70 dark:bg-amber-900/40 dark:text-amber-300">
+              <span>EL</span>
+              <span className="opacity-90 font-normal">Early Going</span>
+            </span>
           </div>
         </div>
         <div className="overflow-x-auto">
@@ -114,16 +122,23 @@ export const MonthlyAttendanceGrid = React.memo(function MonthlyAttendanceGrid({
                     {days.map(({ dStr }) => {
                         const rec = recMap.get(`${empId}:${dStr}`);
                         const meta = rec ? ATTENDANCE_SHORT_CODE[rec.status] : null;
+                        const isLate = Boolean(rec?.lateComing || rec?.lateMark);
+                        const isEarly = Boolean(rec?.earlyGoing);
+                        const ringCls = isLate ? "ring-1 ring-orange-500" : isEarly ? "ring-1 ring-amber-500" : "";
                         const tooltip = rec ? [
                             ATTENDANCE_STATUS_LABELS[rec.status] || rec.status,
                             rec.inTime ? `In: ${rec.inTime}` : "",
                             rec.outTime ? `Out: ${rec.outTime}` : "",
+                            isLate ? "Late Coming" : "",
+                            isEarly ? "Early Going" : "",
                         ].filter(Boolean).join(" · ") : "";
                         return (
                           <td key={dStr} className="p-1 text-center">
                             {meta ? (
-                              <span title={tooltip} className={`inline-block w-6 py-0.5 rounded text-[10px] font-bold ${meta.cls}`}>
-                                {meta.code}
+                              <span title={tooltip} className={`inline-flex items-center justify-center gap-0.5 min-w-6 px-1 py-0.5 rounded text-[10px] font-bold ${meta.cls} ${ringCls}`}>
+                                <span>{meta.code}</span>
+                                {isLate && <span className="w-1.5 h-1.5 rounded-full bg-orange-500 shrink-0" aria-label="Late Coming"/>}
+                                {isEarly && <span className="text-[8.5px] leading-none text-amber-700 dark:text-amber-300">EL</span>}
                               </span>
                             ) : (
                               <span className="text-slate-300 dark:text-slate-600">-</span>
