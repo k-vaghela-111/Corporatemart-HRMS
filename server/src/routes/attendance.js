@@ -1104,7 +1104,8 @@ exports.leavesRouter.post("/", (0, auth_1.requireRole)(["EMPLOYEE"]), async (req
     }
     const parsed = zod_1.z
         .object({
-        leaveType: zod_1.z.enum(["CASUAL", "SICK", "EARNED", "UNPAID"]),
+        leaveType: zod_1.z.enum(["CASUAL", "SICK", "EARNED", "UNPAID", "CUSTOM"]),
+        customLeaveType: zod_1.z.string().trim().max(60).optional().default(""),
         fromDate: zod_1.z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
         toDate: zod_1.z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
         days: zod_1.z.number().min(0.5),
@@ -1113,6 +1114,10 @@ exports.leavesRouter.post("/", (0, auth_1.requireRole)(["EMPLOYEE"]), async (req
         .safeParse(req.body);
     if (!parsed.success) {
         res.status(400).json({ error: "Invalid leave application" });
+        return;
+    }
+    if (parsed.data.leaveType === "CUSTOM" && parsed.data.customLeaveType.length < 2) {
+        res.status(400).json({ error: "Please enter a custom leave type" });
         return;
     }
     if (parsed.data.toDate < parsed.data.fromDate) {
@@ -1147,9 +1152,12 @@ exports.leavesRouter.post("/", (0, auth_1.requireRole)(["EMPLOYEE"]), async (req
         });
         return;
     }
+    const customLeaveType = parsed.data.leaveType === "CUSTOM" ? parsed.data.customLeaveType : "";
+    const leaveTypeLabel = parsed.data.leaveType === "CUSTOM" ? customLeaveType : parsed.data.leaveType;
     const created = await Leave_1.Leave.create({
         employeeId: req.user.employeeId,
         leaveType: parsed.data.leaveType,
+        customLeaveType,
         fromDate: parsed.data.fromDate,
         toDate: parsed.data.toDate,
         days: parsed.data.days,
@@ -1162,7 +1170,7 @@ exports.leavesRouter.post("/", (0, auth_1.requireRole)(["EMPLOYEE"]), async (req
     await (0, notify_1.createNotification)({
         targetRole: "HR",
         title: "New Leave Request",
-        message: `${req.user.name} requested ${parsed.data.leaveType} leave (${parsed.data.fromDate} to ${parsed.data.toDate}, ${parsed.data.days} day(s)).`,
+        message: `${req.user.name} requested ${leaveTypeLabel} leave (${parsed.data.fromDate} to ${parsed.data.toDate}, ${parsed.data.days} day(s)).`,
         type: "INFO",
         link: "/leave-requests",
     });
@@ -1188,6 +1196,7 @@ exports.leavesRouter.patch("/:id", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0,
     }
     const targetEmp = await Employee_1.Employee.findById(leave.employeeId).select("personal.fullName personal.email").lean();
     const empName = targetEmp?.personal?.fullName || "Employee";
+    const leaveTypeLabel = leave.leaveType === "CUSTOM" && leave.customLeaveType ? leave.customLeaveType : leave.leaveType;
     if (parsed.data.status === "REJECTED") {
         leave.status = "REJECTED";
         leave.remarks = parsed.data.remarks || "";
@@ -1212,7 +1221,7 @@ exports.leavesRouter.patch("/:id", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0,
                         greeting: `Dear <strong>${(0, email_template_1.escHtml)(empName)}</strong>,`,
                         intro: `Your recent leave request has been reviewed and was <strong>not approved</strong> by ${(0, email_template_1.escHtml)(req.user.role)}.`,
                         details: [
-                            { label: "Leave Type", value: leave.leaveType },
+                            { label: "Leave Type", value: leaveTypeLabel },
                             { label: "Dates", value: leave.fromDate === leave.toDate ? leave.fromDate : `${leave.fromDate} to ${leave.toDate}` },
                             { label: "Duration", value: `${leave.days} day(s)` },
                             ...(leave.remarks ? [{ label: "Reviewer Remarks", value: leave.remarks }] : []),
@@ -1268,13 +1277,15 @@ exports.leavesRouter.patch("/:id", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0,
     }
     await leave.save();
     const emp = await Employee_1.Employee.findById(leave.employeeId);
-    if (emp && selectedMarkAs === "PAID_LEAVE" && leave.leaveType !== "UNPAID") {
-        const key = leave.leaveType === "CASUAL"
-            ? "casual"
-            : leave.leaveType === "SICK"
-                ? "sick"
-                : "earned";
-        emp.leaveBalances[key] = Math.max(0, (emp.leaveBalances[key] || 0) - leave.days);
+    const balanceKey = leave.leaveType === "CASUAL"
+        ? "casual"
+        : leave.leaveType === "SICK"
+            ? "sick"
+            : leave.leaveType === "EARNED"
+                ? "earned"
+                : null;
+    if (emp && selectedMarkAs === "PAID_LEAVE" && balanceKey) {
+        emp.leaveBalances[balanceKey] = Math.max(0, (emp.leaveBalances[balanceKey] || 0) - leave.days);
         await emp.save();
     }
     if (datesToMark.length > 0) {
@@ -1285,7 +1296,7 @@ exports.leavesRouter.patch("/:id", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0,
                     $set: {
                         month: dateStr.slice(0, 7),
                         status: attStatus,
-                        remarks: `Leave (${leave.leaveType} · Approved)`,
+                        remarks: `Leave (${leaveTypeLabel} · Approved)`,
                         updatedBy: req.user.userId,
                     },
                 },
@@ -1312,7 +1323,7 @@ exports.leavesRouter.patch("/:id", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0,
                     greeting: `Dear <strong>${(0, email_template_1.escHtml)(empName)}</strong>,`,
                     intro: `Your leave request has been <strong>approved</strong> by HR and updated in your attendance record.`,
                     details: [
-                        { label: "Leave Type", value: leave.leaveType },
+                        { label: "Leave Type", value: leaveTypeLabel },
                         { label: "Dates", value: leave.fromDate === leave.toDate ? leave.fromDate : `${leave.fromDate} to ${leave.toDate}` },
                         { label: "Duration", value: `${leave.days} day(s)` },
                         { label: "Attendance Mark", value: markLabel },

@@ -79,10 +79,8 @@ const CATEGORY_LABEL = Object.fromEntries(CATEGORIES.map((c) => [c.value, c.labe
 const STATUS_LABEL = Object.fromEntries(STATUSES.map((s) => [s.value, s.label]));
 
 const EMPTY_FORM = {
-    title: "",
     category: "BUG",
     priority: "MEDIUM",
-    pagePath: "",
     description: "",
     screenshotKey: "",
     screenshotName: "",
@@ -99,12 +97,14 @@ function isImageKey(key) {
     return lower.endsWith(".png") || lower.endsWith(".jpg") || lower.endsWith(".jpeg");
 }
 
-export default function TicketsPage() {
+export default function TicketsPage({ devMode = false }) {
     const qc = useQueryClient();
     const { toast } = useToast();
 
     const { data: meData } = useQuery(AUTH_ME_QUERY_OPTIONS);
     const isAdmin = meData?.user?.role === "ADMIN";
+    const isDevConsole = devMode && Boolean(meData?.user?.isDeveloper);
+    const canManageAll = isAdmin || isDevConsole;
 
     const [search, setSearch] = useState("");
     const deferredSearch = useDeferredValue(search);
@@ -130,8 +130,8 @@ export default function TicketsPage() {
     const activeIdRef = useRef(null);
 
     const { data, isLoading, isError, error, refetch } = useQuery({
-        queryKey: ["tickets"],
-        queryFn: ({ signal }) => apiJson("/api/tickets", { signal }),
+        queryKey: isDevConsole ? ["tickets", "all"] : ["tickets"],
+        queryFn: ({ signal }) => apiJson(isDevConsole ? "/api/tickets?scope=all" : "/api/tickets", { signal }),
     });
 
     const tickets = data?.tickets || EMPTY_ARRAY;
@@ -178,8 +178,8 @@ export default function TicketsPage() {
         e.preventDefault();
         if (submittingRef.current || submitting || screenshotBusy)
             return;
-        if (!form.title.trim() || !form.description.trim()) {
-            toast("Subject and description are required", "error");
+        if (!form.description.trim()) {
+            toast("Please describe the problem", "error");
             return;
         }
         submittingRef.current = true;
@@ -190,10 +190,8 @@ export default function TicketsPage() {
                 credentials: "include",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({
-                    title: form.title.trim(),
                     category: form.category,
                     priority: form.priority,
-                    pagePath: form.pagePath.trim(),
                     description: form.description.trim(),
                     screenshotKey: form.screenshotKey,
                     screenshotName: form.screenshotName || (form.screenshotKey ? form.screenshotKey.split("/").pop() : ""),
@@ -208,6 +206,7 @@ export default function TicketsPage() {
             setForm(EMPTY_FORM);
             setCreateOpen(false);
             qc.invalidateQueries({ queryKey: ["tickets"] });
+            qc.invalidateQueries({ queryKey: ["active-popups"] });
             qc.invalidateQueries({ queryKey: ["notifications"] });
         }
         catch (err) {
@@ -247,6 +246,7 @@ export default function TicketsPage() {
                 setSelectedTicket(d.ticket);
             }
             qc.invalidateQueries({ queryKey: ["tickets"] });
+            qc.invalidateQueries({ queryKey: ["active-popups"] });
             qc.invalidateQueries({ queryKey: ["notifications"] });
         }
         catch (err) {
@@ -280,6 +280,7 @@ export default function TicketsPage() {
             }
             setConfirmDelete(null);
             qc.invalidateQueries({ queryKey: ["tickets"] });
+            qc.invalidateQueries({ queryKey: ["active-popups"] });
             qc.invalidateQueries({ queryKey: ["notifications"] });
         }
         catch (err) {
@@ -333,23 +334,25 @@ export default function TicketsPage() {
               <span className="p-2 rounded-xl bg-sky-500/10 text-sky-600 dark:text-sky-400">
                 <LifeBuoy className="w-5 h-5"/>
               </span>
-              {isAdmin ? "Support & Developer Tickets" : "Raise Ticket"}
+              {isDevConsole ? "Employee Tickets & Errors" : isAdmin ? "Support & Developer Tickets" : "Raise Ticket"}
             </h1>
             <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
-              {isAdmin
-                  ? "View and resolve issues raised from all portals, including uploaded screenshots."
+              {canManageAll
+                  ? "View and resolve error reports and tickets raised by employees across all portals, including uploaded screenshots."
                   : "Report a bug or issue directly to the developer and attach a screenshot if helpful."}
             </p>
           </div>
           <div className="flex flex-wrap gap-2 shrink-0">
-            {isAdmin && (
+            {canManageAll && (
               <Button type="button" variant="outline" onClick={handleExportExcel} disabled={!filteredTickets.length}>
                 <FileSpreadsheet className="w-4 h-4 text-emerald-600"/> Export Excel
               </Button>
             )}
-            <Button type="button" onClick={() => setCreateOpen(true)}>
-              <Plus className="w-4 h-4"/> Raise Ticket
-            </Button>
+            {!isDevConsole && (
+              <Button type="button" onClick={() => setCreateOpen(true)}>
+                <Plus className="w-4 h-4"/> Raise Ticket
+              </Button>
+            )}
           </div>
         </div>
 
@@ -400,7 +403,7 @@ export default function TicketsPage() {
             <Input
               value={search}
               onChange={(e) => { setSearch(e.target.value); setPage(1); }}
-              placeholder="Search by ticket ID, subject, page, or user..."
+              placeholder="Search by ticket ID, description, or user..."
               className="pl-9"
             />
           </div>
@@ -485,7 +488,7 @@ export default function TicketsPage() {
                     </button>
 
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-400">
-                      {isAdmin && (
+                      {canManageAll && (
                         <span className="font-semibold text-slate-600 dark:text-slate-300">
                           {t.createdByName} ({t.createdByRole})
                         </span>
@@ -503,9 +506,9 @@ export default function TicketsPage() {
 
                 <div className="flex items-center gap-2 shrink-0">
                   <Button type="button" variant="outline" onClick={() => openDetail(t)} className="h-8 px-3 text-xs">
-                    {isAdmin ? "Manage" : "View Details"}
+                    {canManageAll ? "Manage" : "View Details"}
                   </Button>
-                  {isAdmin && (
+                  {canManageAll && (
                     <button
                       type="button"
                       onClick={() => setConfirmDelete(t)}
@@ -536,16 +539,6 @@ export default function TicketsPage() {
           maxWidth="max-w-xl"
         >
           <form onSubmit={handleCreate} className="space-y-4">
-            <div>
-              <Label required>Issue Subject</Label>
-              <Input
-                value={form.title}
-                onChange={(e) => setForm((p) => ({ ...p, title: e.target.value }))}
-                placeholder="e.g. Salary slip download button not working"
-                required
-              />
-            </div>
-
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <Label>Category</Label>
@@ -569,15 +562,6 @@ export default function TicketsPage() {
                   ))}
                 </Select>
               </div>
-            </div>
-
-            <div>
-              <Label>Affected Page / Tab (Optional)</Label>
-              <Input
-                value={form.pagePath}
-                onChange={(e) => setForm((p) => ({ ...p, pagePath: e.target.value }))}
-                placeholder="e.g. Payroll Run, Attendance, Salary Slips"
-              />
             </div>
 
             <div>
@@ -726,7 +710,7 @@ export default function TicketsPage() {
                 </div>
               )}
 
-              {!isAdmin && selectedTicket.resolutionNote && (
+              {!canManageAll && selectedTicket.resolutionNote && (
                 <div className="rounded-xl border border-emerald-200/80 dark:border-emerald-800/60 bg-emerald-50/70 dark:bg-emerald-950/20 p-4">
                   <p className="text-[11px] font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-300 mb-1">
                     Developer / Admin Response
@@ -737,7 +721,7 @@ export default function TicketsPage() {
                 </div>
               )}
 
-              {isAdmin && (
+              {canManageAll && (
                 <form onSubmit={handleUpdateTicket} className="space-y-3.5 pt-3 border-t border-slate-200 dark:border-slate-800">
                   <p className="text-xs font-bold uppercase tracking-wider text-slate-500">
                     Developer / Admin Update

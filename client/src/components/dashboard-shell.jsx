@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Link, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { LayoutDashboard, UserPlus, Users, CalendarCheck, Calculator, Landmark, BarChart3, ShieldCheck, Settings, Bell, Moon, Sun, LogOut, Mail, Menu, X, CalendarDays, CalendarPlus, FileText, ClipboardList, Cake, Sparkles, UserCircle, Megaphone, Briefcase, PhoneCall, Video, ScrollText, LifeBuoy, RefreshCw, MapPin } from "lucide-react";
+import { LayoutDashboard, UserPlus, Users, CalendarCheck, Calculator, Landmark, BarChart3, ShieldCheck, Settings, Bell, Moon, Sun, LogOut, Mail, Menu, X, CalendarDays, CalendarPlus, FileText, ClipboardList, Cake, Sparkles, UserCircle, Megaphone, Briefcase, PhoneCall, Video, ScrollText, LifeBuoy, Bug, RefreshCw, MapPin, ExternalLink } from "lucide-react";
 import { BRANCH_OPTIONS, useBranch, useTheme, useToast } from "./providers";
 import { Button, ConfirmModal, Modal } from "./ui/primitives";
 import { TodayInterviewsPopup } from "./today-interviews-popup";
@@ -26,6 +26,7 @@ const NAV_ITEMS = [
     { label: "Announcements", href: "/announcements", icon: Megaphone, roles: ["ADMIN", "HR", "ACCOUNTS", "EMPLOYEE"] },
     { label: "Policies", href: "/policies", icon: ScrollText, roles: ["ADMIN", "HR", "ACCOUNTS", "EMPLOYEE"] },
     { label: "Raise Ticket", href: "/tickets", icon: LifeBuoy, roles: ["ADMIN", "HR", "ACCOUNTS", "EMPLOYEE"] },
+    { label: "Tickets", href: "/dev-tickets", icon: Bug, roles: ["ADMIN", "HR", "ACCOUNTS", "EMPLOYEE"], developerOnly: true },
     { label: "Audit Logs", href: "/audit-logs", icon: ShieldCheck, roles: ["ADMIN"] },
     { label: "Settings", href: "/settings", icon: Settings, roles: ["ADMIN"] },
     { label: "BDM & Attendance", href: "/employee", icon: CalendarCheck, roles: ["EMPLOYEE"] },
@@ -51,6 +52,7 @@ const ROUTE_PREFETCHERS = {
     "/announcements": () => import("../pages/AnnouncementsPage"),
     "/policies": () => import("../pages/PoliciesPage"),
     "/tickets": () => import("../pages/TicketsPage"),
+    "/dev-tickets": () => import("../pages/TicketsPage"),
     "/audit-logs": () => import("../pages/AuditLogsPage"),
     "/settings": () => import("../pages/SettingsPage"),
     "/employee": () => import("../pages/BdmAttendanceReportPage"),
@@ -187,18 +189,22 @@ export function DashboardShell() {
         queryFn: ({ signal }) => apiJson("/api/dev-emails", { signal }),
         enabled: mailOpen,
     });
+    const isDeveloper = Boolean(user?.isDeveloper);
     const { data: activePopupsData } = useQuery({
         queryKey: ["active-popups"],
         queryFn: ({ signal }) => apiJson("/api/popups/active", { signal }),
         enabled: Boolean(user),
-        staleTime: 120_000,
-        refetchInterval: 180_000,
+        staleTime: isDeveloper ? 15_000 : 120_000,
+        refetchInterval: isDeveloper ? 30_000 : 180_000,
         refetchIntervalInBackground: false,
     });
     const [teamBdayClosedDate, setTeamBdayClosedDate] = useState("");
+    const dismissingDevTicketsRef = useRef(false);
     const popupDate = activePopupsData?.date || getTodayDate();
     const teamBirthdays = activePopupsData?.teamBirthdays || [];
     const activeAnnouncements = activePopupsData?.announcements || [];
+    const devTickets = isDeveloper ? (activePopupsData?.devTickets || []) : [];
+    const devOpenTicketsCount = isDeveloper ? (activePopupsData?.devOpenTicketsCount || 0) : 0;
     let teamBdayDismissedInStorage = false;
     if (user?.userId && typeof window !== "undefined") {
         try {
@@ -218,6 +224,51 @@ export function DashboardShell() {
     const currentAnnouncement = !bdayPopupOpen && !showTeamBdayPopup && activeAnnouncements.length > 0
         ? activeAnnouncements[0]
         : null;
+    const showDevTicketPopup = Boolean(
+        isDeveloper &&
+        !bdayPopupOpen &&
+        !showTeamBdayPopup &&
+        !currentAnnouncement &&
+        devTickets.length > 0
+    );
+    const dismissDevTickets = useCallback(async (ids, openPage = false) => {
+        if (!ids?.length || dismissingDevTicketsRef.current) {
+            if (openPage)
+                navigate("/dev-tickets");
+            return;
+        }
+        dismissingDevTicketsRef.current = true;
+        const idSet = new Set(ids.map(String));
+        const prev = qc.getQueryData(["active-popups"]);
+        qc.setQueryData(["active-popups"], (old) => {
+            if (!old)
+                return old;
+            return {
+                ...old,
+                devTickets: (old.devTickets || []).filter((t) => !idSet.has(String(t._id))),
+            };
+        });
+        try {
+            const res = await fetch("/api/tickets/dev-popup/dismiss", {
+                method: "POST",
+                credentials: "include",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ ticketIds: ids }),
+            });
+            if (!res.ok)
+                throw new Error(`HTTP ${res.status}`);
+        }
+        catch {
+            if (prev !== undefined)
+                qc.setQueryData(["active-popups"], prev);
+            toast("Could not dismiss ticket alert. Please try again.", "error");
+        }
+        finally {
+            dismissingDevTicketsRef.current = false;
+            if (openPage)
+                navigate("/dev-tickets");
+        }
+    }, [navigate, qc, toast]);
     const closeTeamBirthdayPopup = useCallback(() => {
         setTeamBdayClosedDate(popupDate);
         if (user?.userId) {
@@ -278,7 +329,7 @@ export function DashboardShell() {
     }, [notifOpen]);
 
     useEffect(() => {
-        const hasPortal = (bdayPopupOpen && isBirthdayToday) || showTeamBdayPopup || Boolean(currentAnnouncement);
+        const hasPortal = (bdayPopupOpen && isBirthdayToday) || showTeamBdayPopup || Boolean(currentAnnouncement) || showDevTicketPopup;
         if (!hasPortal)
             return;
         const onKeyDown = (e) => {
@@ -290,12 +341,14 @@ export function DashboardShell() {
                 closeTeamBirthdayPopup();
             else if (currentAnnouncement)
                 dismissAnnouncement(currentAnnouncement._id);
+            else if (showDevTicketPopup)
+                dismissDevTickets(devTickets.map((t) => t._id), false);
         };
         window.addEventListener("keydown", onKeyDown);
         return () => window.removeEventListener("keydown", onKeyDown);
-    }, [bdayPopupOpen, isBirthdayToday, showTeamBdayPopup, currentAnnouncement, closeBirthdayPopup, closeTeamBirthdayPopup, dismissAnnouncement]);
+    }, [bdayPopupOpen, isBirthdayToday, showTeamBdayPopup, currentAnnouncement, showDevTicketPopup, devTickets, closeBirthdayPopup, closeTeamBirthdayPopup, dismissAnnouncement, dismissDevTickets]);
 
-    const visibleNav = NAV_ITEMS.filter((item) => user && item.roles.includes(user.role));
+    const visibleNav = NAV_ITEMS.filter((item) => user && item.roles.includes(user.role) && (!item.developerOnly || Boolean(user.isDeveloper)));
     const currentNav = visibleNav.find((item) => pathname === item.href || (item.href !== "/employee" && pathname.startsWith(item.href + "/")));
     async function executeLogout() {
         if (loggingOutRef.current)
@@ -370,7 +423,12 @@ export function DashboardShell() {
                     ? (isBirthdayToday ? "birthday-nav-active shadow-xs" : "bg-sky-500/15 text-sky-300 ring-1 ring-inset ring-sky-400/30 shadow-xs")
                     : "text-slate-400 hover:bg-slate-800/70 hover:text-slate-100"}`}>
                 <Icon className={`w-4 h-4 shrink-0 ${active ? "text-sky-400" : ""}`}/>
-                {item.label}
+                <span className="flex-1 truncate">{item.label}</span>
+                {item.developerOnly && devOpenTicketsCount > 0 && (
+                  <span className="inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full bg-rose-500 text-white text-[10px] font-bold tabular-nums">
+                    {devOpenTicketsCount}
+                  </span>
+                )}
               </Link>);
         })}
         </nav>
@@ -447,7 +505,7 @@ export function DashboardShell() {
                 <Mail className="w-3.5 h-3.5 text-sky-600"/>
                 <span className="hidden sm:inline">Sent Emails</span>
               </button>)}
-            <TodayInterviewsPopup user={user} branch={branch} blockedByOtherPopup={Boolean(bdayPopupOpen || showTeamBdayPopup || currentAnnouncement)}/>
+            <TodayInterviewsPopup user={user} branch={branch} blockedByOtherPopup={Boolean(bdayPopupOpen || showTeamBdayPopup || currentAnnouncement || showDevTicketPopup)}/>
 
             <button
               type="button"
@@ -732,6 +790,87 @@ export function DashboardShell() {
               >
                 {currentAnnouncement.category === "NEW_JOINER" ? "Welcome to the Team!" : "Acknowledge & Close"}
               </Button>
+            </div>
+          </div>
+        </div>,
+        document.body
+      )}
+      {showDevTicketPopup && typeof document !== "undefined" && createPortal(
+        <div
+          className="fixed inset-0 z-[118] flex items-center justify-center bg-slate-950/65 p-4 backdrop-blur-sm overflow-y-auto"
+          onClick={(e) => {
+              if (e.target === e.currentTarget)
+                  dismissDevTickets(devTickets.map((t) => t._id), false);
+          }}
+        >
+          <div className="relative w-full max-w-xl my-auto rounded-3xl overflow-hidden border border-rose-200/80 dark:border-rose-500/30 bg-white dark:bg-slate-900 shadow-2xl">
+            <button
+              type="button"
+              onClick={() => dismissDevTickets(devTickets.map((t) => t._id), false)}
+              aria-label="Close ticket alert"
+              title="Close"
+              className="absolute top-4 right-4 z-20 w-9 h-9 rounded-full bg-white/20 hover:bg-white/35 text-white flex items-center justify-center transition-colors cursor-pointer ring-1 ring-white/30"
+            >
+              <X className="w-5 h-5"/>
+            </button>
+            <div className="bg-gradient-to-br from-rose-600 via-orange-600 to-amber-500 px-7 pt-7 pb-6 text-center text-white">
+              <div className="inline-flex items-center justify-center w-12 h-12 rounded-2xl bg-white/20 ring-1 ring-white/30 mb-3">
+                <Bug className="w-6 h-6 text-white"/>
+              </div>
+              <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-rose-100">Developer Alert</p>
+              <h2 className="text-2xl font-extrabold mt-1">
+                {devTickets.length === 1 ? "New Employee Ticket Raised!" : `${devTickets.length} New Employee Tickets!`}
+              </h2>
+            </div>
+            <div className="p-6 space-y-4">
+              <div className="space-y-3 max-h-[50vh] overflow-y-auto pr-1">
+                {devTickets.map((t) => {
+                  const isImg = /\.(png|jpe?g)$/i.test(String(t.screenshotKey || ""));
+                  const fileHref = t.screenshotKey ? `/api/files/${encodeURIComponent(t.screenshotKey).replace(/%2F/g, "/")}` : "";
+                  return (
+                    <div key={t._id} className="rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50/80 dark:bg-slate-800/60 p-4 space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-mono text-[11px] font-bold px-2 py-0.5 rounded bg-slate-200/80 dark:bg-slate-700 text-slate-800 dark:text-slate-100">
+                            {t.ticketNumber}
+                          </span>
+                          <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-rose-100 text-rose-700 dark:bg-rose-950/70 dark:text-rose-300">
+                            {t.priority}
+                          </span>
+                          <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                            {String(t.category || "").replace(/_/g, " ")}
+                          </span>
+                        </div>
+                        <span className="text-[11px] text-slate-400">{formatDateOnly(t.createdAt)}</span>
+                      </div>
+                      <p className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+                        Raised by: {t.createdByName} ({t.createdByRole})
+                      </p>
+                      <p className="text-sm text-slate-700 dark:text-slate-200 whitespace-pre-line leading-relaxed">
+                        {t.description}
+                      </p>
+                      {fileHref && (
+                        <a
+                          href={fileHref}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1.5 text-xs font-semibold text-sky-600 dark:text-sky-400 hover:underline pt-1"
+                        >
+                          {isImg ? "View Screenshot" : (t.screenshotName || "View Attachment")} <ExternalLink className="w-3 h-3"/>
+                        </a>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+              <div className="flex flex-wrap items-center justify-end gap-2.5">
+                <Button type="button" variant="outline" onClick={() => dismissDevTickets(devTickets.map((t) => t._id), false)}>
+                  Dismiss
+                </Button>
+                <Button type="button" onClick={() => dismissDevTickets(devTickets.map((t) => t._id), true)} className="bg-rose-600 hover:bg-rose-500 text-white border-0">
+                  <Bug className="w-4 h-4"/> Open Tickets
+                </Button>
+              </div>
             </div>
           </div>
         </div>,

@@ -35,7 +35,7 @@ import {
 } from "../components/ui/primitives";
 import { Pagination } from "../components/ui/pagination";
 import { FileUpload } from "../components/ui/file-upload";
-import { useToast } from "../components/providers";
+import { BRANCH_OPTIONS, useBranch, useToast } from "../components/providers";
 import { apiJson, parseJsonSafe } from "../lib/api";
 import { AUTH_ME_QUERY_OPTIONS } from "../lib/auth-query";
 import { EMPTY_ARRAY, getTodayDate } from "../lib/utils";
@@ -136,6 +136,7 @@ const CATEGORY_THEME = {
 };
 
 const EMPTY_FORM = {
+    branch: "AHMEDABAD",
     title: "",
     category: "GENERAL",
     version: "1.0",
@@ -156,9 +157,11 @@ function fileUrl(key) {
 export default function PoliciesPage() {
     const qc = useQueryClient();
     const { toast } = useToast();
+    const { branch, branchLabel } = useBranch();
 
     const { data: meData } = useQuery(AUTH_ME_QUERY_OPTIONS);
     const role = meData?.user?.role;
+    const isEmployee = role === "EMPLOYEE";
     const canManage = role === "ADMIN" || role === "HR";
 
     const [search, setSearch] = useState("");
@@ -179,11 +182,13 @@ export default function PoliciesPage() {
     const togglingRef = useRef(new Set());
 
     const { data, isLoading, isError, error, refetch } = useQuery({
-        queryKey: ["policies"],
+        queryKey: ["policies", isEmployee ? "self" : branch],
         queryFn: ({ signal }) => apiJson("/api/policies", { signal }),
     });
 
     const policies = data?.policies || EMPTY_ARRAY;
+    const activeBranch = data?.branch || branch;
+    const activeBranchLabel = activeBranch === "CHENNAI" ? "Chennai" : "Ahmedabad";
 
     const filteredPolicies = useMemo(() => {
         const q = deferredSearch.trim().toLowerCase();
@@ -204,7 +209,7 @@ export default function PoliciesPage() {
     function openCreateModal() {
         setEditingPolicy(null);
         setAttachmentBusy(false);
-        setForm({ ...EMPTY_FORM, effectiveDate: getTodayDate() });
+        setForm({ ...EMPTY_FORM, branch: activeBranch, effectiveDate: getTodayDate() });
         setFormOpen(true);
     }
 
@@ -212,6 +217,7 @@ export default function PoliciesPage() {
         setEditingPolicy(policy);
         setAttachmentBusy(false);
         setForm({
+            branch: policy.branch === "CHENNAI" ? "CHENNAI" : "AHMEDABAD",
             title: policy.title || "",
             category: policy.category || "GENERAL",
             version: policy.version || "1.0",
@@ -258,6 +264,7 @@ export default function PoliciesPage() {
                 credentials: "include",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({
+                    branch: form.branch === "CHENNAI" ? "CHENNAI" : "AHMEDABAD",
                     title: form.title.trim(),
                     category: form.category,
                     version: form.version.trim() || "1.0",
@@ -274,10 +281,13 @@ export default function PoliciesPage() {
                 toast(d.error || "Failed to save policy", "error");
                 return;
             }
-            toast(editingPolicy ? "Policy updated" : "Policy published", "success");
+            const savedBranchLabel = form.branch === "CHENNAI" ? "Chennai" : "Ahmedabad";
+            toast(editingPolicy ? `Policy updated (${savedBranchLabel})` : `Policy published for ${savedBranchLabel}`, "success");
             setFormOpen(false);
             setEditingPolicy(null);
             qc.invalidateQueries({ queryKey: ["policies"] });
+            qc.invalidateQueries({ queryKey: ["dashboard"] });
+            qc.invalidateQueries({ queryKey: ["employee-dashboard"] });
         }
         catch (err) {
             toast(err instanceof Error ? err.message : "Failed to save policy", "error");
@@ -370,7 +380,8 @@ export default function PoliciesPage() {
     const activeCount = policies.filter((p) => p.isActive).length;
 
     function handleExportExcel() {
-        exportToExcel("company-policies.xlsx", "Policies", [
+        exportToExcel(`company-policies-${activeBranch.toLowerCase()}.xlsx`, "Policies", [
+            { header: "Branch", value: (p) => (p.branch === "CHENNAI" ? "Chennai" : "Ahmedabad") },
             { header: "Title", key: "title" },
             { header: "Category", key: "category" },
             { header: "Version", value: (p) => p.version || "1.0" },
@@ -394,8 +405,8 @@ export default function PoliciesPage() {
             </h1>
             <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
               {canManage
-                  ? "Publish, update, and manage official company policies across all portals."
-                  : "Review official company policies, guidelines, and downloadable documents."}
+                  ? `Publish, update, and manage official company policies for the ${branchLabel} branch.`
+                  : `Review official ${activeBranchLabel} branch policies, guidelines, and downloadable documents.`}
             </p>
           </div>
           <div className="flex flex-wrap gap-2 shrink-0">
@@ -502,6 +513,13 @@ export default function PoliciesPage() {
 
                       {canManage && (
                         <div className="flex flex-wrap gap-1">
+                          <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                              policy.branch === "CHENNAI"
+                                  ? "bg-violet-100 text-violet-700 dark:bg-violet-950/60 dark:text-violet-300"
+                                  : "bg-sky-100 text-sky-700 dark:bg-sky-950/60 dark:text-sky-300"
+                          }`}>
+                            {policy.branch === "CHENNAI" ? "Chennai" : "Ahmedabad"}
+                          </span>
                           {(policy.targetRoles || []).map((r) => (
                             <span
                               key={r}
@@ -601,6 +619,13 @@ export default function PoliciesPage() {
                   <span className={`px-2.5 py-0.5 rounded-full font-bold ${theme.badge}`}>
                     {theme.label}
                   </span>
+                  <span className={`px-2.5 py-0.5 rounded-full font-bold ${
+                      selectedPolicy.branch === "CHENNAI"
+                          ? "bg-violet-100 text-violet-700 dark:bg-violet-950/60 dark:text-violet-300"
+                          : "bg-sky-100 text-sky-700 dark:bg-sky-950/60 dark:text-sky-300"
+                  }`}>
+                    {selectedPolicy.branch === "CHENNAI" ? "Chennai" : "Ahmedabad"} Branch
+                  </span>
                   <span className="px-2.5 py-0.5 rounded-full font-mono font-semibold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200">
                     Version {selectedPolicy.version || "1.0"}
                   </span>
@@ -674,6 +699,17 @@ export default function PoliciesPage() {
                 />
               </div>
               <div>
+                <Label required>Branch</Label>
+                <Select
+                  value={form.branch}
+                  onChange={(e) => setForm((p) => ({ ...p, branch: e.target.value }))}
+                >
+                  {BRANCH_OPTIONS.map((b) => (
+                    <option key={b.value} value={b.value}>{b.label}</option>
+                  ))}
+                </Select>
+              </div>
+              <div>
                 <Label required>Category</Label>
                 <Select
                   value={form.category}
@@ -684,23 +720,21 @@ export default function PoliciesPage() {
                   ))}
                 </Select>
               </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <Label>Version</Label>
-                  <Input
-                    value={form.version}
-                    onChange={(e) => setForm((p) => ({ ...p, version: e.target.value }))}
-                    placeholder="1.0"
-                  />
-                </div>
-                <div>
-                  <Label>Effective Date</Label>
-                  <Input
-                    type="date"
-                    value={form.effectiveDate}
-                    onChange={(e) => setForm((p) => ({ ...p, effectiveDate: e.target.value }))}
-                  />
-                </div>
+              <div>
+                <Label>Version</Label>
+                <Input
+                  value={form.version}
+                  onChange={(e) => setForm((p) => ({ ...p, version: e.target.value }))}
+                  placeholder="1.0"
+                />
+              </div>
+              <div>
+                <Label>Effective Date</Label>
+                <Input
+                  type="date"
+                  value={form.effectiveDate}
+                  onChange={(e) => setForm((p) => ({ ...p, effectiveDate: e.target.value }))}
+                />
               </div>
             </div>
 

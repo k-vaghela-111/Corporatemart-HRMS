@@ -21,6 +21,11 @@ exports.getOptionalUser = getOptionalUser;
 exports.requireAuth = requireAuth;
 exports.requireRole = requireRole;
 exports.loadActiveUserMeta = loadActiveUserMeta;
+exports.isDeveloperUser = isDeveloperUser;
+exports.DEVELOPER_EMAIL = String(process.env.DEVELOPER_EMAIL || "karmrajsinh.vaghela@corporatemart.com").trim().toLowerCase();
+function isDeveloperUser(user) {
+    return Boolean(user?.email && String(user.email).trim().toLowerCase() === exports.DEVELOPER_EMAIL);
+}
 const jsonwebtoken_1 = __importDefault(require("jsonwebtoken"));
 const db_1 = require("./db");
 const cache_1 = require("./cache");
@@ -178,6 +183,7 @@ async function resolveUserFromRefreshCookie(req, res) {
         name: user.name,
         role: user.role,
         employeeId: user.employeeId ? String(user.employeeId) : undefined,
+        isDeveloper: isDeveloperUser(user),
     };
     const rememberMe = decoded.remember !== false;
     setAuthCookies(res, payload, { rememberMe }, req);
@@ -204,6 +210,7 @@ async function resolveAuthenticatedUser(req, res) {
         ...user,
         role: meta.role || user.role,
         employeeId: meta.employeeId ?? user.employeeId,
+        isDeveloper: isDeveloperUser(user),
     };
 }
 

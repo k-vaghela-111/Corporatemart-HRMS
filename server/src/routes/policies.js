@@ -5,9 +5,11 @@ const zod_1 = require("zod");
 const db_1 = require("../lib/db");
 const auth_1 = require("../lib/auth");
 const Policy_1 = require("../models/Policy");
+const Employee_1 = require("../models/Employee");
 const audit_1 = require("../lib/audit");
 const cache_1 = require("../lib/cache");
 const route_utils_1 = require("../lib/route-utils");
+const branch_1 = require("../lib/branch");
 
 const router = (0, express_1.Router)();
 
@@ -26,6 +28,7 @@ const POLICY_CATEGORIES = [
 const POLICY_ROLES = ["ADMIN", "HR", "ACCOUNTS", "EMPLOYEE"];
 
 const createPolicySchema = zod_1.z.object({
+    branch: zod_1.z.enum(branch_1.BRANCHES).optional(),
     title: zod_1.z.string().trim().min(2, "Title is required").max(180),
     category: zod_1.z.enum(POLICY_CATEGORIES).optional().default("GENERAL"),
     summary: zod_1.z.string().trim().max(400).optional().default(""),
@@ -38,6 +41,7 @@ const createPolicySchema = zod_1.z.object({
 });
 
 const updatePolicySchema = zod_1.z.object({
+    branch: zod_1.z.enum(branch_1.BRANCHES).optional(),
     title: zod_1.z.string().trim().min(2).max(180).optional(),
     category: zod_1.z.enum(POLICY_CATEGORIES).optional(),
     summary: zod_1.z.string().trim().max(400).optional(),
@@ -53,18 +57,40 @@ const updatePolicySchema = zod_1.z.object({
 router.get("/", (0, auth_1.requireRole)(POLICY_ROLES), (0, route_utils_1.asyncHandler)(async (req, res) => {
     await (0, db_1.connectDB)();
     const canManage = req.user.role === "ADMIN" || req.user.role === "HR";
-    const filter = canManage
+    let branch;
+    if (req.user.role === "EMPLOYEE") {
+        if (!req.user.employeeId) {
+            res.json({ policies: [], branch: branch_1.DEFAULT_BRANCH });
+            return;
+        }
+        const emp = await Employee_1.Employee.findOne({ _id: req.user.employeeId, deletedAt: null })
+            .select("branch")
+            .lean();
+        if (!emp) {
+            res.json({ policies: [], branch: branch_1.DEFAULT_BRANCH });
+            return;
+        }
+        branch = (0, branch_1.normalizeBranch)(emp.branch);
+    }
+    else {
+        branch = (0, branch_1.getRequestBranch)(req);
+    }
+    const baseFilter = canManage
         ? { deletedAt: null }
         : {
             deletedAt: null,
             isActive: true,
             targetRoles: req.user.role,
         };
-    const policies = await Policy_1.Policy.find(filter)
+    const rawPolicies = await Policy_1.Policy.find((0, branch_1.mergeBranchFilter)(baseFilter, branch))
         .sort({ isActive: -1, updatedAt: -1 })
         .limit(100)
         .lean();
-    res.json({ policies });
+    const policies = rawPolicies.map((p) => ({
+        ...p,
+        branch: (0, branch_1.normalizeBranch)(p.branch),
+    }));
+    res.json({ policies, branch });
 }));
 
 router.post("/", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route_utils_1.asyncHandler)(async (req, res) => {
@@ -78,8 +104,12 @@ router.post("/", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route_utils_1.asy
         return;
     }
     await (0, db_1.connectDB)();
+    const branch = parsed.data.branch
+        ? (0, branch_1.normalizeBranch)(parsed.data.branch)
+        : (0, branch_1.getRequestBranch)(req);
     const created = await Policy_1.Policy.create({
         ...parsed.data,
+        branch,
         isActive: true,
         createdBy: req.user.userId,
         createdByName: req.user.name || req.user.role,
@@ -89,7 +119,7 @@ router.post("/", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route_utils_1.asy
         action: "POLICY_CREATED",
         entityType: "Policy",
         entityId: String(created._id),
-        details: { title: created.title, category: created.category, version: created.version, targetRoles: created.targetRoles },
+        details: { title: created.title, branch: created.branch, category: created.category, version: created.version, targetRoles: created.targetRoles },
     });
     (0, cache_1.invalidateDashboardCache)();
     res.status(201).json({ policy: created });
@@ -126,7 +156,7 @@ router.patch("/:id", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route_utils_1
         action: "POLICY_UPDATED",
         entityType: "Policy",
         entityId: String(doc._id),
-        details: { title: doc.title, updatedFields: Object.keys(parsed.data) },
+        details: { title: doc.title, branch: doc.branch, updatedFields: Object.keys(parsed.data) },
     });
     (0, cache_1.invalidateDashboardCache)();
     res.json({ policy: doc });

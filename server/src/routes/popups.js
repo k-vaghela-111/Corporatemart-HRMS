@@ -7,6 +7,7 @@ const auth_1 = require("../lib/auth");
 const Announcement_1 = require("../models/Announcement");
 const Employee_1 = require("../models/Employee");
 const User_1 = require("../models/User");
+const Ticket_1 = require("../models/Ticket");
 const utils_1 = require("../lib/utils");
 const cache_1 = require("../lib/cache");
 const audit_1 = require("../lib/audit");
@@ -27,7 +28,8 @@ router.get("/active", auth_1.requireAuth, async (req, res) => {
     (0, onboarding_welcome_1.processScheduledOnboardingDispatches)().catch(() => null);
 
     const now = new Date();
-    const [announcements, todayBirthdays] = await Promise.all([
+    const isDeveloper = Boolean(req.user.isDeveloper);
+    const [announcements, todayBirthdays, devTickets, devOpenTicketsCount] = await Promise.all([
         Announcement_1.Announcement.find({
             deletedAt: null,
             isActive: true,
@@ -81,6 +83,21 @@ router.get("/active", auth_1.requireAuth, async (req, res) => {
             }
             return list;
         }),
+        isDeveloper
+            ? Ticket_1.Ticket.find({
+                deletedAt: null,
+                status: "OPEN",
+                devPopupSeenAt: null,
+                createdBy: { $ne: req.user.userId },
+            })
+                .select("ticketNumber title category priority status description screenshotKey screenshotName createdByName createdByRole createdByEmail createdAt")
+                .sort({ createdAt: -1 })
+                .limit(10)
+                .lean()
+            : Promise.resolve([]),
+        isDeveloper
+            ? Ticket_1.Ticket.countDocuments({ deletedAt: null, status: { $in: ["OPEN", "IN_PROGRESS"] } })
+            : Promise.resolve(0),
     ]);
 
     const otherBirthdays = todayBirthdays.filter((b) => {
@@ -95,6 +112,8 @@ router.get("/active", auth_1.requireAuth, async (req, res) => {
         date: dateStr,
         announcements,
         teamBirthdays: otherBirthdays,
+        devTickets: isDeveloper ? devTickets : [],
+        devOpenTicketsCount: isDeveloper ? devOpenTicketsCount : 0,
     });
 });
 

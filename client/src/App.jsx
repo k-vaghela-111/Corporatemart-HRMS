@@ -84,6 +84,18 @@ function RoleGate({ allowedRoles, children }) {
     return <>{children}</>;
 }
 
+function DeveloperGate({ children }) {
+    const { data } = useAuthMe();
+    const user = data?.user;
+    if (!user || !ALL_ROLES.includes(user.role)) {
+        return <Navigate to="/login" replace/>;
+    }
+    if (!user.isDeveloper) {
+        return <Navigate to={defaultHomeForRole(user.role)} replace/>;
+    }
+    return <>{children}</>;
+}
+
 function RootRedirect() {
     const { data, isLoading, isError, isFetching, refetch } = useAuthMe();
     if (isLoading)
@@ -224,6 +236,9 @@ export default function App() {
               <Route path="/announcements" element={<AnnouncementsPage />}/>
               <Route path="/policies" element={<PoliciesPage />}/>
               <Route path="/tickets" element={<TicketsPage />}/>
+              <Route path="/dev-tickets" element={<DeveloperGate>
+                    <TicketsPage devMode/>
+                  </DeveloperGate>}/>
               <Route path="/profile" element={<ProfilePage />}/>
             </Route>
           </Routes>

@@ -36,6 +36,7 @@ const TicketSchema = new mongoose_1.Schema({
     screenshotKey: { type: String, trim: true, maxlength: 350, default: "" },
     screenshotName: { type: String, trim: true, maxlength: 200, default: "" },
     resolutionNote: { type: String, trim: true, maxlength: 3000, default: "" },
+    devPopupSeenAt: { type: Date, default: null },
     createdBy: { type: mongoose_1.Schema.Types.ObjectId, ref: "User", required: true, index: true },
     createdByName: { type: String, default: "User" },
     createdByEmail: { type: String, default: "" },

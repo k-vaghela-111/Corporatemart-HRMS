@@ -5,8 +5,6 @@ import {
     Mail,
     Phone,
     Calendar,
-    ShieldCheck,
-    KeyRound,
     Briefcase,
     MapPin,
     Save,
@@ -26,7 +24,6 @@ import {
     Input,
     Label,
     Modal,
-    PasswordInput,
     Select,
     StatusBadge,
     Textarea,
@@ -67,7 +64,6 @@ export default function ProfilePage() {
     const uploadingDocFieldsRef = useRef(new Set());
     const savingDocsRef = useRef(false);
     const savingProfileRef = useRef(false);
-    const savingPwdRef = useRef(false);
     const markDirty = () => { dirtyRef.current = true; };
 
     useEffect(() => () => {
@@ -127,11 +123,6 @@ export default function ProfilePage() {
 
     const [savingProfile, setSavingProfile] = useState(false);
     const [confirmSaveOpen, setConfirmSaveOpen] = useState(false);
-
-    const [currentPassword, setCurrentPassword] = useState("");
-    const [newPassword, setNewPassword] = useState("");
-    const [confirmPassword, setConfirmPassword] = useState("");
-    const [savingPwd, setSavingPwd] = useState(false);
 
     const hasModalUploadBusy = docsBusyFields.size > 0;
 
@@ -484,43 +475,6 @@ export default function ProfilePage() {
         setConfirmSaveOpen(true);
     }
 
-    async function handleChangePassword(e) {
-        e.preventDefault();
-        if (savingPwdRef.current)
-            return;
-        if (newPassword !== confirmPassword) {
-            toast("New password and confirm password do not match", "error");
-            return;
-        }
-        savingPwdRef.current = true;
-        setSavingPwd(true);
-        try {
-            const res = await fetch("/api/auth/change-password", {
-                method: "POST",
-                credentials: "include",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ currentPassword, newPassword }),
-            });
-            const out = await parseJsonSafe(res);
-            if (!res.ok) {
-                toast(out.error || "Failed to change password", "error");
-                return;
-            }
-            toast("Password updated successfully", "success");
-            setCurrentPassword("");
-            setNewPassword("");
-            setConfirmPassword("");
-            qc.invalidateQueries({ queryKey: ["auth-profile"] });
-        }
-        catch {
-            toast("Network error while updating password. Please try again.", "error");
-        }
-        finally {
-            savingPwdRef.current = false;
-            setSavingPwd(false);
-        }
-    }
-
     if (isLoading) {
         return <BrandedLoader label="Loading your profile..."/>;
     }
@@ -553,8 +507,8 @@ export default function ProfilePage() {
             <h1 className="text-2xl font-bold tracking-tight">My Profile &amp; Documents</h1>
             <p className="text-sm text-slate-500">
               {emp
-                  ? "Update your personal details, family, education, bank & KYC info, upload all documents, and manage your password."
-                  : "View your account details, update contact information, and manage your login password."}
+                  ? "Update your personal details, family, education, bank & KYC info, and upload all documents."
+                  : "View your account details and update contact information."}
             </p>
           </div>
           <StatusBadge status={profile.role}/>
@@ -617,8 +571,8 @@ export default function ProfilePage() {
           </div>
         </Card>
 
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          <div className="lg:col-span-2 space-y-6">
+        <div className="space-y-6">
+          <div className="space-y-6">
             <Card className="p-5 sm:p-6">
               <div className="flex items-center gap-2 mb-5">
                 <UserCircle className="w-5 h-5 text-sky-600"/>
@@ -937,49 +891,6 @@ export default function ProfilePage() {
                 </div>
               </Card>
             )}
-          </div>
-
-          <div className="space-y-6">
-            <Card className="p-5 sm:p-6">
-              <div className="flex items-center gap-2 mb-4">
-                <ShieldCheck className="w-5 h-5 text-emerald-600"/>
-                <h3 className="text-base font-bold">Password &amp; Security</h3>
-              </div>
-              <div className="mb-5 pb-4 border-b border-slate-200/80 dark:border-slate-800">
-                <Label>Saved Current Password</Label>
-                {profile.currentPassword ? (
-                  <PasswordInput value={profile.currentPassword} readOnly className="bg-slate-50 dark:bg-slate-900 font-mono"/>
-                ) : (
-                  <p className="text-xs text-slate-500 dark:text-slate-400">
-                    Sign out and sign back in (or update your password below) to display your saved current password here.
-                  </p>
-                )}
-              </div>
-              <p className="text-xs text-slate-500 mb-4">
-                Update your login password below. Use the eye icon to verify before saving.
-              </p>
-              <form onSubmit={handleChangePassword} className="space-y-4">
-                <div>
-                  <Label required>Current Password</Label>
-                  <PasswordInput value={currentPassword} onChange={(e) => setCurrentPassword(e.target.value)} placeholder="Enter current password" required/>
-                </div>
-                <div>
-                  <Label required>New Password (min 6 chars)</Label>
-                  <PasswordInput value={newPassword} onChange={(e) => setNewPassword(e.target.value)} placeholder="Enter new password" minLength={6} required/>
-                </div>
-                <div>
-                  <Label required>Confirm New Password</Label>
-                  <PasswordInput value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} placeholder="Re-enter new password" minLength={6} required/>
-                  {confirmPassword && newPassword !== confirmPassword && (
-                    <p className="text-xs text-rose-600 mt-1">Passwords do not match</p>
-                  )}
-                </div>
-                <Button type="submit" className="w-full" disabled={savingPwd} loading={savingPwd}>
-                  {!savingPwd && <KeyRound className="w-4 h-4"/>}
-                  {savingPwd ? "Updating..." : "Update Password"}
-                </Button>
-              </form>
-            </Card>
           </div>
         </div>
 

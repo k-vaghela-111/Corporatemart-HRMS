@@ -13,10 +13,17 @@ function calcDaysBetween(fromStr, toStr) {
     return Math.max(1, Math.round(diff) + 1);
 }
 
+function formatLeaveType(l) {
+    if (!l)
+        return "";
+    return l.leaveType === "CUSTOM" && l.customLeaveType ? l.customLeaveType : l.leaveType;
+}
+
 export default function EmployeeLeavesPage() {
     const qc = useQueryClient();
     const { toast } = useToast();
     const [leaveType, setLeaveType] = useState("CASUAL");
+    const [customLeaveType, setCustomLeaveType] = useState("");
     const [fromDate, setFromDate] = useState(getTodayDate());
     const [toDate, setToDate] = useState(getTodayDate());
     const [days, setDays] = useState(1);
@@ -46,6 +53,10 @@ export default function EmployeeLeavesPage() {
 
     function handleFormSubmit(e) {
         e.preventDefault();
+        if (leaveType === "CUSTOM" && customLeaveType.trim().length < 2) {
+            toast("Please enter a custom leave type", "error");
+            return;
+        }
         if (!fromDate || !toDate || toDate < fromDate) {
             toast("To date cannot be earlier than From date", "error");
             return;
@@ -69,6 +80,7 @@ export default function EmployeeLeavesPage() {
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({
                     leaveType,
+                    customLeaveType: leaveType === "CUSTOM" ? customLeaveType.trim() : "",
                     fromDate,
                     toDate,
                     days: Number(days),
@@ -82,6 +94,7 @@ export default function EmployeeLeavesPage() {
             }
             toast("Advance leave request submitted to HR & Admin!", "success");
             setConfirmOpen(false);
+            setCustomLeaveType("");
             setReason("");
             qc.invalidateQueries({ queryKey: ["leaves"] });
             qc.invalidateQueries({ queryKey: ["bdm-report"] });
@@ -134,13 +147,27 @@ export default function EmployeeLeavesPage() {
             <form onSubmit={handleFormSubmit} className="space-y-4">
               <div>
                 <Label required>Leave Type</Label>
-                <Select value={leaveType} onChange={(e) => setLeaveType(e.target.value)}>
-                  <option value="CASUAL">Casual Leave (Paid)</option>
-                  <option value="SICK">Sick Leave (Paid)</option>
-                  <option value="EARNED">Earned Leave (Paid)</option>
+                <Select value={leaveType} onChange={(e) => { setLeaveType(e.target.value); if (e.target.value !== "CUSTOM") setCustomLeaveType(""); }}>
+                  <option value="CASUAL">Casual Leave</option>
+                  <option value="SICK">Sick Leave</option>
+                  <option value="EARNED">Earned Leave</option>
                   <option value="UNPAID">Unpaid Leave (LWP)</option>
+                  <option value="CUSTOM">Custom Leave Type</option>
                 </Select>
               </div>
+              {leaveType === "CUSTOM" && (
+                <div>
+                  <Label required>Custom Leave Type</Label>
+                  <Input
+                    value={customLeaveType}
+                    onChange={(e) => setCustomLeaveType(e.target.value)}
+                    placeholder="e.g. Emergency, Marriage, Bereavement..."
+                    maxLength={60}
+                    minLength={2}
+                    required
+                  />
+                </div>
+              )}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <Label required>From Date</Label>
@@ -193,7 +220,7 @@ export default function EmployeeLeavesPage() {
                     <tr><td colSpan={6} className="px-4 py-10 text-center text-slate-500">No leave requests submitted yet.</td></tr>
                   ) : leaves.map((l) => (
                     <tr key={l._id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/35">
-                      <td className="px-4 py-3 font-semibold text-xs">{l.leaveType}</td>
+                      <td className="px-4 py-3 font-semibold text-xs">{formatLeaveType(l)}</td>
                       <td className="px-4 py-3 font-mono text-xs whitespace-nowrap">
                         {l.fromDate === l.toDate ? l.fromDate : `${l.fromDate} → ${l.toDate}`}
                       </td>
@@ -221,7 +248,7 @@ export default function EmployeeLeavesPage() {
           open={confirmOpen}
           onClose={() => { if (!submitting) setConfirmOpen(false); }}
           title="Confirm Advance Leave Request"
-          message={`Submit ${leaveType} leave request from ${fromDate} to ${toDate} (${days} day(s)) to HR for approval?${hasDaysMismatch ? ` Note: date span is ${expectedSpan} day(s).` : ""}`}
+          message={`Submit ${leaveType === "CUSTOM" ? customLeaveType.trim() || "Custom" : leaveType} leave request from ${fromDate} to ${toDate} (${days} day(s)) to HR for approval?${hasDaysMismatch ? ` Note: date span is ${expectedSpan} day(s).` : ""}`}
           confirmLabel="Submit Leave"
           loading={submitting}
           onConfirm={executeSubmitLeave}

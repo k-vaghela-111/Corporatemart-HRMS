@@ -11,6 +11,12 @@ exports.Policy = void 0;
 const mongoose_1 = __importStar(require("mongoose"));
 
 const PolicySchema = new mongoose_1.Schema({
+    branch: {
+        type: String,
+        enum: ["AHMEDABAD", "CHENNAI"],
+        default: "AHMEDABAD",
+        index: true,
+    },
     title: { type: String, required: true, trim: true, maxlength: 180 },
     category: {
         type: String,
@@ -37,6 +43,7 @@ const PolicySchema = new mongoose_1.Schema({
 }, { timestamps: true });
 
 PolicySchema.index({ deletedAt: 1, isActive: 1, createdAt: -1 });
+PolicySchema.index({ deletedAt: 1, branch: 1, isActive: 1, createdAt: -1 });
 PolicySchema.index({ targetRoles: 1, isActive: 1 });
 PolicySchema.index({ category: 1, deletedAt: 1 });
 

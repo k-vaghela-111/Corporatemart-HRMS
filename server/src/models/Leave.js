@@ -44,8 +44,14 @@ const LeaveSchema = new mongoose_1.Schema({
     },
     leaveType: {
         type: String,
-        enum: ["CASUAL", "SICK", "EARNED", "UNPAID"],
+        enum: ["CASUAL", "SICK", "EARNED", "UNPAID", "CUSTOM"],
         required: true,
+    },
+    customLeaveType: {
+        type: String,
+        trim: true,
+        maxlength: 60,
+        default: "",
     },
     fromDate: { type: String, required: true },
     toDate: { type: String, required: true },

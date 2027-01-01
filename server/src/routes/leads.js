@@ -164,6 +164,15 @@ function stripHtmlToText(html) {
 }
 
 function getLogoBufferForEmail(settings, companyLogoBuffer) {
+    try {
+        const emailLogoPath = path_1.default.resolve(__dirname, "../assets/corporate-mart-logo-email.png");
+        if (fs_1.default.existsSync(emailLogoPath)) {
+            return fs_1.default.readFileSync(emailLogoPath);
+        }
+    }
+    catch {
+        // fallback below
+    }
     if (companyLogoBuffer)
         return companyLogoBuffer;
     try {

@@ -11,6 +11,9 @@ const rate_limit_1 = require("../lib/rate-limit");
 const route_utils_1 = require("../lib/route-utils");
 const db_1 = require("../lib/db");
 const Settings_1 = require("../models/Settings");
+const Employee_1 = require("../models/Employee");
+const Policy_1 = require("../models/Policy");
+const branch_1 = require("../lib/branch");
 const router = (0, express_1.Router)();
 const upload = (0, multer_1.default)({
     storage: multer_1.default.memoryStorage(),
@@ -122,13 +125,33 @@ router.get("/*", async (req, res) => {
         if (!hasValidSig && user) {
             if (key.startsWith("tickets/") &&
                 user.role !== "ADMIN" &&
+                !user.isDeveloper &&
                 !key.startsWith(`tickets/${user.userId}-`)) {
                 res.status(403).json({ error: "Forbidden" });
                 return;
             }
+            if (user.role === "EMPLOYEE" && key.startsWith("policies/")) {
+                await (0, db_1.connectDB)();
+                const emp = user.employeeId
+                    ? await Employee_1.Employee.findOne({ _id: user.employeeId, deletedAt: null }).select("branch").lean()
+                    : null;
+                if (!emp) {
+                    res.status(403).json({ error: "Forbidden" });
+                    return;
+                }
+                const empBranch = (0, branch_1.normalizeBranch)(emp.branch);
+                const allowedPolicy = await Policy_1.Policy.exists(
+                    (0, branch_1.mergeBranchFilter)({ deletedAt: null, isActive: true, targetRoles: "EMPLOYEE", attachmentKey: key }, empBranch)
+                );
+                if (!allowedPolicy) {
+                    res.status(403).json({ error: "Forbidden" });
+                    return;
+                }
+            }
             if (user.role === "EMPLOYEE" &&
                 !key.startsWith("company/") &&
                 !key.startsWith("policies/") &&
+                !(user.isDeveloper && key.startsWith("tickets/")) &&
                 !key.startsWith(`tickets/${user.userId}-`) &&
                 (!user.employeeId || !key.includes(user.employeeId))) {
                 res.status(403).json({ error: "Forbidden" });

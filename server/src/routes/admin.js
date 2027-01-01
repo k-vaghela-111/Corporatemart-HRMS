@@ -197,7 +197,7 @@ router.get("/dashboard", auth_1.requireAuth, (0, route_utils_1.asyncHandler)(asy
         }));
         const [upcomingHolidays, activePoliciesCount, activeAnnouncementsCount, openTicketsCount, myOpenTicketsCount] = await Promise.all([
             Holiday_1.Holiday.find({ date: { $gte: today } }).sort({ date: 1 }).limit(4).select("name date isOptional").lean(),
-            Policy_1.Policy.countDocuments({ deletedAt: null, isActive: true, targetRoles: "ACCOUNTS" }),
+            Policy_1.Policy.countDocuments((0, branch_1.mergeBranchFilter)({ deletedAt: null, isActive: true, targetRoles: "ACCOUNTS" }, branch)),
             Announcement_1.Announcement.countDocuments({ deletedAt: null, isActive: true, targetRoles: "ACCOUNTS", $or: [{ expiresAt: null }, { expiresAt: { $gt: new Date() } }] }),
             Ticket_1.Ticket.countDocuments({ deletedAt: null, status: { $in: ["OPEN", "IN_PROGRESS"] } }),
             Ticket_1.Ticket.countDocuments({ deletedAt: null, createdBy: user.userId, status: { $in: ["OPEN", "IN_PROGRESS"] } }),
@@ -274,11 +274,11 @@ router.get("/dashboard", auth_1.requireAuth, (0, route_utils_1.asyncHandler)(asy
                 .sort({ createdAt: -1 })
                 .limit(5)
                 .populate("employeeId", "personal.fullName employeeCode")
-                .select("employeeId leaveType fromDate toDate days reason status createdAt")
+                .select("employeeId leaveType customLeaveType fromDate toDate days reason status createdAt")
                 .lean()
             : Promise.resolve([]),
         Holiday_1.Holiday.find({ date: { $gte: today } }).sort({ date: 1 }).limit(4).select("name date isOptional").lean(),
-        Policy_1.Policy.countDocuments({ deletedAt: null, isActive: true, targetRoles: user.role }),
+        Policy_1.Policy.countDocuments((0, branch_1.mergeBranchFilter)({ deletedAt: null, isActive: true, targetRoles: user.role }, branch)),
         Announcement_1.Announcement.countDocuments({ deletedAt: null, isActive: true, targetRoles: user.role, $or: [{ expiresAt: null }, { expiresAt: { $gt: new Date() } }] }),
         Ticket_1.Ticket.countDocuments({ deletedAt: null, status: "OPEN" }),
         Ticket_1.Ticket.countDocuments({ deletedAt: null, status: "IN_PROGRESS" }),
@@ -448,7 +448,7 @@ router.get("/dashboard", auth_1.requireAuth, (0, route_utils_1.asyncHandler)(asy
             _id: l._id,
             employeeName: l.employeeId?.personal?.fullName || "Employee",
             employeeCode: l.employeeId?.employeeCode || "",
-            leaveType: l.leaveType,
+            leaveType: l.leaveType === "CUSTOM" && l.customLeaveType ? l.customLeaveType : l.leaveType,
             fromDate: l.fromDate,
             toDate: l.toDate,
             days: l.days,
@@ -746,7 +746,7 @@ router.get("/dashboard/drilldown", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0,
                 code: l.employeeId?.employeeCode || "-",
                 name: l.employeeId?.personal?.fullName || "Employee",
                 department: l.employeeId?.employment?.department || "-",
-                role: l.leaveType || "-",
+                role: (l.leaveType === "CUSTOM" && l.customLeaveType ? l.customLeaveType : l.leaveType) || "-",
                 date: `${l.fromDate} → ${l.toDate} (${l.days}d)`,
                 note: l.reason || "",
                 status: l.status,
@@ -786,10 +786,14 @@ router.get("/dashboard/employee", (0, auth_1.requireRole)(["EMPLOYEE"]), (0, rou
     const today = (0, utils_1.getTodayDate)();
     const empId = req.user.employeeId || null;
 
-    const [employee, monthAtt, leaves, slips, upcomingHolidays, announcements, activePoliciesCount, tickets] = await Promise.all([
-        empId ? Employee_1.Employee.findById(empId).select("employeeCode personal.fullName employment.department employment.designation employment.dateOfJoining employment.workMode status").lean() : Promise.resolve(null),
+    const employee = empId
+        ? await Employee_1.Employee.findById(empId).select("branch employeeCode personal.fullName employment.department employment.designation employment.dateOfJoining employment.workMode status").lean()
+        : null;
+    const empBranch = employee ? (0, branch_1.normalizeBranch)(employee.branch) : null;
+
+    const [monthAtt, leaves, slips, upcomingHolidays, announcements, activePoliciesCount, tickets] = await Promise.all([
         empId ? Attendance_1.Attendance.find({ employeeId: empId, month: currentMonth }).select("date status").lean() : Promise.resolve([]),
-        empId ? Leave_1.Leave.find({ employeeId: empId }).sort({ createdAt: -1 }).limit(8).select("leaveType fromDate toDate days status reason createdAt").lean() : Promise.resolve([]),
+        empId ? Leave_1.Leave.find({ employeeId: empId }).sort({ createdAt: -1 }).limit(8).select("leaveType customLeaveType fromDate toDate days status reason createdAt").lean() : Promise.resolve([]),
         empId ? PayrollItem_1.PayrollItem.find({ employeeId: empId, deletedAt: null, paymentStatus: "PAID" }).sort({ month: -1 }).limit(4).select("month netPayPaise grossEarnedPaise paymentStatus paymentDate").lean() : Promise.resolve([]),
         Holiday_1.Holiday.find({ date: { $gte: today } }).sort({ date: 1 }).limit(5).select("name date isOptional").lean(),
         Announcement_1.Announcement.find({
@@ -798,7 +802,9 @@ router.get("/dashboard/employee", (0, auth_1.requireRole)(["EMPLOYEE"]), (0, rou
             targetRoles: "EMPLOYEE",
             $or: [{ expiresAt: null }, { expiresAt: { $gt: new Date() } }],
         }).sort({ createdAt: -1 }).limit(4).select("title category eventDate message createdAt").lean(),
-        Policy_1.Policy.countDocuments({ deletedAt: null, isActive: true, targetRoles: "EMPLOYEE" }),
+        empBranch
+            ? Policy_1.Policy.countDocuments((0, branch_1.mergeBranchFilter)({ deletedAt: null, isActive: true, targetRoles: "EMPLOYEE" }, empBranch))
+            : Promise.resolve(0),
         Ticket_1.Ticket.find({ deletedAt: null, createdBy: req.user.userId }).sort({ createdAt: -1 }).limit(5).select("ticketNumber title status priority createdAt").lean(),
     ]);
 
@@ -871,7 +877,10 @@ router.get("/dashboard/employee", (0, auth_1.requireRole)(["EMPLOYEE"]), (0, rou
         },
         attSummary: { ...attSummary, attendancePct },
         leaveSummary,
-        recentLeaves: leaves.slice(0, 4),
+        recentLeaves: leaves.slice(0, 4).map((l) => ({
+            ...l,
+            leaveType: l.leaveType === "CUSTOM" && l.customLeaveType ? l.customLeaveType : l.leaveType,
+        })),
         recentSlips: slips,
         upcomingHolidays,
         announcements,

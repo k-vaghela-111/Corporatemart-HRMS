@@ -10,6 +10,12 @@ import { exportToExcel } from "../lib/export-excel";
 
 const PAGE_SIZE = 10;
 
+function formatLeaveType(l) {
+    if (!l)
+        return "";
+    return l.leaveType === "CUSTOM" && l.customLeaveType ? l.customLeaveType : l.leaveType;
+}
+
 export default function LeaveRequestsPage() {
     const qc = useQueryClient();
     const { toast } = useToast();
@@ -61,7 +67,7 @@ export default function LeaveRequestsPage() {
                 return false;
             if (deferredSearch.trim()) {
                 const q = deferredSearch.trim().toLowerCase();
-                if (!`${l.employeeId?.employeeCode || ""} ${l.employeeId?.personal?.fullName || ""} ${l.reason || ""}`.toLowerCase().includes(q))
+                if (!`${l.employeeId?.employeeCode || ""} ${l.employeeId?.personal?.fullName || ""} ${l.customLeaveType || ""} ${l.reason || ""}`.toLowerCase().includes(q))
                     return false;
             }
             return true;
@@ -111,7 +117,7 @@ export default function LeaveRequestsPage() {
             { header: "Emp ID", value: (l) => l.employeeId?.employeeCode || "" },
             { header: "Employee Name", value: (l) => l.employeeId?.personal?.fullName || "" },
             { header: "Department", value: (l) => l.employeeId?.employment?.department || "" },
-            { header: "Leave Type", key: "leaveType" },
+            { header: "Leave Type", value: (l) => formatLeaveType(l) },
             { header: "From Date", key: "fromDate" },
             { header: "To Date", key: "toDate" },
             { header: "Days", key: "days" },
@@ -173,6 +179,7 @@ export default function LeaveRequestsPage() {
                 <option value="SICK">Sick</option>
                 <option value="EARNED">Earned</option>
                 <option value="UNPAID">Unpaid</option>
+                <option value="CUSTOM">Custom</option>
               </Select>
               <Select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="xl:w-36">
                 <option value="ALL">All Status</option>
@@ -236,7 +243,7 @@ export default function LeaveRequestsPage() {
                       </td>
                       <td className="px-4 py-3.5">
                         <span className="inline-block px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-[11px] font-bold text-slate-700 dark:text-slate-300">
-                          {l.leaveType}
+                          {formatLeaveType(l)}
                         </span>
                         {l.reason && <p className="text-xs text-slate-500 mt-1 max-w-xs">{l.reason}</p>}
                       </td>
@@ -289,7 +296,7 @@ export default function LeaveRequestsPage() {
                   {approveModalLeave.employeeId?.personal?.fullName || "Employee"} ({approveModalLeave.employeeId?.employeeCode})
                 </p>
                 <p className="text-slate-600 dark:text-slate-300">
-                  {approveModalLeave.leaveType} · {approveModalLeave.fromDate} to {approveModalLeave.toDate} ({approveModalLeave.days} day(s))
+                  {formatLeaveType(approveModalLeave)} · {approveModalLeave.fromDate} to {approveModalLeave.toDate} ({approveModalLeave.days} day(s))
                 </p>
                 <p className="text-slate-500">Reason: {approveModalLeave.reason}</p>
               </div>
@@ -331,7 +338,7 @@ export default function LeaveRequestsPage() {
           open={Boolean(rejectTarget)}
           onClose={() => { if (!rejectingLeave) setRejectTarget(null); }}
           title="Reject Leave Request?"
-          message={`Reject ${rejectTarget?.leaveType} leave (${rejectTarget?.days} day(s)) for ${rejectTarget?.employeeId?.personal?.fullName || "employee"}?`}
+          message={`Reject ${formatLeaveType(rejectTarget)} leave (${rejectTarget?.days} day(s)) for ${rejectTarget?.employeeId?.personal?.fullName || "employee"}?`}
           confirmLabel="Reject Leave"
           variant="danger"
           loading={rejectingLeave}

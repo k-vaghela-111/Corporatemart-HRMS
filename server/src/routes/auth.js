@@ -46,13 +46,14 @@ async function enrichUserBirthday(userPayload) {
         }
         return {
             ...userPayload,
+            isDeveloper: (0, auth_1.isDeveloperUser)(userPayload),
             isBirthdayToday,
             profilePhotoUrl,
             companyName: settingsDoc?.companyName || "CorporateMart",
         };
     }
     catch {
-        return { ...userPayload, isBirthdayToday: false, companyName: "CorporateMart" };
+        return { ...userPayload, isDeveloper: (0, auth_1.isDeveloperUser)(userPayload), isBirthdayToday: false, companyName: "CorporateMart" };
     }
 }
 const MAX_FAILED_ATTEMPTS = 5;
@@ -159,6 +160,7 @@ router.get("/me", async (req, res) => {
             name: accessUser.name,
             role: meta.role || accessUser.role,
             employeeId: meta.employeeId ?? accessUser.employeeId,
+            isDeveloper: (0, auth_1.isDeveloperUser)(accessUser),
         };
         // Rolling 30-day renewal: refresh persistent cookies when older than 12 hours
         const tokenAgeSec = accessUser.iat ? (Math.floor(Date.now() / 1000) - accessUser.iat) : Infinity;
@@ -216,20 +218,11 @@ const safeDocKeySchema = zod_1.z
 router.get("/profile", auth_1.requireAuth, async (req, res) => {
     await (0, db_1.connectDB)();
     const dbUser = await User_1.User.findOne({ _id: req.user.userId, deletedAt: null })
-        .select("name email phone dob profilePhotoKey role employeeId isActive lastLoginAt createdAt passwordEnc")
+        .select("name email phone dob profilePhotoKey role employeeId isActive lastLoginAt createdAt")
         .lean();
     if (!dbUser) {
         res.status(404).json({ error: "User not found" });
         return;
-    }
-    let currentPassword = "";
-    if (dbUser.passwordEnc) {
-        try {
-            currentPassword = (0, crypto_2.decryptField)(dbUser.passwordEnc);
-        }
-        catch {
-            currentPassword = "";
-        }
     }
     const emp = dbUser.employeeId
         ? await Employee_1.Employee.findOne({ _id: dbUser.employeeId, deletedAt: null })
@@ -284,7 +277,6 @@ router.get("/profile", auth_1.requireAuth, async (req, res) => {
             dob: dbUser.dob || emp?.personal?.dob || "",
             profilePhotoKey: photoKey,
             profilePhotoUrl,
-            currentPassword,
             role: dbUser.role,
             isActive: dbUser.isActive,
             lastLoginAt: dbUser.lastLoginAt || null,
