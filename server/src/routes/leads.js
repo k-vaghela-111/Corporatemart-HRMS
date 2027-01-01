@@ -163,7 +163,19 @@ function stripHtmlToText(html) {
         .trim();
 }
 
-function getLogoBufferForEmail(settings, companyLogoBuffer) {
+function getLogoBufferForEmail(settings, companyLogoBuffer, isTenderMart = false) {
+    if (isTenderMart) {
+        try {
+            const tenderEmailLogoPath = path_1.default.resolve(__dirname, "../assets/tender-mart-logo-email.png");
+            if (fs_1.default.existsSync(tenderEmailLogoPath)) {
+                return fs_1.default.readFileSync(tenderEmailLogoPath);
+            }
+        }
+        catch {
+            return null;
+        }
+        return null;
+    }
     try {
         const emailLogoPath = path_1.default.resolve(__dirname, "../assets/corporate-mart-logo-email.png");
         if (fs_1.default.existsSync(emailLogoPath)) {
@@ -252,10 +264,10 @@ async function generateAndSendOfferForLead(lead, settings, req) {
         }
     }
 
-    const emailLogoBuf = brandMeta.isTenderMart ? null : getLogoBufferForEmail(settings, companyLogoBuffer);
+    const emailLogoBuf = getLogoBufferForEmail(settings, companyLogoBuffer, brandMeta.isTenderMart);
     if (emailLogoBuf) {
         attachments.push({
-            filename: "corporate-mart-logo.png",
+            filename: brandMeta.isTenderMart ? "tender-mart-logo.png" : "corporate-mart-logo.png",
             content: emailLogoBuf,
             contentType: "image/png",
             cid: "corporatemart-logo",

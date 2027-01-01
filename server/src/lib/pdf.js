@@ -31,6 +31,7 @@ async function getPdfKit() {
 
 const WHITE_LOGO_PATH = path_1.default.resolve(__dirname, "../assets/corporate-mart-logo.png");
 const DARK_LOGO_PATH = path_1.default.resolve(__dirname, "../assets/corporate-mart-logo-dark.png");
+const TENDER_WHITE_LOGO_PATH = path_1.default.resolve(__dirname, "../assets/tender-mart-logo.png");
 
 const DEFAULT_COMPANY_NAME = "Corporatemart Private Limited";
 const DEFAULT_COMPANY_ADDRESS = "Office No. 405, Shivalik Abaise, Near Shivalik Square-01, Anand Nagar, Ahmedabad - 380051";
@@ -87,6 +88,10 @@ function readLogoSafe(filePath) {
 
 function getWhiteLogoBuffer() {
     return readLogoSafe(WHITE_LOGO_PATH);
+}
+
+function getTenderWhiteLogoBuffer() {
+    return readLogoSafe(TENDER_WHITE_LOGO_PATH);
 }
 
 function getDarkLogoBuffer() {
@@ -163,14 +168,26 @@ function drawSalarySlipHeader(doc, margin, pageWidth, data, rightTitle, rightSub
 
     let drewWordmark = false;
     if (brand.isTenderMart) {
-        doc
-            .font("Helvetica-Bold")
-            .fontSize(21)
-            .fillColor("#ffffff")
-            .text(brand.wordmarkPrefix, margin + 18, bannerTop + 15, { continued: true })
-            .fillColor("#38bdf8")
-            .text(brand.wordmarkAccent);
-        drewWordmark = true;
+        const tenderLogo = getTenderWhiteLogoBuffer();
+        if (tenderLogo) {
+            try {
+                doc.image(tenderLogo, margin + 18, bannerTop + 14, { fit: [190, 28] });
+                drewWordmark = true;
+            }
+            catch {
+                drewWordmark = false;
+            }
+        }
+        if (!drewWordmark) {
+            doc
+                .font("Helvetica-Bold")
+                .fontSize(21)
+                .fillColor("#ffffff")
+                .text(brand.wordmarkPrefix, margin + 18, bannerTop + 15, { continued: true })
+                .fillColor("#38bdf8")
+                .text(brand.wordmarkAccent);
+            drewWordmark = true;
+        }
     }
     else if (activeLogo) {
         try {
@@ -717,13 +734,26 @@ function drawWaveLetterhead(doc, data) {
     const whiteLogo = (!brand.isTenderMart && !customLogo) ? getWhiteLogoBuffer() : null;
     const activeLogo = customLogo || whiteLogo;
     if (brand.isTenderMart) {
-        doc
-            .font("Helvetica-Bold")
-            .fontSize(26)
-            .fillColor("#ffffff")
-            .text(brand.wordmarkPrefix, 40, 26, { continued: true })
-            .fillColor("#1cb5e0")
-            .text(brand.wordmarkAccent);
+        const tenderLogo = getTenderWhiteLogoBuffer();
+        let drewTender = false;
+        if (tenderLogo) {
+            try {
+                doc.image(tenderLogo, 40, 20, { fit: [195, 48] });
+                drewTender = true;
+            }
+            catch {
+                drewTender = false;
+            }
+        }
+        if (!drewTender) {
+            doc
+                .font("Helvetica-Bold")
+                .fontSize(26)
+                .fillColor("#ffffff")
+                .text(brand.wordmarkPrefix, 40, 26, { continued: true })
+                .fillColor("#1cb5e0")
+                .text(brand.wordmarkAccent);
+        }
     }
     else if (activeLogo) {
         try {
