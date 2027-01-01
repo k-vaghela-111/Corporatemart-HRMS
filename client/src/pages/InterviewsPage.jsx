@@ -242,7 +242,7 @@ export default function InterviewsPage() {
         setConfirmJoiningStep(true);
     }
 
-    async function sendJoiningLetter() {
+    async function sendJoiningLetter(selectedBrand = "CORPORATE_MART") {
         if (!joiningLead || !joiningDate || sendingOfferRef.current || sendingOffer)
             return;
         const targetLead = joiningLead;
@@ -259,6 +259,7 @@ export default function InterviewsPage() {
                     finalStatus: "SELECTED",
                     sendOffer: true,
                     isJoiningLetter: true,
+                    offerBrand: selectedBrand || "CORPORATE_MART",
                     joiningSalary: {
                         basicMonthly: Number(joiningSalary.basicMonthly) || 0,
                         hraMonthly: Number(joiningSalary.hraMonthly) || 0,
@@ -783,6 +784,7 @@ export default function InterviewsPage() {
                   },
               },
           } : null}
+          showBrandSelector
           confirmLabel="Confirm & Send Appointment Letter"
           sending={sendingOffer}
           onConfirmSend={sendJoiningLetter}

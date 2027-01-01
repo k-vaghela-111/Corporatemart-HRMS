@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { useLocation } from "react-router-dom";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertCircle, CalendarClock, Check, Download, FileSpreadsheet, FileText, Mail, PhoneCall, Plus, RotateCcw, Search, Send, Trash2, Upload, UserCheck, Video } from "lucide-react";
+import { AlertCircle, CalendarClock, Check, Download, FileSpreadsheet, FileText, Mail, Pencil, PhoneCall, Plus, RotateCcw, Search, Send, Trash2, Upload, UserCheck, Video } from "lucide-react";
 import { BrandedLoader, Button, Card, ConfirmModal, Input, Label, Modal, Select, StatusBadge, Textarea } from "../components/ui/primitives";
 import { DocumentPreviewSendModal } from "../components/document-preview-send-modal";
 import { Pagination } from "../components/ui/pagination";
@@ -229,6 +229,8 @@ export default function LeadsPage() {
     const [scheduleTime, setScheduleTime] = useState("");
     const [savingSchedule, setSavingSchedule] = useState(false);
     const [editForm, setEditForm] = useState({
+        email: "",
+        phone: "",
         interviewDate: "",
         interviewTime: "",
         finalStatus: "",
@@ -660,6 +662,8 @@ export default function LeadsPage() {
         const sal = lead.joiningSalary || {};
         setEditLead(lead);
         setEditForm({
+            email: lead.email || "",
+            phone: lead.phone || "",
             interviewDate: lead.interviewDate || "",
             interviewTime: lead.interviewTime || "",
             finalStatus: lead.finalStatus && lead.finalStatus !== "PENDING" ? lead.finalStatus : "",
@@ -680,6 +684,11 @@ export default function LeadsPage() {
         e.preventDefault();
         if (!editLead || savingEditRef.current || savingEdit)
             return;
+        const cleanEmail = String(editForm.email || "").trim().toLowerCase();
+        if (cleanEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+            toast("Please enter a valid email address", "error");
+            return;
+        }
         const dojEntered = Boolean(editForm.dateOfJoining && editForm.dateOfJoining !== editLead.dateOfJoining);
         const sal = editForm.joiningSalary || {};
         const cleanSalary = {
@@ -691,12 +700,14 @@ export default function LeadsPage() {
         };
         const payload = {
             ...editForm,
+            email: cleanEmail,
+            phone: String(editForm.phone || "").trim(),
             joiningSalary: cleanSalary,
             isJoiningLetter: false,
             finalStatus: editForm.finalStatus || "PENDING",
         };
-        if (dojEntered && editLead.email) {
-            setConfirmSendOffer({ lead: editLead, payload: { ...payload, sendOffer: true } });
+        if (dojEntered && cleanEmail) {
+            setConfirmSendOffer({ lead: { ...editLead, email: cleanEmail }, payload: { ...payload, sendOffer: true } });
             return;
         }
         savingEditRef.current = true;
@@ -973,11 +984,22 @@ export default function LeadsPage() {
                       )}
                       <span className="text-slate-500 dark:text-slate-400 font-mono">{formatLeadDate(lead)}</span>
                     </div>
-                    {lead.email && <p className="text-xs text-sky-600 dark:text-sky-400 break-all">{lead.email}</p>}
+                    {lead.email ? (
+                      <p className="text-xs text-sky-600 dark:text-sky-400 break-all">{lead.email}</p>
+                    ) : (
+                      <button type="button" onClick={() => openScheduleModal(lead)} className="text-xs text-amber-600 dark:text-amber-400 hover:underline font-medium cursor-pointer mt-0.5">
+                        + Add Email
+                      </button>
+                    )}
                   </div>
-                  <Button size="sm" variant="ghost" disabled={deletingLead} onClick={() => setConfirmDelete(lead)} title="Delete Lead" className="shrink-0">
-                    <Trash2 className="w-4 h-4 text-rose-500"/>
-                  </Button>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <Button size="sm" variant="ghost" onClick={() => openScheduleModal(lead)} title="Edit Lead Email & Details">
+                      <Pencil className="w-4 h-4 text-sky-600"/>
+                    </Button>
+                    <Button size="sm" variant="ghost" disabled={deletingLead} onClick={() => setConfirmDelete(lead)} title="Delete Lead">
+                      <Trash2 className="w-4 h-4 text-rose-500"/>
+                    </Button>
+                  </div>
                 </div>
 
                 <div className="grid grid-cols-2 gap-2">
@@ -1136,7 +1158,13 @@ export default function LeadsPage() {
                           </a>
                         )}
                       </p>
-                      {lead.email && <p className="text-xs text-sky-600 dark:text-sky-400 truncate max-w-52">{lead.email}</p>}
+                      {lead.email ? (
+                        <p className="text-xs text-sky-600 dark:text-sky-400 truncate max-w-52">{lead.email}</p>
+                      ) : (
+                        <button type="button" onClick={() => openScheduleModal(lead)} className="text-xs text-amber-600 dark:text-amber-400 hover:underline font-medium cursor-pointer">
+                          + Add Email
+                        </button>
+                      )}
                       {(lead.experience || lead.offerSalaryFix) && (
                         <p className="text-[11px] text-slate-400 mt-0.5">
                           {[lead.experience, lead.offerSalaryFix ? `Offer: ${lead.offerSalaryFix}${lead.offerVariable ? ` + ${lead.offerVariable} var` : ""}` : ""].filter(Boolean).join(" · ")}
@@ -1255,7 +1283,16 @@ export default function LeadsPage() {
                     </td>
 
                     <td className="px-4 py-3.5 text-right whitespace-nowrap">
-                      <div className="inline-flex items-center gap-2">
+                      <div className="inline-flex items-center gap-1.5">
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => openScheduleModal(lead)}
+                          title="Edit Lead Email & Details"
+                        >
+                          <Pencil className="w-3.5 h-3.5 text-sky-600"/>
+                          Edit
+                        </Button>
                         {lead.dateOfJoining && lead.email && (
                           <Button
                             size="sm"
@@ -1266,9 +1303,6 @@ export default function LeadsPage() {
                             <Mail className="w-3.5 h-3.5 text-sky-600"/>
                             {lead.offerStatus === "SENT" ? "Resend" : "Send Offer"}
                           </Button>
-                        )}
-                        {lead.dateOfJoining && lead.email && (
-                          <span className="h-5 w-px bg-slate-200 dark:bg-slate-700" aria-hidden="true"/>
                         )}
                         <Button size="sm" variant="ghost" disabled={deletingLead} onClick={() => setConfirmDelete(lead)} title="Delete Lead">
                           <Trash2 className="w-4 h-4 text-rose-500"/>
@@ -1461,10 +1495,28 @@ export default function LeadsPage() {
         </Modal>
 
         {/* Final Status & Joining Modal */}
-        <Modal open={Boolean(editLead)} onClose={() => !savingEdit && setEditLead(null)} disableClose={savingEdit} title={editLead ? `Joining & Details · ${editLead.name}` : ""}>
+        <Modal open={Boolean(editLead)} onClose={() => !savingEdit && setEditLead(null)} disableClose={savingEdit} title={editLead ? `Edit Lead & Details · ${editLead.name}` : ""}>
           {editLead && (
             <form onSubmit={saveScheduleModal} className="space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <Label>Candidate Email</Label>
+                  <Input
+                    type="email"
+                    placeholder="name@gmail.com"
+                    value={editForm.email}
+                    onChange={(e) => setEditForm((p) => ({ ...p, email: e.target.value }))}
+                  />
+                </div>
+                <div>
+                  <Label>Phone Number</Label>
+                  <Input
+                    type="text"
+                    placeholder="9876543210"
+                    value={editForm.phone}
+                    onChange={(e) => setEditForm((p) => ({ ...p, phone: e.target.value }))}
+                  />
+                </div>
                 <div>
                   <Label>Interested Role</Label>
                   <Select value={editForm.interestedRole} onChange={(e) => setEditForm((p) => ({ ...p, interestedRole: e.target.value }))}>
@@ -1491,8 +1543,8 @@ export default function LeadsPage() {
                   <UserCheck className="w-4 h-4"/> Date of Joining (Triggers Offer Letter + Onboarding Link)
                 </Label>
                 <Input type="date" value={editForm.dateOfJoining} onChange={(e) => setEditForm((p) => ({ ...p, dateOfJoining: e.target.value }))}/>
-                {!editLead.email && (
-                  <p className="text-[11px] text-amber-600">Note: Candidate email is missing — add email before sending offer letter.</p>
+                {!String(editForm.email || "").trim() && (
+                  <p className="text-[11px] text-amber-600">Note: Candidate email is missing — add email above before sending offer letter.</p>
                 )}
                 <div className="pt-2 border-t border-emerald-200/70 dark:border-emerald-800/50 space-y-2">
                   <p className="text-[11px] font-bold uppercase tracking-wider text-emerald-800 dark:text-emerald-300">
@@ -1574,7 +1626,7 @@ export default function LeadsPage() {
           open={Boolean(confirmSendOffer)}
           onClose={() => setConfirmSendOffer(null)}
           title={`Preview Offer Letter · ${confirmSendOffer?.lead?.name || ""}`}
-          recipientEmail={confirmSendOffer?.lead?.email || ""}
+          recipientEmail={confirmSendOffer?.payload?.email || confirmSendOffer?.lead?.email || ""}
           filename={`Offer-Letter-${String(confirmSendOffer?.lead?.name || "Candidate").replace(/[^a-zA-Z0-9_-]/g, "_")}.pdf`}
           pdfRequest={confirmSendOffer ? {
               url: `/api/leads/${confirmSendOffer.lead._id}/letter-preview`,
@@ -1586,15 +1638,19 @@ export default function LeadsPage() {
                   isJoiningLetter: false,
               },
           } : null}
+          showBrandSelector
           confirmLabel="Confirm & Send Offer Letter"
           sending={savingEdit}
-          onConfirmSend={async () => {
+          onConfirmSend={async (selectedBrand) => {
               if (!confirmSendOffer || savingEditRef.current || savingEdit)
                   return;
               savingEditRef.current = true;
               setSavingEdit(true);
               try {
-                  const d = await patchLead(confirmSendOffer.lead._id, confirmSendOffer.payload);
+                  const d = await patchLead(confirmSendOffer.lead._id, {
+                      ...confirmSendOffer.payload,
+                      offerBrand: selectedBrand || "CORPORATE_MART",
+                  });
                   if (d) {
                       setConfirmSendOffer(null);
                       setEditLead(null);

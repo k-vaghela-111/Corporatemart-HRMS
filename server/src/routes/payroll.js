@@ -533,12 +533,14 @@ exports.accountsRouter.post("/:runId/verify", (0, auth_1.requireRole)(["ADMIN", 
     }
     res.json({ ok: true });
 }));
-async function buildAndSaveSlipForItem(item, emp, settings, companyLogoBuffer) {
+async function buildAndSaveSlipForItem(item, emp, settings, companyLogoBuffer, brandKey = "CORPORATE_MART") {
+    const brandMeta = (0, pdf_1.resolveBrandMeta)(brandKey);
     const pdfBuffer = await (0, pdf_1.generateSalarySlipPdf)({
-        companyName: settings?.companyName || "corporate-mart",
+        brand: brandMeta.key,
+        companyName: brandMeta.legalName,
         companyAddress: settings?.companyAddress || "",
         companyEmail: settings?.companyEmail,
-        companyLogoBuffer,
+        companyLogoBuffer: brandMeta.isTenderMart ? null : companyLogoBuffer,
         month: item.month,
         employeeCode: item.employeeCode,
         employeeName: item.employeeName,
@@ -772,8 +774,9 @@ exports.slipsRouter.get("/:itemId/download", (0, auth_1.requireRole)(["ADMIN", "
         res.status(403).json({ error: "Forbidden: you can only access your own salary slips" });
         return;
     }
+    const requestedBrand = req.query.brand === "TENDER_MART" ? "TENDER_MART" : (req.query.brand === "CORPORATE_MART" ? "CORPORATE_MART" : "");
     let buffer = null;
-    if (item.slipFileKey && item.slipFileKey !== "onboarding/demo-doc.pdf") {
+    if (!requestedBrand && item.slipFileKey && item.slipFileKey !== "onboarding/demo-doc.pdf") {
         try {
             const existing = await storage_1.storageService.readBuffer(item.slipFileKey);
             if (existing && existing.length > 500) {
@@ -802,17 +805,18 @@ exports.slipsRouter.get("/:itemId/download", (0, auth_1.requireRole)(["ADMIN", "
                 companyLogoBuffer = null;
             }
         }
-        buffer = await buildAndSaveSlipForItem(item, emp, settings, companyLogoBuffer);
-        if (item.slipStatus === "NOT_GENERATED" || item.slipStatus === "FAILED") {
+        buffer = await buildAndSaveSlipForItem(item, emp, settings, companyLogoBuffer, requestedBrand || "CORPORATE_MART");
+        if (!requestedBrand && (item.slipStatus === "NOT_GENERATED" || item.slipStatus === "FAILED")) {
             item.slipStatus = "GENERATED";
+            await item.save();
         }
-        await item.save();
     }
     const disposition = req.query.view === "1" ? "inline" : "attachment";
+    const filePrefix = requestedBrand === "TENDER_MART" ? "TenderMart-" : "";
     res.setHeader("Content-Type", "application/pdf");
     res.setHeader("Content-Length", String(buffer.length));
     res.setHeader("Cache-Control", "no-store");
-    res.setHeader("Content-Disposition", `${disposition}; filename="Payslip-${item.employeeCode}-${item.month}.pdf"`);
+    res.setHeader("Content-Disposition", `${disposition}; filename="${filePrefix}Payslip-${item.employeeCode}-${item.month}.pdf"`);
     res.send(buffer);
 }));
 exports.slipsRouter.post("/:itemId/regenerate", (0, auth_1.requireRole)(["ADMIN", "HR", "ACCOUNTS"]), (0, route_utils_1.validateObjectIdParam)("itemId"), (0, route_utils_1.asyncHandler)(async (req, res) => {
@@ -872,12 +876,14 @@ exports.slipsRouter.post("/:itemId/send", (0, auth_1.requireRole)(["ADMIN", "HR"
             }
         }
         const recipientEmail = emp?.personal?.email || item.employeeEmail;
-        const pdfBuffer = await buildAndSaveSlipForItem(item, emp, settings, companyLogoBuffer);
+        const brandMeta = (0, pdf_1.resolveBrandMeta)(req.body?.brand || "CORPORATE_MART");
+        const emailCompanyName = brandMeta.isTenderMart ? brandMeta.wordmark : (settings?.companyName || "corporate-mart");
+        const pdfBuffer = await buildAndSaveSlipForItem(item, emp, settings, companyLogoBuffer, brandMeta.key);
         const mailRes = await mail_1.mailService.send({
             to: recipientEmail,
-            subject: `Salary Slip for ${item.month} · ${settings?.companyName || "corporate-mart"}`,
+            subject: `Salary Slip for ${item.month} · ${emailCompanyName}`,
             html: (0, email_template_1.buildBrandedEmail)({
-                companyName: settings?.companyName || "corporate-mart",
+                companyName: emailCompanyName,
                 companyAddress: settings?.companyAddress || undefined,
                 title: "Monthly Salary Slip",
                 subtitle: `Pay Period: ${item.month}`,
@@ -896,7 +902,7 @@ exports.slipsRouter.post("/:itemId/send", (0, auth_1.requireRole)(["ADMIN", "HR"
             }),
             attachments: [
                 {
-                    filename: `Payslip-${item.employeeCode}-${item.month}.pdf`,
+                    filename: `${brandMeta.filenamePrefix}-Payslip-${item.employeeCode}-${item.month}.pdf`,
                     content: pdfBuffer,
                     contentType: "application/pdf",
                 },

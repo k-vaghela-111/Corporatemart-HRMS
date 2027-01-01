@@ -199,18 +199,20 @@ async function generateAndSendOfferForLead(lead, settings, req) {
     if (!lead.onboardingToken) {
         lead.onboardingToken = crypto_1.default.randomBytes(16).toString("hex");
     }
-    const companyName = settings?.companyName || "corporate-mart";
+    const brandMeta = (0, pdf_1.resolveBrandMeta)(req?.body?.offerBrand || req?.body?.brand || "CORPORATE_MART");
+    const companyName = brandMeta.isTenderMart ? brandMeta.wordmark : (settings?.companyName || "corporate-mart");
     const clientUrl = req ? getClientBaseUrl(req) : (process.env.CLIENT_URL || "http://localhost:5173").replace(/\/$/, "");
     const onboardingUrl = `${clientUrl}/join?token=${lead.onboardingToken}`;
-    const roleLabel = lead.interestedRole || "Team Member";
+    const roleLabel = (0, pdf_1.expandRoleFullForm)(lead.interestedRole || "Team Member");
 
     const sal = lead.joiningSalary || {};
     const isJoining = req?.body?.isJoiningLetter === true;
     const location = lead.branch === "CHENNAI" ? "Chennai" : "Prahlad Nagar, Ahmedabad";
     const pdfPayload = {
-        companyName,
+        brand: brandMeta.key,
+        companyName: brandMeta.legalName,
         companyAddress: settings?.companyAddress || "",
-        companyLogoBuffer,
+        companyLogoBuffer: brandMeta.isTenderMart ? null : companyLogoBuffer,
         candidateName: lead.name,
         candidateEmail: lead.email,
         candidatePhone: lead.phone,
@@ -228,7 +230,7 @@ async function generateAndSendOfferForLead(lead, settings, req) {
     const safeName = lead.name.replace(/[^a-zA-Z0-9_-]/g, "_") || "Candidate";
     const attachments = [
         {
-            filename: `${isJoining ? "Joining-Letter" : "Offer-Letter"}-${safeName}.pdf`,
+            filename: `${brandMeta.filenamePrefix}-${isJoining ? "Joining-Letter" : "Offer-Letter"}-${safeName}.pdf`,
             content: pdfBuffer,
             contentType: "application/pdf",
         },
@@ -250,7 +252,7 @@ async function generateAndSendOfferForLead(lead, settings, req) {
         }
     }
 
-    const emailLogoBuf = getLogoBufferForEmail(settings, companyLogoBuffer);
+    const emailLogoBuf = brandMeta.isTenderMart ? null : getLogoBufferForEmail(settings, companyLogoBuffer);
     if (emailLogoBuf) {
         attachments.push({
             filename: "corporate-mart-logo.png",
@@ -1462,6 +1464,8 @@ router.patch("/:id", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route_utils_1
             ptMonthly: zod_1.z.number().min(0).max(100000).default(0),
         }).optional(),
         isJoiningLetter: zod_1.z.boolean().optional(),
+        offerBrand: zod_1.z.enum(["CORPORATE_MART", "TENDER_MART"]).optional(),
+        brand: zod_1.z.enum(["CORPORATE_MART", "TENDER_MART"]).optional(),
         remarks: zod_1.z.string().trim().max(1000).optional(),
         sendOffer: zod_1.z.boolean().optional(),
         logCall: zod_1.z.boolean().optional(),
@@ -1550,6 +1554,8 @@ router.post("/:id/letter-preview", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0,
         role: zod_1.z.string().trim().max(80).optional(),
         dateOfJoining: zod_1.z.string().trim().optional(),
         isJoiningLetter: zod_1.z.boolean().optional(),
+        brand: zod_1.z.enum(["CORPORATE_MART", "TENDER_MART"]).optional(),
+        offerBrand: zod_1.z.enum(["CORPORATE_MART", "TENDER_MART"]).optional(),
         joiningSalary: zod_1.z.object({
             basicMonthly: zod_1.z.coerce.number().min(0).max(10000000).default(0),
             hraMonthly: zod_1.z.coerce.number().min(0).max(10000000).default(0),
@@ -1581,10 +1587,12 @@ router.post("/:id/letter-preview", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0,
     const onboardingToken = lead.onboardingToken || "preview-token";
     const clientUrl = getClientBaseUrl(req);
     const isJoining = parsed.data.isJoiningLetter === true;
+    const brandMeta = (0, pdf_1.resolveBrandMeta)(parsed.data.brand || parsed.data.offerBrand || "CORPORATE_MART");
     const pdfPayload = {
-        companyName: settings?.companyName || "corporate-mart",
+        brand: brandMeta.key,
+        companyName: brandMeta.legalName,
         companyAddress: settings?.companyAddress || "",
-        companyLogoBuffer,
+        companyLogoBuffer: brandMeta.isTenderMart ? null : companyLogoBuffer,
         candidateName: lead.name,
         candidateEmail: lead.email,
         candidatePhone: lead.phone,
@@ -1601,7 +1609,7 @@ router.post("/:id/letter-preview", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0,
     const safeName = lead.name.replace(/[^a-zA-Z0-9_-]/g, "_") || "Candidate";
     res.setHeader("Content-Type", "application/pdf");
     res.setHeader("Cache-Control", "no-store");
-    res.setHeader("Content-Disposition", `inline; filename="${isJoining ? "Appointment-Letter" : "Offer-Letter"}-${safeName}.pdf"`);
+    res.setHeader("Content-Disposition", `inline; filename="${brandMeta.filenamePrefix}-${isJoining ? "Appointment-Letter" : "Offer-Letter"}-${safeName}.pdf"`);
     res.send(buf);
 }));
 
@@ -1629,10 +1637,12 @@ router.get("/:id/offer-pdf", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route
     }
     const clientUrl = getClientBaseUrl(req);
     const isJoining = req.query.type === "joining";
+    const brandMeta = (0, pdf_1.resolveBrandMeta)(req.query.brand || "CORPORATE_MART");
     const pdfPayload = {
-        companyName: settings?.companyName || "corporate-mart",
+        brand: brandMeta.key,
+        companyName: brandMeta.legalName,
         companyAddress: settings?.companyAddress || "",
-        companyLogoBuffer,
+        companyLogoBuffer: brandMeta.isTenderMart ? null : companyLogoBuffer,
         candidateName: lead.name,
         candidateEmail: lead.email,
         candidatePhone: lead.phone,
@@ -1648,7 +1658,7 @@ router.get("/:id/offer-pdf", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route
         : await (0, pdf_1.generateOfferLetterPdf)(pdfPayload);
     const safeName = lead.name.replace(/[^a-zA-Z0-9_-]/g, "_") || "Candidate";
     res.setHeader("Content-Type", "application/pdf");
-    res.setHeader("Content-Disposition", `inline; filename="${isJoining ? "Joining-Letter" : "Offer-Letter"}-${safeName}.pdf"`);
+    res.setHeader("Content-Disposition", `inline; filename="${brandMeta.filenamePrefix}-${isJoining ? "Joining-Letter" : "Offer-Letter"}-${safeName}.pdf"`);
     res.send(buf);
 }));
 

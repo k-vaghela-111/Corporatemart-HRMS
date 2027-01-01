@@ -6,6 +6,8 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.generateSalarySlipPdf = generateSalarySlipPdf;
 exports.generateOfferLetterPdf = generateOfferLetterPdf;
 exports.generateJoiningLetterPdf = generateJoiningLetterPdf;
+exports.expandRoleFullForm = expandRoleFullForm;
+exports.resolveBrandMeta = resolveBrandMeta;
 exports.DEFAULT_OFFER_TEMPLATE = void 0;
 exports.DEFAULT_JOINING_TEMPLATE = void 0;
 const fs_1 = __importDefault(require("fs"));
@@ -34,6 +36,45 @@ const DEFAULT_COMPANY_NAME = "Corporatemart Private Limited";
 const DEFAULT_COMPANY_ADDRESS = "Office No. 405, Shivalik Abaise, Near Shivalik Square-01, Anand Nagar, Ahmedabad - 380051";
 const DEFAULT_TAGLINE = "Incorporation  •  Compliance  •  Certification  •  Funding  •  Digital";
 const DEFAULT_CONTACT_LINE = "corporate-mart.com  |  info@corporate-mart.com  |  +91 90810 00886";
+
+function resolveBrandMeta(brandOrName) {
+    const raw = String(brandOrName || "").trim();
+    const isTenderMart = raw.toUpperCase() === "TENDER_MART" || /^tender[\s-]*mart/i.test(raw);
+    if (isTenderMart) {
+        return {
+            key: "TENDER_MART",
+            isTenderMart: true,
+            wordmark: "TenderMart",
+            wordmarkPrefix: "Tender",
+            wordmarkAccent: "Mart",
+            legalName: "Tendermart Private Limited",
+            shortName: "tender-mart",
+            filenamePrefix: "TenderMart",
+        };
+    }
+    return {
+        key: "CORPORATE_MART",
+        isTenderMart: false,
+        wordmark: "CorporateMart",
+        wordmarkPrefix: "Corporate",
+        wordmarkAccent: "Mart",
+        legalName: "Corporatemart Private Limited",
+        shortName: "corporate-mart",
+        filenamePrefix: "CorporateMart",
+    };
+}
+
+function expandRoleFullForm(role) {
+    const clean = String(role || "").trim();
+    if (!clean)
+        return "Team Member";
+    if (/business\s+development\s+executive/i.test(clean))
+        return clean;
+    if (/\bbde\b/i.test(clean)) {
+        return clean.replace(/\bbde\b/gi, "Business Development Executive (BDE)");
+    }
+    return clean;
+}
 
 function readLogoSafe(filePath) {
     try {
@@ -114,13 +155,24 @@ function drawSalarySlipHeader(doc, margin, pageWidth, data, rightTitle, rightSub
     doc.rect(margin, bannerTop, 5, bannerHeight).fillColor("#0284c7").fill();
     doc.rect(margin, bannerTop + bannerHeight, pageWidth, 3).fillColor("#0284c7").fill();
 
-    const customLogo = data.companyLogoBuffer || null;
-    const whiteLogo = !customLogo ? getWhiteLogoBuffer() : null;
+    const brand = resolveBrandMeta(data.brand || data.companyName);
+    const customLogo = brand.isTenderMart ? null : (data.companyLogoBuffer || null);
+    const whiteLogo = (!brand.isTenderMart && !customLogo) ? getWhiteLogoBuffer() : null;
     const activeLogo = customLogo || whiteLogo;
     const addressText = data.companyAddress || DEFAULT_COMPANY_ADDRESS;
 
     let drewWordmark = false;
-    if (activeLogo) {
+    if (brand.isTenderMart) {
+        doc
+            .font("Helvetica-Bold")
+            .fontSize(21)
+            .fillColor("#ffffff")
+            .text(brand.wordmarkPrefix, margin + 18, bannerTop + 15, { continued: true })
+            .fillColor("#38bdf8")
+            .text(brand.wordmarkAccent);
+        drewWordmark = true;
+    }
+    else if (activeLogo) {
         try {
             if (whiteLogo) {
                 doc.image(activeLogo, margin + 18, bannerTop + 14, { fit: [190, 28] });
@@ -151,7 +203,7 @@ function drawSalarySlipHeader(doc, margin, pageWidth, data, rightTitle, rightSub
             .fillColor("#ffffff")
             .font("Helvetica-Bold")
             .fontSize(14.5)
-            .text(data.companyName || DEFAULT_COMPANY_NAME, textStartX, bannerTop + 18, {
+            .text(brand.legalName, textStartX, bannerTop + 18, {
                 width: pageWidth - 250,
             });
         doc
@@ -332,7 +384,7 @@ async function generateSalarySlipPdf(data) {
             ["Employee Name", data.employeeName || "-"],
             ["Employee ID", data.employeeCode || "-"],
             ["Department", data.department || "-"],
-            ["Designation", data.designation || "-"],
+            ["Designation", data.designation ? expandRoleFullForm(data.designation) : "-"],
         ];
         const detailsRight = [
             ["Date of Joining", data.dateOfJoining || "-"],
@@ -492,11 +544,12 @@ async function generateSalarySlipPdf(data) {
                 .text(value, x, payY + 34, { width: segW - 8, ellipsis: true });
         });
 
+        const slipBrand = resolveBrandMeta(data.brand || data.companyName);
         drawFooter(
             doc,
             margin,
             pageWidth,
-            `${data.companyName || DEFAULT_COMPANY_NAME}  ·  ${DEFAULT_CONTACT_LINE}`,
+            `${slipBrand.legalName}  ·  ${DEFAULT_CONTACT_LINE}`,
             "This is a computer-generated salary slip and does not require a physical signature. Confidential."
         );
         doc.end();
@@ -592,10 +645,16 @@ function drawMetaStrip(doc, margin, pageWidth, y, items) {
     return y + h + 14;
 }
 
-function normalizeLegalCompanyName(raw) {
+function normalizeLegalCompanyName(raw, brandKey) {
+    if (brandKey) {
+        return resolveBrandMeta(brandKey).legalName;
+    }
     const clean = String(raw || "").trim();
-    if (!clean || /^corporate[\s-]*mart$/i.test(clean) || /^tender[\s-]*mart/i.test(clean)) {
+    if (!clean || /^corporate[\s-]*mart$/i.test(clean)) {
         return "Corporatemart Private Limited";
+    }
+    if (/^tender[\s-]*mart/i.test(clean)) {
+        return "Tendermart Private Limited";
     }
     return clean;
 }
@@ -653,10 +712,20 @@ function drawWaveLetterhead(doc, data) {
         .stroke();
     doc.restore();
 
-    const customLogo = data.companyLogoBuffer || null;
-    const whiteLogo = !customLogo ? getWhiteLogoBuffer() : null;
+    const brand = resolveBrandMeta(data.brand || data.companyName);
+    const customLogo = brand.isTenderMart ? null : (data.companyLogoBuffer || null);
+    const whiteLogo = (!brand.isTenderMart && !customLogo) ? getWhiteLogoBuffer() : null;
     const activeLogo = customLogo || whiteLogo;
-    if (activeLogo) {
+    if (brand.isTenderMart) {
+        doc
+            .font("Helvetica-Bold")
+            .fontSize(26)
+            .fillColor("#ffffff")
+            .text(brand.wordmarkPrefix, 40, 26, { continued: true })
+            .fillColor("#1cb5e0")
+            .text(brand.wordmarkAccent);
+    }
+    else if (activeLogo) {
         try {
             doc.image(activeLogo, 40, 20, { fit: [195, 48] });
         }
@@ -775,8 +844,8 @@ async function generateLetterPdf(data, { title, isJoining = false }) {
         doc.on("error", reject);
 
         const pageWidth = doc.page.width - margin * 2;
-        const companyName = normalizeLegalCompanyName(data.companyName);
-        const roleText = data.role || "Team Member";
+        const companyName = normalizeLegalCompanyName(data.companyName, data.brand);
+        const roleText = expandRoleFullForm(data.role || "Team Member");
         const candidateName = String(data.candidateName || "Candidate").trim();
         const candidateUpper = candidateName.toUpperCase();
         const letterDate = data.issueDate || fmtLetterDate();

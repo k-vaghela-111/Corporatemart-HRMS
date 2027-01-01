@@ -153,7 +153,7 @@ export default function PayrollPage() {
             openSlipLockRef.current.delete(slipId);
         }
     }
-    async function sendSingleSlip(itemId) {
+    async function sendSingleSlip(itemId, selectedBrand = "CORPORATE_MART") {
         if (slipSendLockRef.current)
             return false;
         slipSendLockRef.current = true;
@@ -162,6 +162,8 @@ export default function PayrollPage() {
             const res = await fetch(`/api/slips/${itemId}/send`, {
                 method: "POST",
                 credentials: "include",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ brand: selectedBrand || "CORPORATE_MART" }),
             });
             const d = await parseJsonSafe(res);
             if (!res.ok) {
@@ -696,12 +698,13 @@ export default function PayrollPage() {
         pdfUrl={confirmAction?.type === "SEND_SINGLE_SLIP" && confirmAction?.item
             ? `/api/slips/${confirmAction.item._id}/download?view=1`
             : ""}
+        showBrandSelector
         confirmLabel="Confirm & Send Salary Slip"
         sending={Boolean(sendingItemId)}
-        onConfirmSend={async () => {
+        onConfirmSend={async (selectedBrand) => {
             if (!confirmAction?.item)
                 return;
-            const ok = await sendSingleSlip(confirmAction.item._id);
+            const ok = await sendSingleSlip(confirmAction.item._id, selectedBrand);
             if (ok)
                 setConfirmAction(null);
         }}

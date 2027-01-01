@@ -3,6 +3,11 @@ import { AlertCircle, Download, ExternalLink, FileText, Loader2, RefreshCw, Send
 import { Button, Modal } from "./ui/primitives";
 import { parseJsonSafe } from "../lib/api";
 
+const BRAND_OPTIONS = [
+    { value: "CORPORATE_MART", label: "Corporate-Mart" },
+    { value: "TENDER_MART", label: "Tender-Mart" },
+];
+
 export function DocumentPreviewSendModal({
     open,
     title = "Preview Document Before Sending",
@@ -10,6 +15,8 @@ export function DocumentPreviewSendModal({
     filename = "document.pdf",
     pdfUrl = "",
     pdfRequest = null,
+    showBrandSelector = false,
+    defaultBrand = "CORPORATE_MART",
     sending = false,
     confirmLabel = "Confirm & Send Email",
     onClose,
@@ -18,9 +25,39 @@ export function DocumentPreviewSendModal({
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState("");
     const [blobUrl, setBlobUrl] = useState("");
+    const [selectedBrand, setSelectedBrand] = useState(defaultBrand);
     const blobUrlRef = useRef("");
     const confirmLockRef = useRef(false);
-    const reqKey = pdfRequest ? JSON.stringify(pdfRequest) : pdfUrl;
+
+    useEffect(() => {
+        if (open) {
+            setSelectedBrand(defaultBrand);
+        }
+    }, [open, defaultBrand]);
+
+    const effectiveUrl = (() => {
+        if (!pdfUrl)
+            return "";
+        if (!showBrandSelector)
+            return pdfUrl;
+        const sep = pdfUrl.includes("?") ? "&" : "?";
+        return `${pdfUrl}${sep}brand=${encodeURIComponent(selectedBrand)}`;
+    })();
+
+    const effectiveRequest = pdfRequest
+        ? {
+            ...pdfRequest,
+            body: showBrandSelector
+                ? { ...(pdfRequest.body || {}), brand: selectedBrand }
+                : (pdfRequest.body || {}),
+        }
+        : null;
+
+    const reqKey = effectiveRequest ? JSON.stringify(effectiveRequest) : effectiveUrl;
+
+    const effectiveFilename = showBrandSelector
+        ? `${selectedBrand === "TENDER_MART" ? "TenderMart" : "CorporateMart"}-${filename.replace(/^(?:CorporateMart|TenderMart)-/i, "")}`
+        : filename;
 
     const clearBlob = useCallback(() => {
         if (blobUrlRef.current) {
@@ -31,7 +68,7 @@ export function DocumentPreviewSendModal({
     }, []);
 
     const loadPreview = useCallback(async (signal) => {
-        if (!pdfUrl && !pdfRequest?.url) {
+        if (!effectiveUrl && !effectiveRequest?.url) {
             setError("Preview source is missing.");
             return;
         }
@@ -39,15 +76,15 @@ export function DocumentPreviewSendModal({
         setError("");
         clearBlob();
         try {
-            const res = pdfRequest
-                ? await fetch(pdfRequest.url, {
-                    method: pdfRequest.method || "POST",
+            const res = effectiveRequest
+                ? await fetch(effectiveRequest.url, {
+                    method: effectiveRequest.method || "POST",
                     credentials: "include",
                     headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify(pdfRequest.body || {}),
+                    body: JSON.stringify(effectiveRequest.body || {}),
                     signal,
                 })
-                : await fetch(pdfUrl, {
+                : await fetch(effectiveUrl, {
                     method: "GET",
                     credentials: "include",
                     signal,
@@ -98,7 +135,7 @@ export function DocumentPreviewSendModal({
             return;
         confirmLockRef.current = true;
         try {
-            await onConfirmSend?.();
+            await onConfirmSend?.(selectedBrand);
         }
         finally {
             confirmLockRef.current = false;
@@ -110,7 +147,7 @@ export function DocumentPreviewSendModal({
             return;
         const a = document.createElement("a");
         a.href = blobUrl;
-        a.download = filename;
+        a.download = effectiveFilename;
         document.body.appendChild(a);
         a.click();
         a.remove();
@@ -119,6 +156,33 @@ export function DocumentPreviewSendModal({
     return (
       <Modal open={open} onClose={() => !sending && onClose?.()} disableClose={sending} title={title} maxWidth="max-w-4xl">
         <div className="space-y-4">
+          {showBrandSelector && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 px-3.5 py-2.5">
+              <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+                Select Company Title for PDF &amp; Email:
+              </span>
+              <div className="inline-flex rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-0.5">
+                {BRAND_OPTIONS.map((opt) => {
+                  const active = selectedBrand === opt.value;
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      disabled={sending}
+                      onClick={() => setSelectedBrand(opt.value)}
+                      className={`px-3 py-1 rounded-md text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50 ${
+                        active
+                          ? "bg-sky-600 text-white shadow-2xs"
+                          : "text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-sky-200 dark:border-sky-800/70 bg-sky-50/70 dark:bg-sky-950/30 px-3.5 py-2.5 text-xs">
             <div className="flex items-center gap-2 text-sky-900 dark:text-sky-200 min-w-0">
               <FileText className="w-4 h-4 text-sky-600 shrink-0"/>
