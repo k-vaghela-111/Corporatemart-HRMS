@@ -80,7 +80,7 @@ const PayrollItemSchema = new mongoose_1.Schema({
     monthlyGrossPaise: { type: Number, required: true },
     basicEarnedPaise: { type: Number, default: 0 },
     hraEarnedPaise: { type: Number, default: 0 },
-    daEarnedPaise: { type: Number, default: 0 },
+    variableEarnedPaise: { type: Number, default: 0 },
     allowancesEarnedPaise: { type: Number, default: 0 },
     incentiveEarnedPaise: { type: Number, default: 0 },
     weeklyIncentiveEarnedPaise: { type: Number, default: 0 },

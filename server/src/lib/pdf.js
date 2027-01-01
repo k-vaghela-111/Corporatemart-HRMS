@@ -366,7 +366,7 @@ async function generateSalarySlipPdf(data) {
         const earnings = [
             ["Basic Salary", data.basicEarnedPaise || 0],
             ["House Rent Allowance (HRA)", data.hraEarnedPaise || 0],
-            ...(data.daEarnedPaise > 0 ? [["Dearness Allowance (DA)", data.daEarnedPaise]] : []),
+            ...((data.variableEarnedPaise || data.daEarnedPaise || 0) > 0 ? [["Variable Pay", data.variableEarnedPaise || data.daEarnedPaise || 0]] : []),
             ["Special & Other Allowances", data.allowancesEarnedPaise || 0],
             ...(data.incentiveEarnedPaise > 0 ? [["Monthly / Sales Incentive", data.incentiveEarnedPaise]] : []),
             ...(data.weeklyIncentiveEarnedPaise > 0 ? [["Weekly Sales Incentive", data.weeklyIncentiveEarnedPaise]] : []),

@@ -1,6 +1,6 @@
 {
   "name": "corporatemart-hrms-desktop",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "description": "CorporateMart HR, Attendance & Payroll Suite — Desktop Application (Windows & macOS)",
   "main": "main.js",
@@ -22,7 +22,7 @@
   "build": {
     "appId": "com.corporatemart.hrms",
     "productName": "CorporateMart HRMS",
-    "copyright": "Copyright © 2026 CorporateMart Private Limited",
+    "copyright": "Copyright © 2027 CorporateMart Private Limited",
     "directories": {
       "output": "dist",
       "buildResources": "assets"

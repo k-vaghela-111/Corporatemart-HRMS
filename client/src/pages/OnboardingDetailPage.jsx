@@ -33,7 +33,7 @@ export default function OnboardingDetailPage() {
     const [reportingManager, setReportingManager] = useState("Vikram Mehta");
     const [basicRupees, setBasicRupees] = useState("");
     const [hraRupees, setHraRupees] = useState("");
-    const [daRupees, setDaRupees] = useState("");
+    const [variableRupees, setVariableRupees] = useState("");
     const [allowancesRupees, setAllowancesRupees] = useState("");
     const [incentiveRupees, setIncentiveRupees] = useState("");
     const [weeklyIncentiveRupees, setWeeklyIncentiveRupees] = useState("");
@@ -102,7 +102,7 @@ export default function OnboardingDetailPage() {
         e.preventDefault();
         if (submittingRef.current || submitting)
             return;
-        const monthlyGross = Number(basicRupees) + Number(hraRupees) + Number(daRupees) + Number(allowancesRupees) + Number(incentiveRupees);
+        const monthlyGross = Number(basicRupees) + Number(hraRupees) + Number(variableRupees) + Number(allowancesRupees) + Number(incentiveRupees);
         if (monthlyGross <= 0) {
             toast("Monthly gross salary must be greater than ₹0", "error");
             return;
@@ -128,7 +128,7 @@ export default function OnboardingDetailPage() {
                         monthlyGrossRupees: monthlyGross,
                         basicRupees: Number(basicRupees),
                         hraRupees: Number(hraRupees),
-                        daRupees: Number(daRupees),
+                        variableRupees: Number(variableRupees),
                         allowancesRupees: Number(allowancesRupees),
                         incentiveRupees: Number(incentiveRupees),
                         weeklyIncentiveRupees: Number(weeklyIncentiveRupees),
@@ -585,8 +585,8 @@ export default function OnboardingDetailPage() {
               <Input type="text" inputMode="numeric" placeholder="0" value={hraRupees} onChange={handleRupeeChange(setHraRupees)} className="h-9"/>
             </div>
             <div>
-              <Label>DA (₹)</Label>
-              <Input type="text" inputMode="numeric" placeholder="0" value={daRupees} onChange={handleRupeeChange(setDaRupees)} className="h-9"/>
+              <Label>Variable (₹)</Label>
+              <Input type="text" inputMode="numeric" placeholder="0" value={variableRupees} onChange={handleRupeeChange(setVariableRupees)} className="h-9"/>
             </div>
             <div>
               <Label>Allowances (₹)</Label>
@@ -618,7 +618,7 @@ export default function OnboardingDetailPage() {
             </div>
           </div>
           {(() => {
-            const monthlyGross = Number(basicRupees) + Number(hraRupees) + Number(daRupees) + Number(allowancesRupees) + Number(incentiveRupees);
+            const monthlyGross = Number(basicRupees) + Number(hraRupees) + Number(variableRupees) + Number(allowancesRupees) + Number(incentiveRupees);
             const totalDeductions = Number(pf) + Number(esi) + Number(pt) + Number(tds);
             const estNet = Math.max(0, monthlyGross - totalDeductions);
             return (

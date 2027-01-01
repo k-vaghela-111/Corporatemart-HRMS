@@ -25,7 +25,7 @@ describe("Payroll calculation engine", () => {
         monthlyGrossPaise: 3000000, // Rs 30,000
         basicPaise: 1500000,
         hraPaise: 900000,
-        daPaise: 0,
+        variablePaise: 0,
         allowancesPaise: 600000,
         incentivePaise: 0,
         weeklyIncentivePaise: 0,

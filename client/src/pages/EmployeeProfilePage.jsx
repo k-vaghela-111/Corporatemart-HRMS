@@ -31,7 +31,7 @@ export default function EmployeeProfilePage() {
     const [savingSal, setSavingSal] = useState(false);
     const [sBasic, setSBasic] = useState(0);
     const [sHra, setSHra] = useState(0);
-    const [sDa, setSDa] = useState(0);
+    const [sVariable, setSVariable] = useState(0);
     const [sAllowances, setSAllowances] = useState(0);
     const [sIncentive, setSIncentive] = useState(0);
     const [sWeeklyIncentive, setSWeeklyIncentive] = useState(0);
@@ -243,7 +243,7 @@ export default function EmployeeProfilePage() {
         const toR = (p) => Math.round((Number(p) || 0) / 100);
         setSBasic(toR(sal?.basicPaise));
         setSHra(toR(sal?.hraPaise));
-        setSDa(toR(sal?.daPaise));
+        setSVariable(toR(sal?.variablePaise ?? sal?.daPaise));
         setSAllowances(toR(sal?.allowancesPaise));
         setSIncentive(toR(sal?.incentivePaise));
         setSWeeklyIncentive(toR(sal?.weeklyIncentivePaise));
@@ -604,7 +604,7 @@ export default function EmployeeProfilePage() {
     }
     function handleSaveSalary(e) {
         e.preventDefault();
-        const gross = Number(sBasic) + Number(sHra) + Number(sDa) + Number(sAllowances) + Number(sIncentive);
+        const gross = Number(sBasic) + Number(sHra) + Number(sVariable) + Number(sAllowances) + Number(sIncentive);
         const weekly = Number(sWeeklyIncentive);
         if (!Number.isFinite(gross) || !Number.isFinite(weekly) || gross < 0 || weekly < 0) {
             toast("Salary values must be valid non-negative numbers", "error");
@@ -619,7 +619,7 @@ export default function EmployeeProfilePage() {
     async function executeSaveSalary() {
         if (salLockRef.current)
             return;
-        const gross = Number(sBasic) + Number(sHra) + Number(sDa) + Number(sAllowances) + Number(sIncentive);
+        const gross = Number(sBasic) + Number(sHra) + Number(sVariable) + Number(sAllowances) + Number(sIncentive);
         const weekly = Number(sWeeklyIncentive);
         if (!Number.isFinite(gross) || !Number.isFinite(weekly) || (gross <= 0 && weekly <= 0)) {
             toast("Invalid salary amounts", "error");
@@ -637,7 +637,7 @@ export default function EmployeeProfilePage() {
                         monthlyGrossRupees: gross,
                         basicRupees: Number(sBasic),
                         hraRupees: Number(sHra),
-                        daRupees: Number(sDa),
+                        variableRupees: Number(sVariable),
                         allowancesRupees: Number(sAllowances),
                         incentiveRupees: Number(sIncentive),
                         weeklyIncentiveRupees: weekly,
@@ -667,7 +667,7 @@ export default function EmployeeProfilePage() {
             setSavingSal(false);
         }
     }
-    const computedSalGross = Number(sBasic) + Number(sHra) + Number(sDa) + Number(sAllowances) + Number(sIncentive);
+    const computedSalGross = Number(sBasic) + Number(sHra) + Number(sVariable) + Number(sAllowances) + Number(sIncentive);
     const computedSalDed = Number(sPf) + Number(sEsi) + Number(sPt) + Number(sTds);
     async function executeIssueLogin() {
         if (loginLockRef.current)
@@ -1079,8 +1079,8 @@ export default function EmployeeProfilePage() {
                 <span>{formatINR(sal.hraPaise)}</span>
               </div>
               <div className="flex justify-between">
-                <span className="text-slate-500">DA (Dearness Allowance)</span>
-                <span>{formatINR(sal.daPaise || 0)}</span>
+                <span className="text-slate-500">Variable</span>
+                <span>{formatINR(sal.variablePaise ?? sal.daPaise ?? 0)}</span>
               </div>
               <div className="flex justify-between">
                 <span className="text-slate-500">Other Allowances</span>
@@ -1168,7 +1168,7 @@ export default function EmployeeProfilePage() {
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
             <div><Label required>Basic (₹)</Label><Input type="number" min={0} value={sBasic} onChange={(e) => setSBasic(Number(e.target.value))} required/></div>
             <div><Label>HRA (₹)</Label><Input type="number" min={0} value={sHra} onChange={(e) => setSHra(Number(e.target.value))}/></div>
-            <div><Label>DA (₹)</Label><Input type="number" min={0} value={sDa} onChange={(e) => setSDa(Number(e.target.value))}/></div>
+            <div><Label>Variable (₹)</Label><Input type="number" min={0} value={sVariable} onChange={(e) => setSVariable(Number(e.target.value))}/></div>
             <div><Label>Allowances (₹)</Label><Input type="number" min={0} value={sAllowances} onChange={(e) => setSAllowances(Number(e.target.value))}/></div>
             <div>
               <Label>{emp.employment?.department === "Sales" ? "Monthly Sales Incentive (₹)" : "Monthly Incentive (₹)"}</Label>

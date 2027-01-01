@@ -202,15 +202,15 @@ function calculateEmployeePayroll(input) {
     const perDayPaise = Math.round(input.monthlyGrossPaise / workingDaysBasis);
     // Prorate earnings accurately in integer paise
     const ratio = cappedPayableDays / workingDaysBasis;
-    const daPaise = input.daPaise || 0;
+    const variablePaise = input.variablePaise ?? input.daPaise ?? 0;
     const incentivePaise = input.incentivePaise || 0;
     const weeklyIncentivePaise = input.weeklyIncentivePaise || 0;
     const baseGrossEarnedPaise = Math.round(input.monthlyGrossPaise * ratio);
     const basicEarnedPaise = Math.round(input.basicPaise * ratio);
     const hraEarnedPaise = Math.round(input.hraPaise * ratio);
-    const daEarnedPaise = Math.round(daPaise * ratio);
+    const variableEarnedPaise = Math.round(variablePaise * ratio);
     const incentiveEarnedPaise = Math.round(incentivePaise * ratio);
-    const allowancesEarnedPaise = Math.max(0, baseGrossEarnedPaise - basicEarnedPaise - hraEarnedPaise - daEarnedPaise - incentiveEarnedPaise);
+    const allowancesEarnedPaise = Math.max(0, baseGrossEarnedPaise - basicEarnedPaise - hraEarnedPaise - variableEarnedPaise - incentiveEarnedPaise);
     const weeklyIncentiveDays = Math.min(cappedPayableDays, totalDaysInMonth);
     const weeklyIncentiveEarnedPaise = cappedPayableDays > 0 && weeklyIncentivePaise > 0
         ? Math.round(weeklyIncentivePaise * (weeklyIncentiveDays / 7))
@@ -261,7 +261,7 @@ function calculateEmployeePayroll(input) {
         grossEarnedPaise,
         basicEarnedPaise,
         hraEarnedPaise,
-        daEarnedPaise,
+        variableEarnedPaise,
         allowancesEarnedPaise,
         incentiveEarnedPaise,
         weeklyIncentiveEarnedPaise,

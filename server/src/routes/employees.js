@@ -94,7 +94,7 @@ const updateEmployeeSchema = zod_1.z.object({
         monthlyGrossRupees: zod_1.z.number().nonnegative().optional(),
         basicRupees: zod_1.z.number().nonnegative(),
         hraRupees: zod_1.z.number().nonnegative(),
-        daRupees: zod_1.z.number().nonnegative().optional().default(0),
+        variableRupees: zod_1.z.number().nonnegative().optional().default(0),
         allowancesRupees: zod_1.z.number().nonnegative(),
         incentiveRupees: zod_1.z.number().nonnegative().optional().default(0),
         weeklyIncentiveRupees: zod_1.z.number().nonnegative().optional().default(0),
@@ -140,7 +140,7 @@ router.get("/", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route_utils_1.asyn
             .sort({ employeeCode: 1 })
             .lean(),
         SalaryStructure_1.SalaryStructure.find({ isActive: true })
-            .select("employeeId monthlyGrossPaise basicPaise hraPaise daPaise allowancesPaise incentivePaise weeklyIncentivePaise pfPaise esiPaise ptPaise tdsPaise effectiveFrom")
+            .select("employeeId monthlyGrossPaise basicPaise hraPaise variablePaise daPaise allowancesPaise incentivePaise weeklyIncentivePaise pfPaise esiPaise ptPaise tdsPaise effectiveFrom")
             .lean(),
     ]);
     const salaryMap = new Map(salaryList.map((s) => [String(s.employeeId), s]));
@@ -480,11 +480,11 @@ router.patch("/:id", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route_utils_1
         const toPaise = (r) => Math.round((Number(r) || 0) * 100);
         const basicPaise = toPaise(sal.basicRupees);
         const hraPaise = toPaise(sal.hraRupees);
-        const daPaise = toPaise(sal.daRupees);
+        const variablePaise = toPaise(sal.variableRupees);
         const allowancesPaise = toPaise(sal.allowancesRupees);
         const incentivePaise = toPaise(sal.incentiveRupees);
         const weeklyIncentivePaise = toPaise(sal.weeklyIncentiveRupees);
-        const computedGross = basicPaise + hraPaise + daPaise + allowancesPaise + incentivePaise;
+        const computedGross = basicPaise + hraPaise + variablePaise + allowancesPaise + incentivePaise;
         const monthlyGrossPaise = computedGross > 0 ? computedGross : toPaise(sal.monthlyGrossRupees);
         if (monthlyGrossPaise <= 0 && weeklyIncentivePaise <= 0) {
             res.status(400).json({ error: "Monthly gross salary must be greater than zero" });
@@ -497,7 +497,7 @@ router.patch("/:id", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route_utils_1
             monthlyGrossPaise,
             basicPaise,
             hraPaise,
-            daPaise,
+            variablePaise,
             allowancesPaise,
             incentivePaise,
             weeklyIncentivePaise,

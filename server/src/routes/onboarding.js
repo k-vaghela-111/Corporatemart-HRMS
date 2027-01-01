@@ -657,11 +657,11 @@ router.post("/:id/review", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route_u
             const toPaise = (r) => Math.round((Number(r) || 0) * 100);
             const basicPaise = toPaise(salary.basicRupees);
             const hraPaise = toPaise(salary.hraRupees);
-            const daPaise = toPaise(salary.daRupees);
+            const variablePaise = toPaise(salary.variableRupees);
             const allowancesPaise = toPaise(salary.allowancesRupees);
             const incentivePaise = toPaise(salary.incentiveRupees);
             const weeklyIncentivePaise = toPaise(salary.weeklyIncentivePaise ?? salary.weeklyIncentiveRupees);
-            const computedGross = basicPaise + hraPaise + daPaise + allowancesPaise + incentivePaise;
+            const computedGross = basicPaise + hraPaise + variablePaise + allowancesPaise + incentivePaise;
             await SalaryStructure_1.SalaryStructure.create([
                 {
                     employeeId: createdEmp._id,
@@ -669,7 +669,7 @@ router.post("/:id/review", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route_u
                     monthlyGrossPaise: computedGross > 0 ? computedGross : toPaise(salary.monthlyGrossRupees),
                     basicPaise,
                     hraPaise,
-                    daPaise,
+                    variablePaise,
                     allowancesPaise,
                     incentivePaise,
                     weeklyIncentivePaise,

@@ -278,7 +278,7 @@ describe("calculateEmployeePayroll", () => {
     expect(res.payableDays).toBe(24);
   });
 
-  it("prorates DA and Sales Incentive with paid leave (no deduction) and half day (half deduct)", () => {
+  it("prorates Variable and Sales Incentive with paid leave (no deduction) and half day (half deduct)", () => {
     // 30-day month (Apr 2026): 28 PRESENT + 1 PAID_LEAVE (no deduction) + 1 HALF_DAY (0.5 deduction) = 29.5 payable days
     const records = makeFullMonthAttendance("2026-04", 30);
     records[4] = { date: "2026-04-05", status: "PAID_LEAVE" };
@@ -287,10 +287,10 @@ describe("calculateEmployeePayroll", () => {
     const res = calculateEmployeePayroll({
       ...baseInput,
       month: "2026-04",
-      monthlyGrossPaise: 6000000, // ₹60,000 = Basic 25k + HRA 15k + DA 10k + Allowances 5k + Sales Incentive 5k
+      monthlyGrossPaise: 6000000, // ₹60,000 = Basic 25k + HRA 15k + Variable 10k + Allowances 5k + Sales Incentive 5k
       basicPaise: 2500000,
       hraPaise: 1500000,
-      daPaise: 1000000,
+      variablePaise: 1000000,
       allowancesPaise: 500000,
       incentivePaise: 500000,
       attendanceRecords: records,
@@ -300,7 +300,7 @@ describe("calculateEmployeePayroll", () => {
     expect(res.halfDays).toBe(1);
     expect(res.payableDays).toBe(29.5);
     expect(res.grossEarnedPaise).toBe(5900000); // ₹59,000 (0.5 day deducted = ₹1,000)
-    expect(res.daEarnedPaise).toBe(Math.round(1000000 * (29.5 / 30)));
+    expect(res.variableEarnedPaise).toBe(Math.round(1000000 * (29.5 / 30)));
     expect(res.incentiveEarnedPaise).toBe(Math.round(500000 * (29.5 / 30)));
   });
 
@@ -312,7 +312,7 @@ describe("calculateEmployeePayroll", () => {
       monthlyGrossPaise: 4000000, // ₹40,000 incl. ₹5,000 monthly incentive
       basicPaise: 2000000,
       hraPaise: 1000000,
-      daPaise: 500000,
+      variablePaise: 500000,
       allowancesPaise: 0,
       incentivePaise: 500000,
       weeklyIncentivePaise: 100000, // ₹1,000/week -> ₹4,000 for 28 days

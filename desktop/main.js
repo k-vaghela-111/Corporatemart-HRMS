@@ -146,7 +146,9 @@ function loadOfflinePage(win, reason = "") {
 function navigateToApp(win, appUrl) {
   currentAppUrl = appUrl;
   buildAppMenu();
-  win.loadURL(appUrl).catch((err) => {
+  win.loadURL(appUrl, {
+    extraHeaders: "Cache-Control: no-cache, no-store, must-revalidate\nPragma: no-cache\n",
+  }).catch((err) => {
     if (err?.code === "ERR_ABORTED" || err?.errno === -3) return;
     loadOfflinePage(win, err?.message || "Connection failed.");
   });
@@ -180,13 +182,44 @@ function configureSessionPermissions() {
     }
   });
 
+  const ALLOWED_PERMISSIONS = new Set([
+    "media",
+    "geolocation",
+    "clipboard-read",
+    "clipboard-sanitized-write",
+    "notifications",
+  ]);
+
+  appSession.setPermissionCheckHandler((webContents, permission, requestingOrigin) => {
+    const reqUrl = requestingOrigin || webContents?.getURL() || "";
+    return Boolean(
+      ALLOWED_PERMISSIONS.has(permission) &&
+      currentAppUrl &&
+      isSameOrigin(reqUrl, currentAppUrl)
+    );
+  });
+
   appSession.setPermissionRequestHandler((webContents, permission, callback, details) => {
     const reqUrl = details?.requestingUrl || webContents?.getURL() || "";
     const allowedMedia =
-      (permission === "media" || permission === "geolocation" || permission === "clipboard-read" || permission === "clipboard-sanitized-write" || permission === "notifications") &&
+      ALLOWED_PERMISSIONS.has(permission) &&
       currentAppUrl &&
       isSameOrigin(reqUrl, currentAppUrl);
     callback(Boolean(allowedMedia));
+  });
+
+  // Always revalidate document/HTML requests so Vercel deploys show immediately
+  appSession.webRequest.onBeforeSendHeaders((details, callback) => {
+    const headers = { ...details.requestHeaders };
+    if (
+      details.resourceType === "mainFrame" &&
+      currentAppUrl &&
+      isSameOrigin(details.url, currentAppUrl)
+    ) {
+      headers["Cache-Control"] = "no-cache";
+      headers.Pragma = "no-cache";
+    }
+    callback({ requestHeaders: headers });
   });
 
   appSession.on("will-download", (_event, item) => {
@@ -347,11 +380,11 @@ function buildAppMenu() {
             if (!mainWindow) return;
             const loadedUrl = mainWindow.webContents.getURL() || "";
             if (currentAppUrl && isSameOrigin(loadedUrl, currentAppUrl)) {
-              mainWindow.reload();
+              mainWindow.webContents.reloadIgnoringCache();
             } else if (currentAppUrl) {
               navigateToApp(mainWindow, currentAppUrl);
             } else {
-              mainWindow.reload();
+              mainWindow.webContents.reloadIgnoringCache();
             }
           },
         },
@@ -618,8 +651,14 @@ if (!gotLock) {
     }
   });
 
-  app.whenReady().then(() => {
+  app.whenReady().then(async () => {
     configureSessionPermissions();
+    // Clear only HTTP disk cache on startup so Vercel updates appear immediately (keeps cookies & 30-day login intact)
+    try {
+      await session.fromPartition(PARTITION).clearCache();
+    } catch {
+      // Non-fatal cache clear error
+    }
     configureAutoUpdater();
     createMainWindow();
     scheduleUpdateChecks();

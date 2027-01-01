@@ -111,7 +111,7 @@ exports.approveOnboardingSchema = zod_1.z.object({
         monthlyGrossRupees: zod_1.z.number().positive(),
         basicRupees: zod_1.z.number().nonnegative(),
         hraRupees: zod_1.z.number().nonnegative(),
-        daRupees: zod_1.z.number().nonnegative().optional().default(0),
+        variableRupees: zod_1.z.number().nonnegative().optional().default(0),
         allowancesRupees: zod_1.z.number().nonnegative(),
         incentiveRupees: zod_1.z.number().nonnegative().optional().default(0),
         weeklyIncentiveRupees: zod_1.z.number().nonnegative().optional().default(0),
