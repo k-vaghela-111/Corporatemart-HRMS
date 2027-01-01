@@ -56,7 +56,7 @@ const EmployeeSchema = new mongoose_1.Schema({
     },
     personal: {
         fullName: { type: String, required: true, index: true },
-        dob: { type: String, required: true },
+        dob: { type: String, default: "" },
         gender: { type: String, enum: ["Male", "Female", "Other"], required: true },
         phone: { type: String, required: true, index: true },
         email: { type: String, required: true, lowercase: true, index: true },

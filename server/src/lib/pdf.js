@@ -954,14 +954,6 @@ async function generateLetterPdf(data, { title, isJoining = false }) {
         y2 = doc.y + 2;
         doc.font("Times-Roman").fontSize(11).fillColor("#0f172a").text("HR Department", margin, y2);
 
-        if (data.onboardingUrl) {
-            y2 = doc.y + 34;
-            doc.font("Times-Bold").fontSize(9.5).fillColor("#334155")
-                .text("Digital Onboarding Portal: ", margin, y2, { continued: true })
-                .font("Times-Roman").fillColor("#0284c7")
-                .text(data.onboardingUrl, { link: data.onboardingUrl, underline: true, width: pageWidth - 130 });
-        }
-
         doc.end();
     });
 }

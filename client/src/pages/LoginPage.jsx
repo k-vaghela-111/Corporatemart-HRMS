@@ -19,15 +19,6 @@ export default function LoginPage() {
         }
     });
     const [password, setPassword] = useState("");
-    const [rememberMe, setRememberMe] = useState(() => {
-        try {
-            const saved = localStorage.getItem("cm_remember_me");
-            return saved === null ? true : saved === "1";
-        }
-        catch {
-            return true;
-        }
-    });
     const [loading, setLoading] = useState(false);
     const loginRef = useRef(false);
     const [error, setError] = useState("");
@@ -52,7 +43,7 @@ export default function LoginPage() {
         setForgotOpen(false);
         setForgotEmail("");
     }
-    async function performLogin(loginEmail, loginPassword, keepSignedIn) {
+    async function performLogin(loginEmail, loginPassword) {
         if (loginRef.current)
             return;
         loginRef.current = true;
@@ -63,7 +54,7 @@ export default function LoginPage() {
                 method: "POST",
                 credentials: "include",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ email: loginEmail, password: loginPassword, rememberMe: keepSignedIn }),
+                body: JSON.stringify({ email: loginEmail, password: loginPassword, rememberMe: true }),
             });
             const data = await parseJsonSafe(res);
             if (!res.ok) {
@@ -72,18 +63,12 @@ export default function LoginPage() {
                 return;
             }
             try {
-                localStorage.setItem("cm_remember_me", keepSignedIn ? "1" : "0");
-                if (keepSignedIn) {
-                    localStorage.setItem("cm_remember_email", loginEmail.trim().toLowerCase());
-                }
-                else {
-                    localStorage.removeItem("cm_remember_email");
-                }
+                localStorage.setItem("cm_remember_email", loginEmail.trim().toLowerCase());
             }
             catch {
                 // ignore storage quota errors
             }
-            if (keepSignedIn && typeof window !== "undefined" && window.PasswordCredential && navigator.credentials?.store) {
+            if (typeof window !== "undefined" && window.PasswordCredential && navigator.credentials?.store) {
                 try {
                     const cred = new window.PasswordCredential({
                         id: loginEmail.trim().toLowerCase(),
@@ -112,7 +97,7 @@ export default function LoginPage() {
     }
     async function handleSubmit(e) {
         e.preventDefault();
-        await performLogin(email, password, rememberMe);
+        await performLogin(email, password);
     }
     async function handleForgot(e) {
         e.preventDefault();
@@ -182,16 +167,6 @@ export default function LoginPage() {
                 <PasswordInput id="login-password" name="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="••••••••" className="pl-9" required/>
               </div>
             </div>
-
-            <label className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300 cursor-pointer select-none">
-              <input
-                type="checkbox"
-                checked={rememberMe}
-                onChange={(e) => setRememberMe(e.target.checked)}
-                className="h-4 w-4 rounded border-slate-300 accent-sky-600 cursor-pointer"
-              />
-              <span>Keep me signed in for 30 days</span>
-            </label>
 
             <Button type="submit" className="w-full" size="lg" disabled={loading}>
               {loading ? "Signing in..." : "Sign In"}
