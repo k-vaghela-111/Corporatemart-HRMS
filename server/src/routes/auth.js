@@ -23,11 +23,11 @@ const crypto_2 = require("../lib/crypto");
 const birthday_wishes_1 = require("../lib/birthday-wishes");
 const email_template_1 = require("../lib/email-template");
 const router = (0, express_1.Router)();
-async function enrichUserBirthday(userPayload) {
+async function enrichUserBirthday(userPayload, preloadedMeta) {
     try {
         const mmdd = (0, utils_1.getISTDateTime)().dateStr.slice(5, 10);
         const [meta, settingsDoc] = await Promise.all([
-            (0, auth_1.loadActiveUserMeta)(userPayload.userId),
+            preloadedMeta !== undefined ? Promise.resolve(preloadedMeta) : (0, auth_1.loadActiveUserMeta)(userPayload.userId),
             (0, cache_1.getCachedSettings)(),
         ]);
         const dob = meta?.dob || "";
@@ -154,7 +154,7 @@ router.get("/me", async (req, res) => {
         if (accessUser.remember !== false && tokenAgeSec > 12 * 3600) {
             (0, auth_1.setAuthCookies)(res, safeUser, { rememberMe: true }, req);
         }
-        const enrichedUser = await enrichUserBirthday(safeUser);
+        const enrichedUser = await enrichUserBirthday(safeUser, meta);
         res.json({ user: enrichedUser });
         return;
     }

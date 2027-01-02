@@ -165,7 +165,7 @@ router.get("/me", (0, auth_1.requireRole)(["EMPLOYEE"]), (0, route_utils_1.async
     await (0, db_1.connectDB)();
     const [emp, salary, settings] = await Promise.all([
         Employee_1.Employee.findOne({ _id: req.user.employeeId, deletedAt: null })
-            .select("employeeCode status personal.fullName personal.email personal.phone personal.dob employment leaveBalances")
+            .select("branch employeeCode status personal.fullName personal.email personal.phone personal.dob employment leaveBalances")
             .lean(),
         SalaryStructure_1.SalaryStructure.findOne({ employeeId: req.user.employeeId, isActive: true })
             .select("monthlyGrossPaise effectiveFrom")
@@ -367,7 +367,11 @@ router.patch("/:id", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route_utils_1
     const updatedSections = [];
     let shouldInvalidateBirthday = false;
     if (parsed.data.branch !== undefined) {
-        emp.branch = (0, branch_1.normalizeBranch)(parsed.data.branch);
+        const nextBranch = (0, branch_1.normalizeBranch)(parsed.data.branch);
+        emp.branch = nextBranch;
+        if (nextBranch === "CHENNAI" && parsed.data.employment?.workMode === undefined) {
+            emp.employment.workMode = "WFH";
+        }
         updatedSections.push("branch");
         shouldInvalidateBirthday = true;
     }
@@ -446,6 +450,9 @@ router.patch("/:id", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route_utils_1
             return;
         }
         emp.employment = { ...(emp.employment?.toObject?.() || emp.employment || {}), ...parsed.data.employment };
+        if (emp.branch === "CHENNAI" && parsed.data.employment.workMode === undefined) {
+            emp.employment.workMode = "WFH";
+        }
         updatedSections.push("employment");
     }
     if (parsed.data.docKeys) {

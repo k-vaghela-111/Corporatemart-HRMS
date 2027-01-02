@@ -11,10 +11,15 @@ export default defineConfig({
     modulePreload: { polyfill: false },
     rollupOptions: {
       output: {
-        manualChunks: {
-          "vendor-react": ["react", "react-dom", "react-router-dom"],
-          "vendor-query": ["@tanstack/react-query"],
-          "vendor-charts": ["recharts"],
+        manualChunks(id) {
+          if (!id.includes("node_modules"))
+            return;
+          if (/[\\/]node_modules[\\/](react|react-dom|scheduler|react-router|react-router-dom)[\\/]/.test(id))
+            return "vendor-react";
+          if (/[\\/]node_modules[\\/]@tanstack[\\/](react-query|query-core)[\\/]/.test(id))
+            return "vendor-query";
+          if (/[\\/]node_modules[\\/](recharts|recharts-scale|d3-[^\\/]+|victory-vendor|react-smooth|decimal\.js-light|eventemitter3|immer)[\\/]/.test(id))
+            return "vendor-charts";
         },
       },
     },

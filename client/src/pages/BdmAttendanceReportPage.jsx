@@ -5,7 +5,7 @@ import { BrandedLoader, Button, Card, Input, Select, StatusBadge } from "../comp
 import { Pagination } from "../components/ui/pagination";
 import { MonthlyAttendanceGrid } from "../components/monthly-attendance-grid";
 import { WfhFacePunchModal, WfhPunchDetailsModal } from "../components/wfh-face-punch";
-import { useToast } from "../components/providers";
+import { useBranch, useToast } from "../components/providers";
 import { apiJson } from "../lib/api";
 import { useDebounce } from "../lib/use-debounce";
 import { DEPARTMENTS, EMPTY_ARRAY, getCurrentMonth, getTodayDate } from "../lib/utils";
@@ -40,6 +40,7 @@ function IstClock() {
 export default function BdmAttendanceReportPage() {
     const qc = useQueryClient();
     const { toast } = useToast();
+    const { branch } = useBranch();
     const [month, setMonth] = useState(getCurrentMonth());
     const [department, setDepartment] = useState("ALL");
     const [search, setSearch] = useState("");
@@ -81,7 +82,11 @@ export default function BdmAttendanceReportPage() {
         enabled: isEmployee,
     });
 
-    const isWfhEmployee = isEmployee && wfhData?.workMode === "WFH";
+    const empProfile = profileData?.employee;
+    const isChennaiView = isEmployee
+        ? (wfhData?.branch === "CHENNAI" || empProfile?.branch === "CHENNAI")
+        : branch === "CHENNAI";
+    const isWfhEmployee = isEmployee && (isChennaiView || Boolean(wfhData?.faceAttendanceRequired) || wfhData?.workMode === "WFH");
     const wfhTodayRec = wfhData?.record || null;
 
     const { data: reportData, isLoading, isError, error, refetch } = useQuery({
@@ -106,7 +111,6 @@ export default function BdmAttendanceReportPage() {
         const allowedIds = new Set(rows.map((r) => String(r.employeeId)));
         return allDailyLogs.filter((l) => allowedIds.has(String(l.employeeId)));
     }, [allDailyLogs, rows, deferredSearch, isEmployee]);
-    const empProfile = profileData?.employee;
 
     const departments = useMemo(() => Array.from(new Set([...DEPARTMENTS, ...allRows.map((r) => r.department).filter(Boolean)])).sort(), [allRows]);
 
@@ -196,8 +200,8 @@ export default function BdmAttendanceReportPage() {
                     { header: "Emp ID", key: "employeeCode" },
                     { header: "Employee Name", key: "fullName" },
                     { header: "Department", key: "department" },
-                    { header: "Present", key: "presentDays" },
-                    { header: "WFH", key: "wfhDays" },
+                    { header: "Present", value: (r) => isChennaiView ? (r.presentDays || 0) + (r.wfhDays || 0) : (r.presentDays || 0) },
+                    ...(!isChennaiView ? [{ header: "WFH", key: "wfhDays" }] : []),
                     { header: "Half-Day", key: "halfDays" },
                     { header: "Leave", key: "leaveDays" },
                     { header: "Absent", key: "absentDays" },
@@ -249,14 +253,16 @@ export default function BdmAttendanceReportPage() {
               <span>{isEmployee ? "My Attendance Dashboard" : "Employee Attendance Dashboard"}</span>
               {isWfhEmployee && (
                 <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold uppercase tracking-wider bg-indigo-100 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300">
-                  WFH
+                  {isChennaiView ? "Chennai Branch" : "WFH"}
                 </span>
               )}
             </h1>
             <p className="text-sm text-slate-500 dark:text-slate-400">
               {isEmployee && empProfile
                   ? `${empProfile.employeeCode} · ${empProfile.employment?.department} (${empProfile.employment?.designation}) · Shift 09:30 – 18:30 (9 hrs · Grace 09:45)`
-                  : "View day-wise attendance summary, monthly calendar, work-from-home, half-days, late marks, and early going."}
+                  : isChennaiView
+                      ? "View day-wise attendance summary, monthly calendar, Chennai Branch face punches, half-days, late marks, and early going."
+                      : "View day-wise attendance summary, monthly calendar, work-from-home, half-days, late marks, and early going."}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
@@ -275,7 +281,7 @@ export default function BdmAttendanceReportPage() {
               <div className="space-y-1">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold uppercase tracking-wider bg-indigo-100 text-indigo-800 dark:bg-indigo-950/70 dark:text-indigo-300">
-                    <Camera className="w-3 h-3"/> WFH Face-Scan Attendance
+                    <Camera className="w-3 h-3"/> {isChennaiView ? "Chennai Branch Face-Scan Attendance" : "WFH Face-Scan Attendance"}
                   </span>
                   <span className="px-2.5 py-0.5 rounded-full text-[11px] font-mono font-semibold bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-200">
                     {wfhData?.today || getTodayDate()}
@@ -300,7 +306,7 @@ export default function BdmAttendanceReportPage() {
                 )}
                 {wfhTodayRec?.inTime && wfhTodayRec?.outTime && (
                   <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300">
-                    <CheckCircle2 className="w-4 h-4"/> Today&apos;s WFH Attendance Complete
+                    <CheckCircle2 className="w-4 h-4"/> Today&apos;s {isChennaiView ? "Chennai Branch" : "WFH"} Attendance Complete
                   </span>
                 )}
                 {(wfhTodayRec?.wfhCheckIn || wfhTodayRec?.wfhCheckOut) && (
@@ -340,7 +346,7 @@ export default function BdmAttendanceReportPage() {
                   </p>
                 ) : (
                   <p className="text-xs text-slate-400">
-                    {wfhTodayRec?.inTime ? "Recorded without WFH face scan." : "Not checked in yet."}
+                    {wfhTodayRec?.inTime ? `Recorded without ${isChennaiView ? "Chennai Branch" : "WFH"} face scan.` : "Not checked in yet."}
                   </p>
                 )}
               </div>
@@ -366,7 +372,7 @@ export default function BdmAttendanceReportPage() {
                   </p>
                 ) : (
                   <p className="text-xs text-slate-400">
-                    {wfhTodayRec?.outTime ? "Recorded without WFH face scan." : wfhTodayRec?.inTime ? "Pending check-out after shift completion." : "Check in first to enable check-out."}
+                    {wfhTodayRec?.outTime ? `Recorded without ${isChennaiView ? "Chennai Branch" : "WFH"} face scan.` : wfhTodayRec?.inTime ? "Pending check-out after shift completion." : "Check in first to enable check-out."}
                   </p>
                 )}
               </div>
@@ -405,11 +411,11 @@ export default function BdmAttendanceReportPage() {
               </div>
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3">
+            <div className={`grid grid-cols-2 sm:grid-cols-4 ${isChennaiView ? "lg:grid-cols-6" : "lg:grid-cols-7"} gap-3`}>
               <div className="rounded-xl border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/70 dark:bg-emerald-950/30 p-3.5 flex items-center justify-between gap-2">
                 <div>
                   <p className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">Present</p>
-                  <p className="text-2xl font-extrabold text-emerald-700 dark:text-emerald-300 mt-1">{selectedDayStats.present}</p>
+                  <p className="text-2xl font-extrabold text-emerald-700 dark:text-emerald-300 mt-1">{isChennaiView ? selectedDayStats.present + selectedDayStats.wfh : selectedDayStats.present}</p>
                 </div>
                 <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0"/>
               </div>
@@ -420,13 +426,15 @@ export default function BdmAttendanceReportPage() {
                 </div>
                 <XCircle className="w-5 h-5 text-rose-600 shrink-0"/>
               </div>
-              <div className="rounded-xl border border-sky-200 dark:border-sky-900/60 bg-sky-50/70 dark:bg-sky-950/30 p-3.5 flex items-center justify-between gap-2">
-                <div>
-                  <p className="text-[11px] font-semibold text-sky-700 dark:text-sky-300">WFH</p>
-                  <p className="text-2xl font-extrabold text-sky-700 dark:text-sky-300 mt-1">{selectedDayStats.wfh}</p>
+              {!isChennaiView && (
+                <div className="rounded-xl border border-sky-200 dark:border-sky-900/60 bg-sky-50/70 dark:bg-sky-950/30 p-3.5 flex items-center justify-between gap-2">
+                  <div>
+                    <p className="text-[11px] font-semibold text-sky-700 dark:text-sky-300">WFH</p>
+                    <p className="text-2xl font-extrabold text-sky-700 dark:text-sky-300 mt-1">{selectedDayStats.wfh}</p>
+                  </div>
+                  <Laptop className="w-5 h-5 text-sky-600 shrink-0"/>
                 </div>
-                <Laptop className="w-5 h-5 text-sky-600 shrink-0"/>
-              </div>
+              )}
               <div className="rounded-xl border border-violet-200 dark:border-violet-900/60 bg-violet-50/70 dark:bg-violet-950/30 p-3.5 flex items-center justify-between gap-2">
                 <div>
                   <p className="text-[11px] font-semibold text-violet-700 dark:text-violet-300">Leave</p>
@@ -499,9 +507,9 @@ export default function BdmAttendanceReportPage() {
                   <span className="px-2.5 py-0.5 rounded-full text-xs font-mono font-bold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200">
                     {spotlightEmployee.employeeCode}
                   </span>
-                  {spotlightEmployee.workMode === "WFH" && (
+                  {(spotlightEmployee.branch === "CHENNAI" || spotlightEmployee.workMode === "WFH") && (
                     <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-indigo-100 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300">
-                      WFH
+                      {spotlightEmployee.branch === "CHENNAI" ? "Chennai Branch" : "WFH"}
                     </span>
                   )}
                 </div>
@@ -516,10 +524,10 @@ export default function BdmAttendanceReportPage() {
               </div>
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3">
+            <div className={`grid grid-cols-2 sm:grid-cols-4 ${spotlightEmployee.branch === "CHENNAI" ? "lg:grid-cols-6" : "lg:grid-cols-7"} gap-3`}>
               {[
-                  { label: "Present", val: spotlightEmployee.presentDays, cls: "text-emerald-600" },
-                  { label: "WFH", val: spotlightEmployee.wfhDays, cls: "text-sky-600" },
+                  { label: "Present", val: spotlightEmployee.branch === "CHENNAI" ? (spotlightEmployee.presentDays || 0) + (spotlightEmployee.wfhDays || 0) : spotlightEmployee.presentDays, cls: "text-emerald-600" },
+                  ...(spotlightEmployee.branch !== "CHENNAI" ? [{ label: "WFH", val: spotlightEmployee.wfhDays, cls: "text-sky-600" }] : []),
                   { label: "Half-Day", val: spotlightEmployee.halfDays, cls: "text-amber-600" },
                   { label: "Leave", val: spotlightEmployee.leaveDays, cls: "text-violet-600" },
                   { label: "Absent", val: spotlightEmployee.absentDays, cls: "text-rose-600" },
@@ -579,7 +587,7 @@ export default function BdmAttendanceReportPage() {
                 Daily Attendance &amp; Exception Log ({filteredLogs.length})
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Tracks late coming, early going, WFH, half-days, and leaves.
+                Tracks late coming, early going, {isChennaiView ? "Chennai Branch face punches" : "WFH"}, half-days, and leaves.
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
@@ -612,7 +620,7 @@ export default function BdmAttendanceReportPage() {
                     { id: "ALL", label: "All" },
                     { id: "LATE", label: "Late Coming" },
                     { id: "EARLY", label: "Early Going" },
-                    { id: "WFH", label: "WFH" },
+                    ...(!isChennaiView ? [{ id: "WFH", label: "WFH" }] : []),
                     { id: "HALF_DAY", label: "Half-Day" },
                     { id: "LEAVE", label: "Leaves" },
                 ].map((f) => (
@@ -699,6 +707,7 @@ export default function BdmAttendanceReportPage() {
         <WfhFacePunchModal
           open={Boolean(punchModalType)}
           type={punchModalType || "IN"}
+          isChennai={isChennaiView}
           onClose={() => setPunchModalType(null)}
           onSuccess={(d) => {
               const label = d.type === "OUT" ? "Checked out" : "Checked in";
@@ -713,6 +722,7 @@ export default function BdmAttendanceReportPage() {
 
         <WfhPunchDetailsModal
           record={wfhDetailRec}
+          isChennai={isChennaiView || wfhDetailRec?.branch === "CHENNAI"}
           employeeName={wfhDetailRec?.employeeName || empProfile?.personal?.fullName || user?.name}
           onClose={() => setWfhDetailRec(null)}
         />

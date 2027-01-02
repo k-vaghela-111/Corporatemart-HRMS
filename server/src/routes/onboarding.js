@@ -593,6 +593,9 @@ router.post("/:id/review", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route_u
     const tempPassword = `CM-${crypto_1.default.randomBytes(3).toString("hex").toUpperCase()}`;
     const scheduledWelcomeDate = (0, onboarding_welcome_1.addDaysToDateStr)(employment.dateOfJoining, 5) || employment.dateOfJoining;
     const employeeBranch = (0, branch_1.normalizeBranch)(parsed.data.branch || sub.branch);
+    const employeeEmployment = employeeBranch === "CHENNAI"
+        ? { ...employment, workMode: "WFH" }
+        : employment;
     try {
         const result = await (0, db_1.withTransaction)(async (session) => {
             const count = await Employee_1.Employee.countDocuments({}, { session: session ?? undefined });
@@ -641,7 +644,7 @@ router.post("/:id/review", (0, auth_1.requireRole)(["ADMIN", "HR"]), (0, route_u
                         uan: sub.previousEmployment.uan,
                         highestQualification: sub.education?.highestQualification || sub.previousEmployment.highestQualification,
                     },
-                    employment,
+                    employment: employeeEmployment,
                     onboardingWelcome: {
                         scheduledDate: scheduledWelcomeDate,
                         emailSent: false,

@@ -227,7 +227,7 @@ exports.attendanceRouter.get("/wfh-today", (0, auth_1.requireRole)(["EMPLOYEE"])
     const serverTime = formatISTTimeStr(ist);
     const [emp, lockDoc, lockedSet, rawRecord] = await Promise.all([
         Employee_1.Employee.findOne({ _id: req.user.employeeId, deletedAt: null })
-            .select("employeeCode status personal.fullName employment.department employment.designation employment.workMode")
+            .select("branch employeeCode status personal.fullName employment.department employment.designation employment.workMode")
             .lean(),
         Attendance_1.AttendanceLock.findOne({ month }).lean(),
         getLockedEmployeeSet(month),
@@ -239,12 +239,17 @@ exports.attendanceRouter.get("/wfh-today", (0, auth_1.requireRole)(["EMPLOYEE"])
         res.status(404).json({ error: "Employee not found" });
         return;
     }
+    const empBranch = (0, branch_1.normalizeBranch)(emp.branch);
+    const isChennaiBranch = empBranch === "CHENNAI";
     const workMode = emp.employment?.workMode === "WFH" ? "WFH" : "OFFICE";
+    const faceAttendanceRequired = isChennaiBranch || workMode === "WFH";
     const isMonthLocked = Boolean(lockDoc?.isLocked);
     const isPayrollLocked = lockedSet.has(String(emp._id));
     const record = rawRecord ? await enrichAttendanceWfh(rawRecord) : null;
     res.json({
-        workMode,
+        branch: empBranch,
+        workMode: faceAttendanceRequired ? "WFH" : "OFFICE",
+        faceAttendanceRequired,
         status: emp.status,
         today,
         serverTime,
@@ -308,7 +313,7 @@ exports.attendanceRouter.post("/wfh-punch", (0, auth_1.requireRole)(["EMPLOYEE"]
 
     const [emp, lockDoc, lockedSet, existingRec] = await Promise.all([
         Employee_1.Employee.findOne({ _id: req.user.employeeId, deletedAt: null })
-            .select("employeeCode status personal.fullName employment.workMode")
+            .select("branch employeeCode status personal.fullName employment.workMode")
             .lean(),
         Attendance_1.AttendanceLock.findOne({ month }).lean(),
         getLockedEmployeeSet(month),
@@ -322,8 +327,10 @@ exports.attendanceRouter.post("/wfh-punch", (0, auth_1.requireRole)(["EMPLOYEE"]
         res.status(403).json({ error: "Only active employees can mark attendance." });
         return;
     }
-    if (emp.employment?.workMode !== "WFH") {
-        res.status(403).json({ error: "WFH face check-in is only available for Work From Home employees." });
+    const empBranch = (0, branch_1.normalizeBranch)(emp.branch);
+    const isChennaiBranch = empBranch === "CHENNAI";
+    if (!isChennaiBranch && emp.employment?.workMode !== "WFH") {
+        res.status(403).json({ error: "Face-scan check-in is only available for Chennai Branch and WFH employees." });
         return;
     }
     if (lockDoc?.isLocked) {
@@ -379,9 +386,11 @@ exports.attendanceRouter.post("/wfh-punch", (0, auth_1.requireRole)(["EMPLOYEE"]
     try {
         if (type === "IN") {
             const lateMark = (0, pagarguru_1.computeLateMark)({ inTime: timeStr });
+            const punchRemark = isChennaiBranch ? "Chennai Branch Face Punch" : "WFH Face Punch";
+            const punchStatus = isChennaiBranch ? "PRESENT" : "WFH";
             const nextRemarks = existingRec?.remarks && !existingRec.remarks.includes("Sunday 9:00 AM")
                 ? existingRec.remarks
-                : "WFH Face Punch";
+                : punchRemark;
             if (existingRec) {
                 updatedDoc = await Attendance_1.Attendance.findOneAndUpdate(
                     {
@@ -394,7 +403,7 @@ exports.attendanceRouter.post("/wfh-punch", (0, auth_1.requireRole)(["EMPLOYEE"]
                     {
                         $set: {
                             month,
-                            status: "WFH",
+                            status: punchStatus,
                             inTime: timeStr,
                             lateMark,
                             wfhCheckIn: punchMeta,
@@ -410,14 +419,14 @@ exports.attendanceRouter.post("/wfh-punch", (0, auth_1.requireRole)(["EMPLOYEE"]
                     employeeId: emp._id,
                     date: today,
                     month,
-                    status: "WFH",
+                    status: punchStatus,
                     inTime: timeStr,
                     outTime: "",
                     overtimeHours: 0,
                     lateMark,
                     earlyGoing: false,
                     wfhCheckIn: punchMeta,
-                    remarks: "WFH Face Punch",
+                    remarks: punchRemark,
                     updatedBy: req.user.userId,
                 })).toObject();
             }
@@ -471,10 +480,11 @@ exports.attendanceRouter.post("/wfh-punch", (0, auth_1.requireRole)(["EMPLOYEE"]
     (0, cache_1.invalidateDashboardCache)();
     await (0, audit_1.recordAuditLog)({
         actor: req.user,
-        action: type === "IN" ? "WFH_CHECK_IN" : "WFH_CHECK_OUT",
+        action: type === "IN" ? (isChennaiBranch ? "CHENNAI_FACE_CHECK_IN" : "WFH_CHECK_IN") : (isChennaiBranch ? "CHENNAI_FACE_CHECK_OUT" : "WFH_CHECK_OUT"),
         entityType: "Attendance",
         entityId: `${String(emp._id)}:${today}`,
         details: {
+            branch: empBranch,
             time: timeStr,
             lat,
             lng,
@@ -616,7 +626,7 @@ exports.attendanceRouter.get("/bdm-report", (0, auth_1.requireRole)(["ADMIN", "E
         finalEmpFilter = (0, branch_1.mergeBranchFilter)(empFilter, branch);
     }
     const employees = await Employee_1.Employee.find(finalEmpFilter)
-        .select("employeeCode personal.fullName personal.email personal.profilePhotoKey employment.department employment.designation employment.dateOfJoining employment.workMode leaveBalances")
+        .select("branch employeeCode personal.fullName personal.email personal.profilePhotoKey employment.department employment.designation employment.dateOfJoining employment.workMode leaveBalances")
         .sort({ employeeCode: 1 })
         .lean();
     const filteredEmps = search
@@ -695,6 +705,7 @@ exports.attendanceRouter.get("/bdm-report", (0, auth_1.requireRole)(["ADMIN", "E
         }
         return {
             employeeId: String(emp._id),
+            branch: (0, branch_1.normalizeBranch)(emp.branch),
             employeeCode: emp.employeeCode,
             fullName: emp.personal?.fullName || "",
             email: emp.personal?.email || "",
@@ -726,6 +737,7 @@ exports.attendanceRouter.get("/bdm-report", (0, auth_1.requireRole)(["ADMIN", "E
         return {
             _id: String(r._id),
             employeeId: String(r.employeeId),
+            branch: (0, branch_1.normalizeBranch)(emp?.branch),
             employeeCode: emp?.employeeCode || "",
             employeeName: emp?.personal?.fullName || "",
             department: emp?.employment?.department || "",

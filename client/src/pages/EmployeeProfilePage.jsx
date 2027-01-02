@@ -760,7 +760,9 @@ export default function EmployeeProfilePage() {
               <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-sky-50 text-sky-700 border border-sky-200 dark:bg-sky-950/60 dark:text-sky-300 dark:border-sky-800">
                 {emp.branch === "CHENNAI" ? "Chennai" : "Ahmedabad"} Branch
               </span>
-              {isAdmin ? (
+              {emp.branch === "CHENNAI" ? (
+                <WorkModeToggle chennaiBranch/>
+              ) : isAdmin ? (
                 <WorkModeToggle
                   checked={emp.employment?.workMode === "WFH"}
                   loading={togglingWorkMode}
@@ -890,8 +892,10 @@ export default function EmployeeProfilePage() {
                 <p className="font-medium">{emp.employment.employmentType?.replace(/_/g, " ") || "-"}</p>
               </div>
               <div>
-                <p className="text-xs text-slate-400 mb-1">Work Mode</p>
-                {isAdmin ? (
+                <p className="text-xs text-slate-400 mb-1">Attendance Mode</p>
+                {emp.branch === "CHENNAI" ? (
+                  <WorkModeToggle compact chennaiBranch/>
+                ) : isAdmin ? (
                   <WorkModeToggle
                     compact
                     checked={emp.employment?.workMode === "WFH"}
@@ -1278,19 +1282,27 @@ export default function EmployeeProfilePage() {
               </Select>
             </div>
             <div>
-              <Label>Work Mode</Label>
-              <Select
-                value={workForm.workMode || "OFFICE"}
-                disabled={!isAdmin}
-                onChange={(e) => setWorkForm((p) => ({ ...p, workMode: e.target.value }))}
-              >
-                <option value="OFFICE">Office (Biometric / PagarGuru)</option>
-                <option value="WFH">Work From Home (Face Scan + GPS)</option>
-              </Select>
+              <Label>{emp.branch === "CHENNAI" ? "Attendance Mode" : "Work Mode"}</Label>
+              {emp.branch === "CHENNAI" ? (
+                <div className="h-10 flex items-center px-3 rounded-xl border border-sky-200 bg-sky-50 text-sky-700 dark:border-sky-800 dark:bg-sky-950/50 dark:text-sky-300 text-sm font-semibold">
+                  Chennai Branch (Face Scan + GPS)
+                </div>
+              ) : (
+                <Select
+                  value={workForm.workMode || "OFFICE"}
+                  disabled={!isAdmin}
+                  onChange={(e) => setWorkForm((p) => ({ ...p, workMode: e.target.value }))}
+                >
+                  <option value="OFFICE">Office (Biometric / PagarGuru)</option>
+                  <option value="WFH">Work From Home (Face Scan + GPS)</option>
+                </Select>
+              )}
               <p className="text-[11px] text-slate-500 mt-1">
-                {isAdmin
-                    ? "WFH employees use live front-camera face scan + GPS check-in/out with the same shift & grace rules."
-                    : "Only Admin can change Work Mode (Office / WFH)."}
+                {emp.branch === "CHENNAI"
+                    ? "All Chennai Branch employees mark attendance via live front-camera face scan + GPS by default."
+                    : isAdmin
+                        ? "WFH employees use live front-camera face scan + GPS check-in/out with the same shift & grace rules."
+                        : "Only Admin can change Work Mode (Office / WFH)."}
               </p>
             </div>
             <div className="sm:col-span-2"><Label>Reporting Manager</Label><Input value={workForm.reportingManager || ""} onChange={(e) => setWorkForm((p) => ({ ...p, reportingManager: e.target.value }))}/></div>

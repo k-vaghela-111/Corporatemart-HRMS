@@ -1,4 +1,4 @@
-import React, { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import React, { Suspense, lazy, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import {
@@ -29,17 +29,15 @@ import {
     Users,
     XCircle,
 } from "lucide-react";
-import {
-    ResponsiveContainer,
-    BarChart,
-    Bar,
-    XAxis,
-    YAxis,
-    Tooltip,
-    CartesianGrid,
-    LabelList,
-    Legend,
-} from "recharts";
+const PayoutTrendChart = lazy(() => import("../components/dashboard-charts").then((m) => ({ default: m.PayoutTrendChart })));
+const DepartmentCostChart = lazy(() => import("../components/dashboard-charts").then((m) => ({ default: m.DepartmentCostChart })));
+const DepartmentHeadcountChart = lazy(() => import("../components/dashboard-charts").then((m) => ({ default: m.DepartmentHeadcountChart })));
+const AttendanceTrendChart = lazy(() => import("../components/dashboard-charts").then((m) => ({ default: m.AttendanceTrendChart })));
+const SalaryCostTrendChart = lazy(() => import("../components/dashboard-charts").then((m) => ({ default: m.SalaryCostTrendChart })));
+
+function ChartSkeleton() {
+    return <div className="h-72 rounded-xl bg-slate-100/80 dark:bg-slate-800/50 animate-pulse"/>;
+}
 import { BrandedLoader, Button, Card, Input, Modal, StatusBadge } from "../components/ui/primitives";
 import { useBranch, useToast } from "../components/providers";
 import { apiJson } from "../lib/api";
@@ -47,50 +45,10 @@ import { EMPTY_ARRAY, formatDateOnly, formatINR, getCurrentMonth } from "../lib/
 import { exportToExcel } from "../lib/export-excel";
 
 const MONTHS_SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-function fmtShortDate(mmdd) {
-    const [m, d] = String(mmdd || "").split("-");
-    const mIdx = Number(m) - 1;
-    return mIdx >= 0 && mIdx < 12 ? `${d} ${MONTHS_SHORT[mIdx]}` : mmdd;
-}
 function fmtShortMonth(yyyymm) {
     const [y, m] = String(yyyymm || "").split("-");
     const mIdx = Number(m) - 1;
     return mIdx >= 0 && mIdx < 12 ? `${MONTHS_SHORT[mIdx]} ${y}` : yyyymm;
-}
-function fmtRupeesCompact(val) {
-    const n = Number(val) || 0;
-    if (n === 0)
-        return "₹0";
-    if (n >= 100000)
-        return `₹${(n / 100000).toFixed(1).replace(/\.0$/, "")}L`;
-    if (n >= 1000)
-        return `₹${Math.round(n / 1000)}k`;
-    return `₹${n}`;
-}
-function fmtRupeesExact(val) {
-    return `₹${(Number(val) || 0).toLocaleString("en-IN")}`;
-}
-
-function FriendlyTooltip({ active, payload, label, labelFormatter, valueFormatter }) {
-    if (!active || !payload?.length)
-        return null;
-    const title = labelFormatter ? labelFormatter(label) : label;
-    return (
-      <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3.5 py-2.5 shadow-lg text-xs">
-        <p className="font-bold text-slate-800 dark:text-slate-100 mb-1.5">{title}</p>
-        {payload.map((entry) => (
-          <div key={entry.dataKey} className="flex items-center justify-between gap-5 py-0.5">
-            <span className="flex items-center gap-1.5 text-slate-600 dark:text-slate-300">
-              <span className="w-2 h-2 rounded-full" style={{ backgroundColor: entry.color }}/>
-              {entry.name}
-            </span>
-            <span className="font-semibold tabular-nums text-slate-900 dark:text-white">
-              {valueFormatter ? valueFormatter(entry.value) : entry.value}
-            </span>
-          </div>
-        ))}
-      </div>
-    );
 }
 
 const ACCENT_MAP = {
@@ -540,17 +498,9 @@ export default function DashboardPage() {
                       <p className="h-72 flex items-center justify-center text-sm text-slate-400">No payouts recorded yet.</p>
                     ) : (
                       <div className="h-72">
-                        <ResponsiveContainer width="100%" height="100%">
-                          <BarChart data={charts.payoutTrend} margin={{ top: 24, right: 16, left: 0, bottom: 0 }}>
-                            <CartesianGrid strokeDasharray="3 3" vertical={false} opacity={0.2}/>
-                            <XAxis dataKey="month" tickFormatter={fmtShortMonth} fontSize={12} axisLine={false} tickLine={false}/>
-                            <YAxis tickFormatter={fmtRupeesCompact} fontSize={12} axisLine={false} tickLine={false} width={58}/>
-                            <Tooltip content={<FriendlyTooltip labelFormatter={fmtShortMonth} valueFormatter={fmtRupeesExact}/>}/>
-                            <Bar dataKey="net" name="Net Paid" fill="#0ea5e9" maxBarSize={56} radius={[8, 8, 0, 0]}>
-                              <LabelList dataKey="net" position="top" formatter={fmtRupeesExact} fontSize={11} fill="#0369a1"/>
-                            </Bar>
-                          </BarChart>
-                        </ResponsiveContainer>
+                        <Suspense fallback={<ChartSkeleton/>}>
+                          <PayoutTrendChart data={charts.payoutTrend}/>
+                        </Suspense>
                       </div>
                     )}
                   </Card>
@@ -564,17 +514,9 @@ export default function DashboardPage() {
                       <p className="h-72 flex items-center justify-center text-sm text-slate-400">No department cost data yet.</p>
                     ) : (
                       <div className="h-72">
-                        <ResponsiveContainer width="100%" height="100%">
-                          <BarChart data={charts.departmentCost} margin={{ top: 24, right: 16, left: 0, bottom: 0 }}>
-                            <CartesianGrid strokeDasharray="3 3" vertical={false} opacity={0.2}/>
-                            <XAxis dataKey="department" fontSize={12} axisLine={false} tickLine={false}/>
-                            <YAxis tickFormatter={fmtRupeesCompact} fontSize={12} axisLine={false} tickLine={false} width={58}/>
-                            <Tooltip content={<FriendlyTooltip valueFormatter={fmtRupeesExact}/>}/>
-                            <Bar dataKey="net" name="Net Payout" fill="#10b981" maxBarSize={56} radius={[8, 8, 0, 0]}>
-                              <LabelList dataKey="net" position="top" formatter={fmtRupeesExact} fontSize={11} fill="#047857"/>
-                            </Bar>
-                          </BarChart>
-                        </ResponsiveContainer>
+                        <Suspense fallback={<ChartSkeleton/>}>
+                          <DepartmentCostChart data={charts.departmentCost}/>
+                        </Suspense>
                       </div>
                     )}
                   </Card>
@@ -769,17 +711,9 @@ export default function DashboardPage() {
                   <p className="h-72 flex items-center justify-center text-sm text-slate-400">No active employees yet.</p>
                 ) : (
                   <div className="h-72">
-                    <ResponsiveContainer width="100%" height="100%">
-                      <BarChart data={charts.departmentHeadcount} margin={{ top: 24, right: 16, left: -12, bottom: 0 }}>
-                        <CartesianGrid strokeDasharray="3 3" vertical={false} opacity={0.2}/>
-                        <XAxis dataKey="department" fontSize={12} axisLine={false} tickLine={false}/>
-                        <YAxis fontSize={12} allowDecimals={false} axisLine={false} tickLine={false}/>
-                        <Tooltip content={<FriendlyTooltip valueFormatter={(v) => `${v} employee${v === 1 ? "" : "s"}`}/>}/>
-                        <Bar dataKey="count" name="Employees" fill="#4f46e5" maxBarSize={52} radius={[8, 8, 0, 0]}>
-                          <LabelList dataKey="count" position="top" fontSize={12} fontWeight={600} fill="#4338ca"/>
-                        </Bar>
-                      </BarChart>
-                    </ResponsiveContainer>
+                    <Suspense fallback={<ChartSkeleton/>}>
+                      <DepartmentHeadcountChart data={charts.departmentHeadcount}/>
+                    </Suspense>
                   </div>
                 )}
               </Card>
@@ -793,18 +727,9 @@ export default function DashboardPage() {
                   <p className="h-72 flex items-center justify-center text-sm text-slate-400">No attendance marked this month yet.</p>
                 ) : (
                   <div className="h-72">
-                    <ResponsiveContainer width="100%" height="100%">
-                      <BarChart data={charts.attendanceTrend} margin={{ top: 10, right: 10, left: -12, bottom: 0 }}>
-                        <CartesianGrid strokeDasharray="3 3" vertical={false} opacity={0.2}/>
-                        <XAxis dataKey="date" tickFormatter={fmtShortDate} fontSize={11} axisLine={false} tickLine={false}/>
-                        <YAxis fontSize={12} allowDecimals={false} axisLine={false} tickLine={false}/>
-                        <Tooltip content={<FriendlyTooltip labelFormatter={fmtShortDate}/>}/>
-                        <Legend wrapperStyle={{ fontSize: "12px" }} iconType="circle" iconSize={8}/>
-                        <Bar dataKey="present" name="Present" stackId="att" fill="#10b981" maxBarSize={24} radius={[4, 4, 0, 0]}/>
-                        <Bar dataKey="leave" name="On Leave" stackId="att" fill="#f59e0b" maxBarSize={24}/>
-                        <Bar dataKey="absent" name="Absent" stackId="att" fill="#f43f5e" maxBarSize={24}/>
-                      </BarChart>
-                    </ResponsiveContainer>
+                    <Suspense fallback={<ChartSkeleton/>}>
+                      <AttendanceTrendChart data={charts.attendanceTrend}/>
+                    </Suspense>
                   </div>
                 )}
               </Card>
@@ -968,17 +893,9 @@ export default function DashboardPage() {
                   <p className="h-72 flex items-center justify-center text-sm text-slate-400">No payroll runs yet.</p>
                 ) : (
                   <div className="h-72">
-                    <ResponsiveContainer width="100%" height="100%">
-                      <BarChart data={charts.salaryCostTrend} margin={{ top: 24, right: 16, left: 0, bottom: 0 }}>
-                        <CartesianGrid strokeDasharray="3 3" vertical={false} opacity={0.2}/>
-                        <XAxis dataKey="month" tickFormatter={fmtShortMonth} fontSize={12} axisLine={false} tickLine={false}/>
-                        <YAxis tickFormatter={fmtRupeesCompact} fontSize={12} axisLine={false} tickLine={false} width={58}/>
-                        <Tooltip content={<FriendlyTooltip labelFormatter={fmtShortMonth} valueFormatter={fmtRupeesExact}/>}/>
-                        <Bar dataKey="net" name="Net Salary" fill="#0ea5e9" maxBarSize={56} radius={[8, 8, 0, 0]}>
-                          <LabelList dataKey="net" position="top" formatter={fmtRupeesExact} fontSize={11} fill="#0369a1"/>
-                        </Bar>
-                      </BarChart>
-                    </ResponsiveContainer>
+                    <Suspense fallback={<ChartSkeleton/>}>
+                      <SalaryCostTrendChart data={charts.salaryCostTrend}/>
+                    </Suspense>
                   </div>
                 )}
               </Card>
@@ -994,7 +911,14 @@ export default function DashboardPage() {
             <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-5">
               <StatCard label="Company Policies" value={kpis.activePoliciesCount ?? 0} sub="Active policies" icon={ScrollText} tone="indigo" to="/policies"/>
               <StatCard label="Announcements" value={kpis.activeAnnouncementsCount ?? 0} sub="Active notices" icon={Megaphone} tone="sky" to="/announcements"/>
-              <StatCard label="Open Tickets" value={kpis.openTicketsCount ?? 0} sub={`${kpis.inProgressTicketsCount ?? 0} in progress`} icon={LifeBuoy} tone="rose" to="/tickets"/>
+              <StatCard
+                label="Tickets Raised"
+                value={kpis.totalTicketsCount ?? ((kpis.openTicketsCount ?? 0) + (kpis.inProgressTicketsCount ?? 0) + (kpis.resolvedTicketsCount ?? 0))}
+                sub={`${kpis.openTicketsCount ?? 0} open · ${kpis.inProgressTicketsCount ?? 0} in progress · ${kpis.resolvedTicketsCount ?? 0} resolved`}
+                icon={LifeBuoy}
+                tone="rose"
+                to="/tickets"
+              />
               <StatCard label="Upcoming Holidays" value={upcomingHolidays.length} sub={upcomingHolidays[0]?.name || "None upcoming"} icon={CalendarDays} tone="emerald" to="/holidays"/>
             </div>
 
@@ -1021,26 +945,40 @@ export default function DashboardPage() {
               <Card className="p-6">
                 <div className="flex items-center justify-between mb-4">
                   <h3 className="text-base font-bold text-slate-900 dark:text-white">
-                    {role === "ADMIN" ? "Open Support Tickets" : "Support & Resources"}
+                    {role === "ADMIN" ? "Recent Support Tickets" : "Support & Resources"}
                   </h3>
                   <Link to="/tickets" className="text-xs font-semibold text-sky-600 hover:underline">All tickets →</Link>
                 </div>
                 {role === "ADMIN" ? (
                   recentTickets.length === 0 ? (
-                    <p className="text-sm text-slate-400 py-8 text-center">No open support tickets right now.</p>
+                    <p className="text-sm text-slate-400 py-8 text-center">No support tickets raised yet.</p>
                   ) : (
                     <div className="divide-y divide-slate-100 dark:divide-slate-800">
-                      {recentTickets.map((t) => (
-                        <div key={t._id} className="py-3.5 flex items-center justify-between gap-3">
-                          <div className="min-w-0">
-                            <p className="font-bold text-sm truncate">{t.ticketNumber}: {t.title}</p>
-                            <p className="text-xs text-slate-500 mt-0.5">{t.createdByName} ({t.createdByRole})</p>
+                      {recentTickets.map((t) => {
+                        const statusCls = t.status === "RESOLVED" || t.status === "CLOSED"
+                            ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300"
+                            : t.status === "IN_PROGRESS"
+                                ? "bg-amber-100 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300"
+                                : "bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300";
+                        return (
+                          <div key={t._id} className="py-3.5 flex items-center justify-between gap-3">
+                            <div className="min-w-0">
+                              <p className="font-bold text-sm truncate">{t.ticketNumber}: {t.title}</p>
+                              <p className="text-xs text-slate-500 mt-0.5">
+                                Raised by <strong className="text-slate-700 dark:text-slate-200">{t.createdByName}</strong> ({t.createdByRole})
+                              </p>
+                            </div>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <span className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full whitespace-nowrap ${statusCls}`}>
+                                {String(t.status || "OPEN").replace(/_/g, " ")}
+                              </span>
+                              <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                                {t.priority}
+                              </span>
+                            </div>
                           </div>
-                          <span className="text-[11px] font-bold uppercase px-2.5 py-1 rounded-full bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300 shrink-0">
-                            {t.priority}
-                          </span>
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   )
                 ) : (

@@ -5,7 +5,7 @@ import { Search, Eye, AlertCircle, FileSpreadsheet, RotateCcw } from "lucide-rea
 import { BrandedLoader, Button, Card, ConfirmModal, Input, Select, StatusBadge, } from "../components/ui/primitives";
 import { Pagination } from "../components/ui/pagination";
 import { WorkModeToggle } from "../components/work-mode-toggle";
-import { useToast } from "../components/providers";
+import { useBranch, useToast } from "../components/providers";
 import { apiJson, parseJsonSafe } from "../lib/api";
 import { useDebounce } from "../lib/use-debounce";
 import { DEPARTMENTS, DEPARTMENT_ROLES, EMPTY_ARRAY, formatINR } from "../lib/utils";
@@ -14,6 +14,8 @@ import { AUTH_ME_QUERY_OPTIONS } from "../lib/auth-query";
 export default function EmployeesPage() {
     const qc = useQueryClient();
     const { toast } = useToast();
+    const { branch } = useBranch();
+    const isChennaiBranchView = branch === "CHENNAI";
     const [togglingModeId, setTogglingModeId] = useState("");
     const [workModeConfirm, setWorkModeConfirm] = useState(null);
     const [exporting, setExporting] = useState(false);
@@ -130,7 +132,7 @@ export default function EmployeesPage() {
                 { header: "Phone", value: (e) => e.personal?.phone || "" },
                 { header: "Department", value: (e) => e.employment?.department || "" },
                 { header: "Designation", value: (e) => e.employment?.designation || "" },
-                { header: "Work Mode", value: (e) => e.employment?.workMode === "WFH" ? "WFH" : "Office" },
+                { header: "Work Mode", value: (e) => e.branch === "CHENNAI" ? "Chennai Branch" : (e.employment?.workMode === "WFH" ? "WFH" : "Office") },
                 { header: "Date of Joining", value: (e) => e.employment?.dateOfJoining || "" },
                 { header: "Monthly Gross (INR)", value: (e) => e.salaryStructure ? Number((e.salaryStructure.monthlyGrossPaise / 100).toFixed(2)) : 0 },
                 { header: "Bank Name", value: (e) => e.bank?.bankName || "" },
@@ -193,7 +195,7 @@ export default function EmployeesPage() {
             <Select value={workModeFilter} onChange={(e) => setWorkModeFilter(e.target.value)} className="xl:w-32">
               <option value="ALL">All Modes</option>
               <option value="OFFICE">Office</option>
-              <option value="WFH">WFH</option>
+              <option value="WFH">{isChennaiBranchView ? "Chennai Branch" : "WFH"}</option>
             </Select>
             <Select value={docsFilter} onChange={(e) => setDocsFilter(e.target.value)} className="xl:w-36">
               <option value="ALL">All Docs</option>
@@ -258,7 +260,11 @@ export default function EmployeesPage() {
                       <td className="px-4 py-3 text-xs">
                         <div className="font-medium flex items-center gap-1.5 flex-wrap">
                           <span>{e.employment.department}</span>
-                          {e.employment?.workMode === "WFH" && (
+                          {e.branch === "CHENNAI" ? (
+                            <span className="inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-sky-100 text-sky-700 dark:bg-sky-950/60 dark:text-sky-300">
+                              Chennai Branch
+                            </span>
+                          ) : e.employment?.workMode === "WFH" && (
                             <span className="inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-indigo-100 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300">
                               WFH
                             </span>
@@ -278,7 +284,11 @@ export default function EmployeesPage() {
                           </span>) : (<span className="text-emerald-600 font-medium">Complete</span>)}
                       </td>
                       <td className="px-4 py-3 whitespace-nowrap">
-                        {isAdmin ? (
+                        {e.branch === "CHENNAI" ? (
+                          <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-sky-100 text-sky-700 dark:bg-sky-950/60 dark:text-sky-300 whitespace-nowrap">
+                            Chennai Branch
+                          </span>
+                        ) : isAdmin ? (
                           <WorkModeToggle
                             compact
                             checked={e.employment?.workMode === "WFH"}

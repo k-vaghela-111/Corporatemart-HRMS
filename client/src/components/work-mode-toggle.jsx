@@ -1,7 +1,17 @@
 import React, { useEffect, useRef } from "react";
 import { Loader2 } from "lucide-react";
 
-export function WorkModeToggle({ checked, disabled = false, loading = false, onToggle, compact = false }) {
+export function WorkModeToggle({ checked, disabled = false, loading = false, chennaiBranch = false, onToggle, compact = false }) {
+    if (chennaiBranch) {
+        return (
+          <span
+            title="Chennai Branch — Face Scan + GPS attendance enabled by default"
+            className={`inline-flex items-center gap-1.5 rounded-full border border-sky-200 bg-sky-50 text-sky-700 dark:border-sky-800 dark:bg-sky-950/60 dark:text-sky-300 font-semibold whitespace-nowrap ${compact ? "px-2 py-0.5 text-[11px]" : "px-2.5 py-1 text-xs"}`}
+          >
+            Chennai Branch
+          </span>
+        );
+    }
     const isDisabled = disabled || loading;
     const lockRef = useRef(false);
     const timerRef = useRef(null);

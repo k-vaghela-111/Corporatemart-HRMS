@@ -109,6 +109,7 @@ export default function TicketsPage({ devMode = false }) {
     const [search, setSearch] = useState("");
     const deferredSearch = useDeferredValue(search);
     const [statusFilter, setStatusFilter] = useState("ALL");
+    const [raiserFilter, setRaiserFilter] = useState("");
     const [page, setPage] = useState(1);
     const [createOpen, setCreateOpen] = useState(false);
     const [form, setForm] = useState(EMPTY_FORM);
@@ -143,18 +144,53 @@ export default function TicketsPage({ devMode = false }) {
         resolved: tickets.filter((t) => t.status === "RESOLVED" || t.status === "CLOSED").length,
     }), [tickets]);
 
+    const raisedBySummary = useMemo(() => {
+        if (!canManageAll)
+            return EMPTY_ARRAY;
+        const map = new Map();
+        for (const t of tickets) {
+            const key = String(t.createdBy || `${t.createdByName || "Unknown"}:${t.createdByRole || ""}`);
+            if (!map.has(key)) {
+                map.set(key, {
+                    key,
+                    name: t.createdByName || "Unknown",
+                    role: t.createdByRole || "-",
+                    email: t.createdByEmail || "",
+                    total: 0,
+                    open: 0,
+                    inProgress: 0,
+                    resolved: 0,
+                });
+            }
+            const entry = map.get(key);
+            entry.total++;
+            if (t.status === "OPEN")
+                entry.open++;
+            else if (t.status === "IN_PROGRESS")
+                entry.inProgress++;
+            else
+                entry.resolved++;
+        }
+        return Array.from(map.values()).sort((a, b) => b.total - a.total || a.name.localeCompare(b.name));
+    }, [tickets, canManageAll]);
+
     const filteredTickets = useMemo(() => {
         const q = deferredSearch.trim().toLowerCase();
         return tickets.filter((t) => {
             if (statusFilter !== "ALL" && t.status !== statusFilter)
                 return false;
+            if (raiserFilter) {
+                const key = String(t.createdBy || `${t.createdByName || "Unknown"}:${t.createdByRole || ""}`);
+                if (key !== raiserFilter)
+                    return false;
+            }
             if (!q)
                 return true;
             return `${t.ticketNumber || ""} ${t.title || ""} ${t.description || ""} ${t.category || ""} ${t.pagePath || ""} ${t.createdByName || ""} ${t.createdByRole || ""}`
                 .toLowerCase()
                 .includes(q);
         });
-    }, [tickets, deferredSearch, statusFilter]);
+    }, [tickets, deferredSearch, statusFilter, raiserFilter]);
     const totalPages = Math.max(1, Math.ceil(filteredTickets.length / PAGE_SIZE));
     const safePage = Math.min(page, totalPages);
     const paginatedTickets = filteredTickets.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
@@ -395,6 +431,59 @@ export default function TicketsPage({ devMode = false }) {
             </div>
           </Card>
         </div>
+
+        {/* Raised-By Summary (Admin / Developer) */}
+        {canManageAll && raisedBySummary.length > 0 && (
+          <Card className="p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-bold text-slate-900 dark:text-white">Tickets Raised By</h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400">Click any person to filter their tickets.</p>
+              </div>
+              {raiserFilter && (
+                <Button type="button" size="sm" variant="outline" onClick={() => { setRaiserFilter(""); setPage(1); }}>
+                  Show All Users
+                </Button>
+              )}
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs text-left">
+                <thead className="bg-slate-50 dark:bg-slate-800/70 uppercase text-slate-500 border-b border-slate-200 dark:border-slate-800">
+                  <tr>
+                    <th className="px-3 py-2">Raised By</th>
+                    <th className="px-3 py-2">Role</th>
+                    <th className="px-3 py-2 text-center">Total</th>
+                    <th className="px-3 py-2 text-center">Open</th>
+                    <th className="px-3 py-2 text-center">In Progress</th>
+                    <th className="px-3 py-2 text-center">Resolved / Closed</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {raisedBySummary.map((row) => {
+                    const active = raiserFilter === row.key;
+                    return (
+                      <tr
+                        key={row.key}
+                        onClick={() => { setRaiserFilter((prev) => (prev === row.key ? "" : row.key)); setPage(1); }}
+                        className={`cursor-pointer transition-colors ${active ? "bg-sky-50 dark:bg-sky-950/40" : "hover:bg-slate-50/70 dark:hover:bg-slate-800/35"}`}
+                      >
+                        <td className="px-3 py-2 font-semibold text-slate-900 dark:text-white">
+                          {row.name}
+                          {row.email && <span className="block text-[11px] font-normal text-slate-400">{row.email}</span>}
+                        </td>
+                        <td className="px-3 py-2 text-slate-600 dark:text-slate-300 font-medium">{row.role}</td>
+                        <td className="px-3 py-2 text-center font-bold tabular-nums">{row.total}</td>
+                        <td className="px-3 py-2 text-center font-semibold text-rose-600 tabular-nums">{row.open}</td>
+                        <td className="px-3 py-2 text-center font-semibold text-amber-600 tabular-nums">{row.inProgress}</td>
+                        <td className="px-3 py-2 text-center font-semibold text-emerald-600 tabular-nums">{row.resolved}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </Card>
+        )}
 
         {/* Filters */}
         <Card className="p-4 flex flex-col md:flex-row md:items-center justify-between gap-3">

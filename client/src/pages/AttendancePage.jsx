@@ -4,7 +4,7 @@ import { Camera, CheckSquare, FileSpreadsheet, Lock, RefreshCw, Search, Unlock, 
 import { BrandedLoader, Button, Card, ConfirmModal, Input, Label, Modal, Select } from "../components/ui/primitives";
 import { Pagination } from "../components/ui/pagination";
 import { WfhPunchDetailsModal } from "../components/wfh-face-punch";
-import { useToast } from "../components/providers";
+import { useBranch, useToast } from "../components/providers";
 import { apiJson, parseJsonSafe } from "../lib/api";
 import { useDebounce } from "../lib/use-debounce";
 import { DEPARTMENTS, EMPTY_ARRAY, getCurrentMonth, getDaysInMonth, getTodayDate } from "../lib/utils";
@@ -90,6 +90,8 @@ function formatTotalHours(inTime, outTime) {
 export default function AttendancePage() {
     const qc = useQueryClient();
     const { toast } = useToast();
+    const { branch } = useBranch();
+    const isChennaiView = branch === "CHENNAI";
     const [tab, setTab] = useState("daily");
     const [date, setDate] = useState(getTodayDate());
     const [month, setMonth] = useState(getCurrentMonth());
@@ -238,7 +240,7 @@ export default function AttendancePage() {
                 { header: "Emp ID", key: "employeeCode" },
                 { header: "Name", value: (e) => e.personal?.fullName || "" },
                 { header: "Department", value: (e) => e.employment?.department || "" },
-                { header: "Work Mode", value: (e) => e.employment?.workMode === "WFH" ? "WFH" : "Office" },
+                { header: "Work Mode", value: (e) => e.branch === "CHENNAI" ? "Chennai Branch" : (e.employment?.workMode === "WFH" ? "WFH" : "Office") },
                 { header: "Date", value: () => date },
                 { header: "Status", value: (e) => STATUS_LABELS[recMap.get(e._id)?.status] || "Unmarked" },
                 { header: "In Time", value: (e) => recMap.get(e._id)?.inTime || "" },
@@ -246,8 +248,8 @@ export default function AttendancePage() {
                 { header: "Total Hours", value: (e) => formatTotalHours(recMap.get(e._id)?.inTime, recMap.get(e._id)?.outTime) },
                 { header: "Late Mark", value: (e) => recMap.get(e._id)?.lateMark ? "Yes" : "No" },
                 { header: "Early Leaving", value: (e) => recMap.get(e._id)?.earlyGoing ? "Yes" : "No" },
-                { header: "WFH Check-In Location", value: (e) => recMap.get(e._id)?.wfhCheckIn?.locationLabel || "" },
-                { header: "WFH Check-Out Location", value: (e) => recMap.get(e._id)?.wfhCheckOut?.locationLabel || "" },
+                { header: isChennaiView ? "Face Check-In Location" : "WFH Check-In Location", value: (e) => recMap.get(e._id)?.wfhCheckIn?.locationLabel || "" },
+                { header: isChennaiView ? "Face Check-Out Location" : "WFH Check-Out Location", value: (e) => recMap.get(e._id)?.wfhCheckOut?.locationLabel || "" },
             ], filteredEmployees);
             return;
         }
@@ -606,7 +608,7 @@ export default function AttendancePage() {
                     <th className="px-4 py-3">Late Mark</th>
                     <th className="px-4 py-3">Early Leaving</th>
                     <th className="px-4 py-3 whitespace-nowrap">Punch-Out Miss</th>
-                    <th className="px-4 py-3 whitespace-nowrap">WFH Proof</th>
+                    <th className="px-4 py-3 whitespace-nowrap">{isChennaiView ? "Face Proof" : "WFH Proof"}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
@@ -638,7 +640,9 @@ export default function AttendancePage() {
                         <td className="px-4 py-2.5">
                           <div className="flex items-center gap-2 flex-wrap">
                             <span className="font-medium">{emp.personal.fullName}</span>
-                            {emp.employment?.workMode === "WFH" && (<span className="inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-indigo-100 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300">
+                            {emp.branch === "CHENNAI" ? (<span className="inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-sky-100 text-sky-700 dark:bg-sky-950/60 dark:text-sky-300">
+                                Chennai Branch
+                              </span>) : emp.employment?.workMode === "WFH" && (<span className="inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-indigo-100 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300">
                                 WFH
                               </span>)}
                             {isEmpLocked && (<span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-100 text-amber-800 dark:bg-amber-900/50 dark:text-amber-300">
@@ -662,7 +666,7 @@ export default function AttendancePage() {
                         earlyGoing: Boolean(rec?.earlyGoing),
                     })} className="w-48 h-9 py-1.5 text-xs">
                             <option value="" disabled>-- Select Status --</option>
-                            {STATUS_OPTIONS.map((s) => (<option key={s} value={s}>{STATUS_LABELS[s] || s.replace(/_/g, " ")}</option>))}
+                            {STATUS_OPTIONS.filter((s) => !isChennaiView || s !== "WFH" || status === "WFH").map((s) => (<option key={s} value={s}>{STATUS_LABELS[s] || s.replace(/_/g, " ")}</option>))}
                           </Select>
                         </td>
                         <td className="px-4 py-2.5 whitespace-nowrap font-mono text-xs tabular-nums text-slate-700 dark:text-slate-200">
@@ -721,6 +725,7 @@ export default function AttendancePage() {
                               onClick={() => setWfhViewTarget({
                                   record: { ...rec, totalHours: totalHoursLabel },
                                   employeeName: emp.personal?.fullName || emp.employeeCode,
+                                  isChennai: emp.branch === "CHENNAI",
                               })}
                             >
                               <Camera className="w-3.5 h-3.5 text-indigo-600"/> Face / Map
@@ -888,6 +893,7 @@ export default function AttendancePage() {
       />
       <WfhPunchDetailsModal
         record={wfhViewTarget?.record || null}
+        isChennai={Boolean(wfhViewTarget?.isChennai)}
         employeeName={wfhViewTarget?.employeeName || ""}
         onClose={() => setWfhViewTarget(null)}
       />

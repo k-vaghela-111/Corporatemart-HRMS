@@ -2,9 +2,10 @@ import React, { Component, Suspense, lazy } from "react";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { Providers } from "./components/providers";
-import { DashboardShell } from "./components/dashboard-shell";
 import { BrandedLoader } from "./components/ui/primitives";
 import { AUTH_ME_QUERY_OPTIONS } from "./lib/auth-query";
+
+const DashboardShell = lazy(() => import("./components/dashboard-shell").then((m) => ({ default: m.DashboardShell })));
 
 const LoginPage = lazy(() => import("./pages/LoginPage"));
 const ResetPasswordPage = lazy(() => import("./pages/ResetPasswordPage"));

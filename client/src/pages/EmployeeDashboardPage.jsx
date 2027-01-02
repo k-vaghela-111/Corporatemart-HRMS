@@ -73,6 +73,8 @@ export default function EmployeeDashboardPage() {
     }
 
     const emp = data?.employee || {};
+    const isChennaiBranch = emp.branch === "CHENNAI";
+    const usesFaceAttendance = isChennaiBranch || emp.workMode === "WFH" || Boolean(emp.faceAttendanceRequired);
     const att = data?.attSummary || {};
     const leaves = data?.leaveSummary || {};
     const recentLeaves = data?.recentLeaves || EMPTY_ARRAY;
@@ -111,7 +113,11 @@ export default function EmployeeDashboardPage() {
                     {emp.employeeCode}
                   </span>
                 )}
-                {emp.workMode === "WFH" && (
+                {isChennaiBranch ? (
+                  <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold uppercase tracking-wider bg-sky-500/25 text-sky-200 ring-1 ring-inset ring-sky-400/40">
+                    Chennai Branch
+                  </span>
+                ) : emp.workMode === "WFH" && (
                   <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold uppercase tracking-wider bg-indigo-500/25 text-indigo-200 ring-1 ring-inset ring-indigo-400/40">
                     WFH
                   </span>
@@ -126,7 +132,7 @@ export default function EmployeeDashboardPage() {
               </p>
             </div>
             <div className="flex flex-wrap gap-2.5 shrink-0">
-              {emp.workMode === "WFH" && (
+              {usesFaceAttendance && (
                 <Link to="/employee">
                   <Button size="sm" className="bg-emerald-500 hover:bg-emerald-400 text-white border-0">
                     <Camera className="w-4 h-4"/> Face Scan Attendance
@@ -195,7 +201,7 @@ export default function EmployeeDashboardPage() {
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                   <Link to="/employee" className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 hover:border-sky-300 dark:hover:border-sky-700 flex items-center justify-between text-sm font-semibold transition-colors">
                     <span className="flex items-center gap-2.5">
-                      {emp.workMode === "WFH"
+                      {usesFaceAttendance
                           ? <><Camera className="w-4 h-4 text-emerald-600"/> Face Scan Attendance</>
                           : <><CalendarCheck className="w-4 h-4 text-emerald-600"/> Attendance Report</>}
                     </span>
@@ -251,10 +257,10 @@ export default function EmployeeDashboardPage() {
             </div>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
               {[
-                ["Present", att.present ?? 0, "text-emerald-600 bg-emerald-50 dark:bg-emerald-950/40"],
+                ["Present", isChennaiBranch ? (att.present ?? 0) + (att.wfh ?? 0) : (att.present ?? 0), "text-emerald-600 bg-emerald-50 dark:bg-emerald-950/40"],
                 ["Weekly Off", att.weeklyOff ?? 0, "text-violet-600 bg-violet-50 dark:bg-violet-950/40"],
                 ["Holiday", att.holiday ?? 0, "text-purple-600 bg-purple-50 dark:bg-purple-950/40"],
-                ["WFH", att.wfh ?? 0, "text-indigo-600 bg-indigo-50 dark:bg-indigo-950/40"],
+                ...(!isChennaiBranch ? [["WFH", att.wfh ?? 0, "text-indigo-600 bg-indigo-50 dark:bg-indigo-950/40"]] : []),
                 ["Half Day", att.halfDay ?? 0, "text-amber-600 bg-amber-50 dark:bg-amber-950/40"],
                 ["Paid Leave", att.paidLeave ?? 0, "text-sky-600 bg-sky-50 dark:bg-sky-950/40"],
                 ["Unpaid Leave", att.unpaidLeave ?? 0, "text-slate-600 bg-slate-100 dark:bg-slate-800/70"],

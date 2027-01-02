@@ -82,6 +82,7 @@ async function seedChennaiEmployees() {
         if (existing) {
             existing.branch = "CHENNAI";
             existing.status = "ACTIVE";
+            existing.employment.workMode = "WFH";
             existing.personal.fullName = fullName;
             existing.personal.phone = phone;
             existing.personal.email = email;
@@ -120,6 +121,7 @@ async function seedChennaiEmployees() {
                     designation: "Team Member",
                     dateOfJoining: today,
                     employmentType: "FULL_TIME",
+                    workMode: "WFH",
                 },
             });
             created++;

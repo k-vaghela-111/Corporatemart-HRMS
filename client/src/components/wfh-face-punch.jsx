@@ -111,7 +111,7 @@ function getGeoErrorMessage(err) {
     return err.message || "Unable to fetch GPS location.";
 }
 
-export function WfhFacePunchModal({ open, type = "IN", onClose, onSuccess }) {
+export function WfhFacePunchModal({ open, type = "IN", isChennai = false, onClose, onSuccess }) {
     const videoRef = useRef(null);
     const canvasRef = useRef(null);
     const streamRef = useRef(null);
@@ -497,7 +497,7 @@ export function WfhFacePunchModal({ open, type = "IN", onClose, onSuccess }) {
             const data = await parseJsonSafe(res);
             if (!res.ok) {
                 if (mountedOpenRef.current)
-                    setSubmitError(data.error || `Failed to record WFH ${type === "IN" ? "check-in" : "check-out"}.`);
+                    setSubmitError(data.error || `Failed to record ${isChennai ? "Chennai Branch" : "WFH"} ${type === "IN" ? "check-in" : "check-out"}.`);
                 return;
             }
             stopCamera();
@@ -542,7 +542,9 @@ export function WfhFacePunchModal({ open, type = "IN", onClose, onSuccess }) {
                 onClose?.();
             }
         }}
-        title={isOut ? "WFH Face-Scan Check-Out" : "WFH Face-Scan Check-In"}
+        title={isChennai
+            ? (isOut ? "Chennai Branch Face-Scan Check-Out" : "Chennai Branch Face-Scan Check-In")
+            : (isOut ? "WFH Face-Scan Check-Out" : "WFH Face-Scan Check-In")}
         maxWidth="max-w-lg"
       >
         <div className="space-y-4">
@@ -755,13 +757,13 @@ function PunchCard({ label, punch, tone = "emerald" }) {
     );
 }
 
-export function WfhPunchDetailsModal({ record, employeeName, onClose }) {
+export function WfhPunchDetailsModal({ record, employeeName, isChennai = false, onClose }) {
     const open = Boolean(record);
     return (
       <Modal
         open={open}
         onClose={onClose}
-        title={`WFH Face & Location · ${employeeName || record?.employeeName || "Employee"}`}
+        title={`${isChennai ? "Chennai Branch" : "WFH"} Face & Location · ${employeeName || record?.employeeName || "Employee"}`}
         maxWidth="max-w-2xl"
       >
         {record && (

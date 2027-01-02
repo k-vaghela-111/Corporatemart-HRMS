@@ -3,12 +3,13 @@ import { useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Lock, Mail, ArrowRight } from "lucide-react";
 import { Button, Card, Input, Label, Modal, PasswordInput } from "../components/ui/primitives";
-import { useToast } from "../components/providers";
+import { useTheme, useToast } from "../components/providers";
 import { AUTH_ME_QUERY_OPTIONS } from "../lib/auth-query";
 import { parseJsonSafe } from "../lib/api";
 export default function LoginPage() {
     const navigate = useNavigate();
     const qc = useQueryClient();
+    const { theme } = useTheme();
     const { toast } = useToast();
     const [email, setEmail] = useState(() => {
         try {
@@ -132,8 +133,15 @@ export default function LoginPage() {
       <div className="pointer-events-none absolute -top-40 left-1/2 -translate-x-1/2 h-96 w-[44rem] rounded-full bg-sky-400/15 blur-3xl dark:bg-sky-500/10"/>
       <div className="relative w-full max-w-md space-y-6">
         <div className="text-center">
-          <img src="/corporate-mart-logo-dark.png" alt="CorporateMart" className="h-9 w-auto mx-auto mb-2.5 object-contain dark:hidden"/>
-          <img src="/corporate-mart-logo.png" alt="CorporateMart" className="h-9 w-auto mx-auto mb-2.5 object-contain hidden dark:block"/>
+          <img
+            src={theme === "dark" ? "/corporate-mart-logo.png" : "/corporate-mart-logo-dark.png"}
+            alt="CorporateMart"
+            width={217}
+            height={36}
+            fetchPriority="high"
+            decoding="async"
+            className="h-9 w-auto mx-auto mb-2.5 object-contain"
+          />
           <p className="text-sm font-medium text-slate-500 dark:text-slate-400">
             Staff &amp; Employee Self-Service Portal
           </p>

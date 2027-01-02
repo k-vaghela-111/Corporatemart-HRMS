@@ -241,7 +241,7 @@ router.get("/dashboard", auth_1.requireAuth, (0, route_utils_1.asyncHandler)(asy
         .select("_id status employment.department employment.dateOfJoining")
         .lean();
     const branchEmpIds = empDocs.map((e) => e._id);
-    const [pendingOnboarding, monthAtt, recentRuns, monthItems, settings, finalSelectedCandidates, rejectedCandidates, interviewsScheduled, pendingLeavesCount, recentPendingLeaves, upcomingHolidays, activePoliciesCount, activeAnnouncementsCount, openTicketsCount, inProgressTicketsCount, recentTickets, callStatusAgg, todayCallsAgg, monthCallsAgg, calledCandidatesAgg, recentCallLeads] = await Promise.all([
+    const [pendingOnboarding, monthAtt, recentRuns, monthItems, settings, finalSelectedCandidates, rejectedCandidates, interviewsScheduled, pendingLeavesCount, recentPendingLeaves, upcomingHolidays, activePoliciesCount, activeAnnouncementsCount, ticketStatusAgg, recentTickets, callStatusAgg, todayCallsAgg, monthCallFacet, recentCallLeads] = await Promise.all([
         OnboardingSubmission_1.OnboardingSubmission.countDocuments((0, branch_1.mergeBranchFilter)({
             deletedAt: null,
             status: { $in: ["PENDING_REVIEW", "CORRECTION_REQUESTED"] },
@@ -280,13 +280,15 @@ router.get("/dashboard", auth_1.requireAuth, (0, route_utils_1.asyncHandler)(asy
         Holiday_1.Holiday.find({ date: { $gte: today } }).sort({ date: 1 }).limit(4).select("name date isOptional").lean(),
         Policy_1.Policy.countDocuments((0, branch_1.mergeBranchFilter)({ deletedAt: null, isActive: true, targetRoles: user.role }, branch)),
         Announcement_1.Announcement.countDocuments({ deletedAt: null, isActive: true, targetRoles: user.role, $or: [{ expiresAt: null }, { expiresAt: { $gt: new Date() } }] }),
-        Ticket_1.Ticket.countDocuments({ deletedAt: null, status: "OPEN" }),
-        Ticket_1.Ticket.countDocuments({ deletedAt: null, status: "IN_PROGRESS" }),
+        Ticket_1.Ticket.aggregate([
+            { $match: { deletedAt: null } },
+            { $group: { _id: "$status", count: { $sum: 1 } } },
+        ]),
         user.role === "ADMIN"
-            ? Ticket_1.Ticket.find({ deletedAt: null, status: { $in: ["OPEN", "IN_PROGRESS"] } })
+            ? Ticket_1.Ticket.find({ deletedAt: null })
                 .sort({ createdAt: -1 })
                 .limit(5)
-                .select("ticketNumber title priority status createdByName createdByRole createdAt")
+                .select("ticketNumber title priority status createdByName createdByRole createdByEmail createdAt")
                 .lean()
             : Promise.resolve([]),
         HiringLead_1.HiringLead.aggregate([
@@ -295,53 +297,99 @@ router.get("/dashboard", auth_1.requireAuth, (0, route_utils_1.asyncHandler)(asy
         ]),
         HiringLead_1.HiringLead.aggregate([
             { $match: (0, branch_1.mergeBranchFilter)({ deletedAt: null, "callLogs.date": today }, branch) },
-            { $unwind: "$callLogs" },
-            { $match: { "callLogs.date": today } },
-            { $count: "total" },
+            { $project: { matched: { $filter: { input: "$callLogs", as: "lg", cond: { $eq: ["$$lg.date", today] } } } } },
+            { $group: { _id: null, total: { $sum: { $size: "$matched" } } } },
         ]),
         isAllMonths
             ? HiringLead_1.HiringLead.aggregate([
                 { $match: (0, branch_1.mergeBranchFilter)({ deletedAt: null, callCount: { $gt: 0 } }, branch) },
-                { $group: { _id: null, total: { $sum: "$callCount" } } },
+                { $group: { _id: null, totalCalls: { $sum: "$callCount" }, calledCandidates: { $sum: 1 } } },
             ])
             : HiringLead_1.HiringLead.aggregate([
                 { $match: (0, branch_1.mergeBranchFilter)({ deletedAt: null, "callLogs.date": { $regex: `^${selectedMonth}` } }, branch) },
-                { $unwind: "$callLogs" },
-                { $match: { "callLogs.date": { $regex: `^${selectedMonth}` } } },
-                { $count: "total" },
+                {
+                    $project: {
+                        monthCalls: {
+                            $size: {
+                                $filter: {
+                                    input: { $ifNull: ["$callLogs", []] },
+                                    as: "lg",
+                                    cond: { $eq: [{ $substrBytes: [{ $ifNull: ["$$lg.date", ""] }, 0, 7] }, selectedMonth] },
+                                },
+                            },
+                        },
+                    },
+                },
+                { $group: { _id: null, totalCalls: { $sum: "$monthCalls" }, calledCandidates: { $sum: 1 } } },
             ]),
-        isAllMonths
-            ? HiringLead_1.HiringLead.countDocuments((0, branch_1.mergeBranchFilter)({ deletedAt: null, callCount: { $gt: 0 } }, branch))
-            : HiringLead_1.HiringLead.countDocuments((0, branch_1.mergeBranchFilter)({ deletedAt: null, "callLogs.date": { $regex: `^${selectedMonth}` } }, branch)),
-        isAllMonths
-            ? HiringLead_1.HiringLead.find((0, branch_1.mergeBranchFilter)({ deletedAt: null, lastCalledAt: { $ne: null } }, branch))
-                .sort({ lastCalledAt: -1 })
-                .limit(10)
-                .select("name phone callStatus lastCalledAt interestedRole callLogs")
-                .lean()
-            : HiringLead_1.HiringLead.find((0, branch_1.mergeBranchFilter)({ deletedAt: null, "callLogs.date": { $regex: `^${selectedMonth}` } }, branch))
-                .sort({ lastCalledAt: -1 })
-                .limit(10)
-                .select("name phone callStatus lastCalledAt interestedRole callLogs")
-                .lean(),
+        HiringLead_1.HiringLead.aggregate([
+            {
+                $match: (0, branch_1.mergeBranchFilter)(
+                    isAllMonths
+                        ? { deletedAt: null, lastCalledAt: { $ne: null } }
+                        : { deletedAt: null, "callLogs.date": { $regex: `^${selectedMonth}` } },
+                    branch
+                ),
+            },
+            { $sort: { lastCalledAt: -1 } },
+            { $limit: 10 },
+            {
+                $project: {
+                    name: 1,
+                    phone: 1,
+                    callStatus: 1,
+                    lastCalledAt: 1,
+                    interestedRole: 1,
+                    lastLog: isAllMonths
+                        ? { $arrayElemAt: [{ $ifNull: ["$callLogs", []] }, -1] }
+                        : {
+                            $let: {
+                                vars: {
+                                    matched: {
+                                        $filter: {
+                                            input: { $ifNull: ["$callLogs", []] },
+                                            as: "lg",
+                                            cond: { $eq: [{ $substrBytes: [{ $ifNull: ["$$lg.date", ""] }, 0, 7] }, selectedMonth] },
+                                        },
+                                    },
+                                },
+                                in: {
+                                    $cond: [
+                                        { $gt: [{ $size: "$$matched" }, 0] },
+                                        { $arrayElemAt: ["$$matched", -1] },
+                                        { $arrayElemAt: [{ $ifNull: ["$callLogs", []] }, -1] },
+                                    ],
+                                },
+                            },
+                        },
+                },
+            },
+        ]),
     ]);
+    let openTicketsCount = 0;
+    let inProgressTicketsCount = 0;
+    let resolvedTicketsCount = 0;
+    let totalTicketsCount = 0;
+    for (const row of ticketStatusAgg) {
+        totalTicketsCount += row.count;
+        if (row._id === "OPEN")
+            openTicketsCount += row.count;
+        else if (row._id === "IN_PROGRESS")
+            inProgressTicketsCount += row.count;
+        else if (row._id === "RESOLVED" || row._id === "CLOSED")
+            resolvedTicketsCount += row.count;
+    }
     const callByStatus = {};
     let totalLeads = 0;
     for (const row of callStatusAgg) {
         callByStatus[row._id || "PENDING"] = row.count;
         totalLeads += row.count;
     }
-    const totalCalls = monthCallsAgg[0]?.total || 0;
-    const calledCandidatesCount = calledCandidatesAgg || 0;
+    const totalCalls = monthCallFacet[0]?.totalCalls || 0;
+    const calledCandidatesCount = monthCallFacet[0]?.calledCandidates || 0;
     const callsToday = todayCallsAgg[0]?.total || 0;
     const recentCalls = recentCallLeads.map((l) => {
-        const logs = Array.isArray(l.callLogs) ? l.callLogs : [];
-        const matchedLogs = isAllMonths
-            ? logs
-            : logs.filter((lg) => String(lg.date || "").startsWith(selectedMonth));
-        const lastLog = matchedLogs.length > 0
-            ? matchedLogs[matchedLogs.length - 1]
-            : (logs.length > 0 ? logs[logs.length - 1] : null);
+        const lastLog = l.lastLog || null;
         return {
             _id: l._id,
             name: l.name,
@@ -443,6 +491,8 @@ router.get("/dashboard", auth_1.requireAuth, (0, route_utils_1.asyncHandler)(asy
             activeAnnouncementsCount,
             openTicketsCount,
             inProgressTicketsCount,
+            resolvedTicketsCount,
+            totalTicketsCount,
         },
         recentPendingLeaves: recentPendingLeaves.map((l) => ({
             _id: l._id,
@@ -860,12 +910,14 @@ router.get("/dashboard/employee", (0, auth_1.requireRole)(["EMPLOYEE"]), (0, rou
     res.json({
         currentMonth,
         employee: employee ? {
+            branch: empBranch,
             name: employee.personal?.fullName || req.user.name,
             employeeCode: employee.employeeCode || "",
             department: employee.employment?.department || "",
             designation: employee.employment?.designation || "",
             dateOfJoining: employee.employment?.dateOfJoining || "",
             workMode: employee.employment?.workMode === "WFH" ? "WFH" : "OFFICE",
+            faceAttendanceRequired: empBranch === "CHENNAI" || employee.employment?.workMode === "WFH",
             status: employee.status || "ACTIVE",
         } : {
             name: req.user.name,
