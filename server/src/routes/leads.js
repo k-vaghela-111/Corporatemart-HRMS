@@ -328,24 +328,27 @@ router.get("/", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req, res) => {
     const baseFilter = { deletedAt: null };
     const scopedBaseFilter = (0, branch_1.mergeBranchFilter)(baseFilter, branch);
     const baseConditions = [baseFilter];
+    let dateCondition = null;
     if (leadType === "MASTER_DATA" || leadType === "SELECTED_CANDIDATE") {
         baseConditions.push({ leadType });
     }
     if (exactDate) {
-        baseConditions.push({
+        dateCondition = {
             createdAt: {
-                $gte: new Date(`${exactDate}T00:00:00.000Z`),
-                $lte: new Date(`${exactDate}T23:59:59.999Z`),
+                $gte: new Date(`${exactDate}T00:00:00.000+05:30`),
+                $lte: new Date(`${exactDate}T23:59:59.999+05:30`),
             },
-        });
+        };
+        baseConditions.push(dateCondition);
     }
     else if (fromDate || toDate) {
         const createdAt = {};
         if (fromDate)
-            createdAt.$gte = new Date(`${fromDate}T00:00:00.000Z`);
+            createdAt.$gte = new Date(`${fromDate}T00:00:00.000+05:30`);
         if (toDate)
-            createdAt.$lte = new Date(`${toDate}T23:59:59.999Z`);
-        baseConditions.push({ createdAt });
+            createdAt.$lte = new Date(`${toDate}T23:59:59.999+05:30`);
+        dateCondition = { createdAt };
+        baseConditions.push(dateCondition);
     }
     if (interestedRole && interestedRole !== "ALL")
         baseConditions.push({ interestedRole });
@@ -402,6 +405,26 @@ router.get("/", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req, res) => {
         ? [{ $match: extraFacetConditions.length === 1 ? extraFacetConditions[0] : { $and: extraFacetConditions } }, { $count: "n" }]
         : [{ $count: "n" }];
 
+    const computeTabCounts = async (matchFilter) => {
+        const grouped = await HiringLead_1.HiringLead.aggregate([
+            { $match: matchFilter },
+            { $group: { _id: "$leadType", count: { $sum: 1 } } },
+        ]);
+        let all = 0;
+        let masterData = 0;
+        let selectedCandidate = 0;
+        for (const row of grouped) {
+            all += row.count;
+            if (row._id === "MASTER_DATA")
+                masterData = row.count;
+            else if (row._id === "SELECTED_CANDIDATE")
+                selectedCandidate = row.count;
+        }
+        return { all, masterData, selectedCandidate };
+    };
+    const dateScopedBaseFilter = dateCondition
+        ? (0, branch_1.mergeBranchFilter)({ $and: [baseFilter, dateCondition] }, branch)
+        : null;
     const [leads, tabCounts, facetResult] = await Promise.all([
         HiringLead_1.HiringLead.find(scopedFilter)
             .select("name branch phone email city experience source leadType department selectionDate offerSalaryFix offerVariable candidateOutcome callStatus callCount lastCalledAt screeningStatus pipelineStage interestedRole interviewDate interviewTime finalStatus dateOfJoining joiningSalary offerStatus offerSentAt offerError remarks createdAt updatedAt")
@@ -409,23 +432,9 @@ router.get("/", (0, auth_1.requireRole)(["ADMIN", "HR"]), async (req, res) => {
             .skip(skip)
             .limit(limit)
             .lean(),
-        (0, cache_1.getCachedLeadsCounts)(branch, async () => {
-            const grouped = await HiringLead_1.HiringLead.aggregate([
-                { $match: scopedBaseFilter },
-                { $group: { _id: "$leadType", count: { $sum: 1 } } },
-            ]);
-            let all = 0;
-            let masterData = 0;
-            let selectedCandidate = 0;
-            for (const row of grouped) {
-                all += row.count;
-                if (row._id === "MASTER_DATA")
-                    masterData = row.count;
-                else if (row._id === "SELECTED_CANDIDATE")
-                    selectedCandidate = row.count;
-            }
-            return { all, masterData, selectedCandidate };
-        }),
+        dateScopedBaseFilter
+            ? computeTabCounts(dateScopedBaseFilter)
+            : (0, cache_1.getCachedLeadsCounts)(branch, () => computeTabCounts(scopedBaseFilter)),
         HiringLead_1.HiringLead.aggregate([
             { $match: scopedStatsBase },
             {

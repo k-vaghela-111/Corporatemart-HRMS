@@ -5,7 +5,7 @@ import { AlertCircle, CalendarClock, Check, Download, FileSpreadsheet, FileText,
 import { BrandedLoader, Button, Card, ConfirmModal, Input, Label, Modal, Select, StatusBadge, Textarea } from "../components/ui/primitives";
 import { DocumentPreviewSendModal } from "../components/document-preview-send-modal";
 import { Pagination } from "../components/ui/pagination";
-import { useBranch, useToast } from "../components/providers";
+import { BRANCH_OPTIONS, useBranch, useToast } from "../components/providers";
 import { apiJson, parseJsonSafe } from "../lib/api";
 import { useDebounce } from "../lib/use-debounce";
 import { exportToExcel } from "../lib/export-excel";
@@ -156,13 +156,25 @@ function getSourceBadgeCls(source) {
 }
 
 function formatLeadDate(lead) {
-    const raw = lead?.selectionDate || lead?.createdAt;
+    if (lead?.selectionDate) {
+        const s = String(lead.selectionDate).trim();
+        const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(s);
+        if (m) {
+            const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+            return d.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric", timeZone: "UTC" });
+        }
+        const d = new Date(s);
+        if (!isNaN(d.getTime()))
+            return d.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric", timeZone: "Asia/Kolkata" });
+        return s.slice(0, 10);
+    }
+    const raw = lead?.createdAt;
     if (!raw)
         return "-";
     const d = new Date(raw);
     if (isNaN(d.getTime()))
         return String(raw).slice(0, 10);
-    return d.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric", timeZone: "UTC" });
+    return d.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric", timeZone: "Asia/Kolkata" });
 }
 
 const PAGE_SIZE = 20;
@@ -171,7 +183,7 @@ export default function LeadsPage() {
     const location = useLocation();
     const qc = useQueryClient();
     const { toast } = useToast();
-    const { branch } = useBranch();
+    const { branch, setBranch } = useBranch();
     const { data: meData } = useQuery(AUTH_ME_QUERY_OPTIONS);
     const isAdmin = meData?.user?.role === "ADMIN";
     const [exporting, setExporting] = useState(false);
@@ -184,7 +196,10 @@ export default function LeadsPage() {
     const [roleFilter, setRoleFilter] = useState("ALL");
     const [finalFilter, setFinalFilter] = useState("ALL");
     const [scheduledOnly, setScheduledOnly] = useState(false);
-    const [selectedDate, setSelectedDate] = useState("");
+    const [selectedDate, setSelectedDate] = useState(() => {
+        const val = new URLSearchParams(location.search).get("interviewDate") || "";
+        return /^\d{4}-\d{2}-\d{2}$/.test(val) ? "" : getTodayDate();
+    });
     const [interviewDateFilter, setInterviewDateFilter] = useState(() => {
         const val = new URLSearchParams(location.search).get("interviewDate") || "";
         return /^\d{4}-\d{2}-\d{2}$/.test(val) ? val : "";
@@ -197,16 +212,19 @@ export default function LeadsPage() {
         const val = new URLSearchParams(location.search).get("interviewDate") || "";
         if (/^\d{4}-\d{2}-\d{2}$/.test(val)) {
             setInterviewDateFilter(val);
+            setSelectedDate("");
             setPage(1);
         }
     }, [location.key, location.search]);
     const [page, setPage] = useState(1);
 
     const [addOpen, setAddOpen] = useState(false);
+    const [addBranch, setAddBranch] = useState(branch);
     const [newLead, setNewLead] = useState({ name: "", phone: "", email: "", city: "", experience: "", source: "", remarks: "" });
     const [addingLead, setAddingLead] = useState(false);
 
     const [importOpen, setImportOpen] = useState(false);
+    const [importBranch, setImportBranch] = useState(branch);
     const [importFile, setImportFile] = useState(null);
     const [importRowEstimate, setImportRowEstimate] = useState(null);
     const [confirmImportOpen, setConfirmImportOpen] = useState(false);
@@ -400,6 +418,24 @@ export default function LeadsPage() {
             offerFileInputRef.current.value = "";
     }
 
+    function revealNewLeads(targetBranch) {
+        setLeadTypeFilter("ALL");
+        setCallFilter("ALL");
+        setRoleFilter("ALL");
+        setFinalFilter("ALL");
+        setScheduledOnly(false);
+        setSearch("");
+        setInterviewDateFilter("");
+        setSelectedDate(getTodayDate());
+        setPage(1);
+        if (targetBranch && targetBranch !== branch) {
+            setBranch(targetBranch);
+        }
+        else {
+            qc.invalidateQueries({ queryKey: ["hiring-leads"] });
+        }
+    }
+
     async function handleAddLead(e) {
         e.preventDefault();
         if (addingLeadRef.current || addingLead)
@@ -407,21 +443,26 @@ export default function LeadsPage() {
         addingLeadRef.current = true;
         setAddingLead(true);
         try {
+            const targetBranch = addBranch || branch;
             const res = await fetch("/api/leads", {
                 method: "POST",
                 credentials: "include",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify(newLead),
+                headers: {
+                    "Content-Type": "application/json",
+                    "X-Branch": targetBranch,
+                },
+                body: JSON.stringify({ ...newLead, branch: targetBranch }),
             });
             const d = await parseJsonSafe(res);
             if (!res.ok) {
                 toast(d.error || "Failed to add lead", "error");
                 return;
             }
-            toast("Lead added to hiring pipeline", "success");
+            const branchLabel = BRANCH_OPTIONS.find((b) => b.value === targetBranch)?.label || targetBranch;
+            toast(`Lead added to ${branchLabel} hiring pipeline`, "success");
             setAddOpen(false);
             setNewLead({ name: "", phone: "", email: "", city: "", experience: "", source: "", remarks: "" });
-            qc.invalidateQueries({ queryKey: ["hiring-leads"] });
+            revealNewLeads(targetBranch);
         }
         catch (err) {
             toast(err instanceof Error ? err.message : "Failed to add lead", "error");
@@ -447,11 +488,14 @@ export default function LeadsPage() {
         importingRef.current = true;
         setImporting(true);
         try {
+            const targetBranch = importBranch || branch;
             const fd = new FormData();
             fd.append("file", importFile);
+            fd.append("branch", targetBranch);
             const res = await fetch("/api/leads/import", {
                 method: "POST",
                 credentials: "include",
+                headers: { "X-Branch": targetBranch },
                 body: fd,
             });
             const d = await parseJsonSafe(res);
@@ -464,9 +508,10 @@ export default function LeadsPage() {
                     importInputRef.current.value = "";
                 return;
             }
-            toast(`Imported ${d.importedCount} lead(s)${d.skippedCount ? ` (${d.skippedCount} blank skipped)` : ""}`, "success");
+            const branchLabel = BRANCH_OPTIONS.find((b) => b.value === targetBranch)?.label || targetBranch;
+            toast(`Imported ${d.importedCount} lead(s) to ${branchLabel}${d.skippedCount ? ` (${d.skippedCount} blank skipped)` : ""}`, "success");
             resetImportModal();
-            qc.invalidateQueries({ queryKey: ["hiring-leads"] });
+            revealNewLeads(targetBranch);
         }
         catch (err) {
             toast(err instanceof Error ? err.message : "Import failed", "error");
@@ -790,10 +835,10 @@ export default function LeadsPage() {
             <Button variant="outline" size="sm" onClick={openOfferSettings} className="w-full sm:w-auto">
               <FileText className="w-4 h-4 text-sky-600"/> Offer Letter Template
             </Button>
-            <Button variant="outline" size="sm" onClick={() => setImportOpen(true)} className="w-full sm:w-auto">
+            <Button variant="outline" size="sm" onClick={() => { setImportBranch(branch); setImportOpen(true); }} className="w-full sm:w-auto">
               <Upload className="w-4 h-4"/> Import Excel / CSV
             </Button>
-            <Button size="sm" onClick={() => setAddOpen(true)} className="col-span-2 sm:col-span-1 w-full sm:w-auto">
+            <Button size="sm" onClick={() => { setAddBranch(branch); setAddOpen(true); }} className="col-span-2 sm:col-span-1 w-full sm:w-auto">
               <Plus className="w-4 h-4"/> Add Candidate
             </Button>
           </div>
@@ -911,7 +956,7 @@ export default function LeadsPage() {
             <div className="flex flex-wrap items-center gap-2">
               <Label className="mb-0 text-xs font-semibold text-slate-500 dark:text-slate-400">Lead Date:</Label>
               <Input type="date" aria-label="Filter by lead date" value={selectedDate} onChange={(e) => { setSelectedDate(e.target.value); setPage(1); }} className="h-9 w-40 text-xs"/>
-              <Button type="button" size="sm" variant="outline" onClick={() => { setSelectedDate(getTodayDate()); setPage(1); }} className="h-9 text-xs">
+              <Button type="button" size="sm" variant={selectedDate === getTodayDate() ? "primary" : "outline"} onClick={() => { setSelectedDate(getTodayDate()); setPage(1); }} className="h-9 text-xs">
                 Today
               </Button>
               {selectedDate && (
@@ -951,7 +996,9 @@ export default function LeadsPage() {
               </div>
             ) : leads.length === 0 ? (
               <p className="px-4 py-10 text-center text-sm text-slate-500">
-                No hiring leads found. Import an Excel/CSV file or click &quot;Add Lead&quot;.
+                {selectedDate
+                  ? `No hiring leads found for ${selectedDate}. Click "All" to view earlier leads, or import Excel / CSV.`
+                  : "No hiring leads found. Import an Excel/CSV file or click \"Add Candidate\"."}
               </p>
             ) : leads.map((lead) => {
               const rowBusy = patchingIds.has(lead._id);
@@ -1123,7 +1170,11 @@ export default function LeadsPage() {
                 ) : leads.length === 0 ? (
                   <tr>
                     <td colSpan={11} className="px-4 py-12 text-center text-slate-500">
-                      No leads found. Click <strong>Import Excel / CSV</strong> or <strong>Add Lead</strong> to begin.
+                      {selectedDate ? (
+                        <>No leads found for <strong>{selectedDate}</strong>. Click <strong>All</strong> to view earlier leads, or use <strong>Import Excel / CSV</strong> / <strong>Add Candidate</strong>.</>
+                      ) : (
+                        <>No leads found. Click <strong>Import Excel / CSV</strong> or <strong>Add Candidate</strong> to begin.</>
+                      )}
                     </td>
                   </tr>
                 ) : leads.map((lead) => {
@@ -1348,10 +1399,18 @@ export default function LeadsPage() {
                 <Input value={newLead.source} onChange={(e) => setNewLead((p) => ({ ...p, source: e.target.value }))} placeholder="e.g. Naukri / LinkedIn"/>
               </div>
             </div>
-            <div>
-              <Label>Notes / Remarks</Label>
-              <Textarea rows={2} value={newLead.remarks} onChange={(e) => setNewLead((p) => ({ ...p, remarks: e.target.value }))}/>
-            </div>
+              <div>
+                <Label>Branch</Label>
+                <Select value={addBranch} onChange={(e) => setAddBranch(e.target.value)}>
+                  {BRANCH_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>{opt.label}</option>
+                  ))}
+                </Select>
+              </div>
+              <div>
+                <Label>Notes / Remarks</Label>
+                <Textarea rows={2} value={newLead.remarks} onChange={(e) => setNewLead((p) => ({ ...p, remarks: e.target.value }))}/>
+              </div>
             <div className="flex justify-end gap-2 pt-2">
               <Button type="button" variant="outline" disabled={addingLead} onClick={() => setAddOpen(false)}>Cancel</Button>
               <Button type="submit" loading={addingLead}>{addingLead ? "Adding..." : "Add Lead"}</Button>
@@ -1368,6 +1427,14 @@ export default function LeadsPage() {
               <button type="button" onClick={downloadSampleCsv} className="inline-flex items-center gap-1 text-sky-600 hover:underline font-semibold cursor-pointer">
                 <Download className="w-3.5 h-3.5"/> Download Sample CSV
               </button>
+            </div>
+            <div>
+              <Label required>Branch</Label>
+              <Select value={importBranch} onChange={(e) => setImportBranch(e.target.value)}>
+                {BRANCH_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>{opt.label}</option>
+                ))}
+              </Select>
             </div>
             <div>
               <Label required>Select Excel (.xlsx, .xls) or CSV (.csv) File</Label>
@@ -1408,7 +1475,7 @@ export default function LeadsPage() {
           onConfirm={handleImportExcel}
           title="Confirm Bulk Lead Import"
           message={importFile
-            ? `Import leads from "${importFile.name}" (${Math.max(1, Math.round(importFile.size / 1024))} KB${importRowEstimate !== null ? `, ~${importRowEstimate} data row(s)` : ""})? Blank rows will be skipped.`
+            ? `Import leads from "${importFile.name}" into ${BRANCH_OPTIONS.find((b) => b.value === importBranch)?.label || importBranch} (${Math.max(1, Math.round(importFile.size / 1024))} KB${importRowEstimate !== null ? `, ~${importRowEstimate} data row(s)` : ""})? Blank rows will be skipped.`
             : "Proceed with importing leads?"}
           confirmLabel="Start Import"
           loading={importing}
