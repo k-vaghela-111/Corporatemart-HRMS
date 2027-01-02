@@ -56,8 +56,6 @@ async function enrichUserBirthday(userPayload) {
         return { ...userPayload, isDeveloper: (0, auth_1.isDeveloperUser)(userPayload), isBirthdayToday: false, companyName: "CorporateMart" };
     }
 }
-const MAX_FAILED_ATTEMPTS = 5;
-const LOCK_DURATION_MS = 15 * 60 * 1000;
 router.post("/login", async (req, res) => {
     try {
         const parsed = validators_1.loginSchema.safeParse(req.body);
@@ -86,21 +84,10 @@ router.post("/login", async (req, res) => {
             });
             return;
         }
-        if (user.lockUntil && user.lockUntil > new Date()) {
-            const minsLeft = Math.ceil((user.lockUntil.getTime() - Date.now()) / 60000);
-            res.status(423).json({
-                error: `Account locked due to failed attempts. Try again in ${minsLeft} min.`,
-            });
-            return;
-        }
         const valid = await bcryptjs_1.default.compare(parsed.data.password, user.passwordHash);
         if (!valid) {
             const attempts = (user.failedLoginAttempts || 0) + 1;
-            const update = { failedLoginAttempts: attempts };
-            if (attempts >= MAX_FAILED_ATTEMPTS) {
-                update.lockUntil = new Date(Date.now() + LOCK_DURATION_MS);
-            }
-            await User_1.User.updateOne({ _id: user._id }, { $set: update });
+            await User_1.User.updateOne({ _id: user._id }, { $set: { failedLoginAttempts: attempts, lockUntil: null } });
             await (0, audit_1.recordAuditLog)({
                 actor: { userId: String(user._id), name: user.name, role: user.role },
                 action: "LOGIN_FAILED",
